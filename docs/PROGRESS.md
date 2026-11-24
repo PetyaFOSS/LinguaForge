@@ -94,8 +94,8 @@
 - **Proveedores reales** (`glossary_provider`, `tm_provider`,
   `argos_provider`, `manual_provider`): pertenecen a la Fase 2. La cadena se
   probó con proveedores falsos deterministas.
-- **Argos Translate**: no está instalado en el venv; la prueba real marcada
-  `argos` llegará en Fase 2.
+- **Argos Translate**: no estaba instalado en el venv durante la Fase 1;
+  se instaló y probó en la Fase 2.
 - **SDK de Ren'Py**: no se ejecutó; el plugin es Fase 3.
 - **Entry points instalados**: el descubrimiento por carpeta local está
   probado; no hay ningún paquete de terceros con entry points instalado en
@@ -109,8 +109,80 @@
 
 ### Pendiente
 
-- **Fase 2**: proveedores offline y pruebas reales con Argos.
 - **Fase 3**: plugin Ren'Py y fixtures reales.
 - **Fase 4**: CLI, pipeline completo, `units.json`, E2E y benchmark.
 - **Fase 5**: Apertium, Ollama, LibreTranslate, cloud.
 - **Fase 6**: README completo y documentación final.
+
+---
+
+## Fase 2 — Proveedores offline ✅ con un fallo conocido de Argos
+
+### Hecho
+
+- `providers/glossary_provider.py`: coincidencia exacta de la unidad completa,
+  `final=True`, `UnitStatus.GLOSSARY`, respeta `case_sensitive`, `priority` y
+  `dnt`.
+- `providers/tm_provider.py`: exacta `human` (`TM_EXACT`/1.0/final), exacta
+  `machine` (`MT`/0.9/final), difusa (`TM_FUZZY`, no final) y
+  `record()` para `REVIEWED`/`MT` con calidad `human`/`machine`.
+- `providers/argos_provider.py`: import perezoso, disponibilidad por par,
+  caché de modelos por proceso con `threading.Lock`, traducción unidad por
+  unidad, errores por unidad y log INFO con unidades/segundo. No descarga
+  nada al traducir.
+- `providers/manual_provider.py`: `needs_review`, `export_rows`,
+  `write_csv` con la cabecera exacta y `apply_import` con `ImportReport`.
+- Tests nuevos: `test_glossary_provider.py`, `test_tm_provider.py`,
+  `test_manual_provider.py`, `test_argos_provider.py` y
+  `test_chain_offline.py`.
+- Argos instalado en el venv: **1.11.0**, paquete en→es instalado con la API
+  real. Detalles y salidas literales en `docs/DECISIONS.md`.
+
+### Resultado real
+
+```
+........F............................................................... [ 56%]
+.......................................................                  [100%]
+=================================== FAILURES ===================================
+_________________ test_argos_through_chain_keeps_placeholders _________________
+...
+FAILED tests/test_chain_offline.py::test_argos_through_chain_keeps_placeholders
+1 failed, 126 passed in 2.61s
+```
+
+- **126 passed, 1 failed, 0 skipped.** Argos está instalado, así que los tests
+  `argos` se ejecutaron y no se omitieron.
+- El fallo es el exigido en el punto (c): con
+  `"Hello, {b}[player]{/b}!"`, Argos devuelve
+  `¡Hola, XPH0XXPH1XPH2X!` (corrompe `XPH2X`), la cadena reintenta una vez y
+  deja la unidad en `ERROR` con `notes="placeholders alterados por argos"`.
+  No se debilitó el test ni se modificó el núcleo.
+- Mini-corpus Argos de 20 frases con placeholders: **1/20 en ERROR (5 %)**;
+  el único error fue `u6` (`"Literal {{braces}} and [[brackets]]."`).
+- `git diff --stat -- src/linguaforge/core src/linguaforge/engines
+  src/linguaforge/providers/base.py` → vacío.
+- `python -m pip install -e ".[dev]"` y
+  `python -m compileall -q src tests` → OK.
+- `test_core_isolation.py` sigue en verde.
+
+### Lo que no se probó
+
+- **Windows**: sin máquina disponible.
+- **Otros pares de idiomas de Argos**: solo se instaló y probó `en→es`.
+- **SDK de Ren'Py**: es Fase 3.
+- **Corpus largos de Argos**: solo el mini-corpus de 20 frases y pruebas
+  unitarias; no hay benchmark de rendimiento.
+- **Timeout real de red**: sin probar con una conexión bloqueada.
+- **Entry points de terceros**: sigue sin haber un paquete externo instalado
+  que los use.
+
+### Pendiente
+
+- **Fase 3**: plugin Ren'Py (`sdk.py`, detector, `tl_parser`, extractor,
+  injector, archives) y fixtures reales.
+- **Fase 4**: CLI, pipeline completo, `units.json`, E2E y benchmark.
+- **Fase 5**: Apertium, Ollama, LibreTranslate, cloud.
+- **Fase 6**: README completo y documentación final.
+- **Limitación conocida**: el formato `XPH{n}X` se corrompe con tokens
+  adyacentes en Argos; requiere una decisión de formato en una fase posterior,
+  no un parche silencioso en Fase 2.

@@ -6,10 +6,11 @@ específico de Ren'Py vive en `plugins/renpy/`.
 
 ## Estado
 
-**Fase 0 completada** (referencia, esqueleto, modelos, configuración de
-pytest) y **Fase 1 completada** (placeholders, glosario, memoria de
-traducción, configuración, cadena de proveedores, descubrimiento de plugins
-e interfaces). Consulta `docs/PROGRESS.md` para ver lo hecho y lo pendiente.
+**Fase 0** (esqueleto y modelos), **Fase 1** (núcleo sin motor) y **Fase 2**
+(proveedores offline: glosario, TM, Argos y manual) completadas. Queda un
+fallo conocido de Argos con tokens de placeholder adyacentes; está descrito
+en `docs/PROGRESS.md` y `docs/DECISIONS.md`. Consulta `docs/PROGRESS.md` para
+el detalle y lo pendiente.
 
 ## Requisitos
 
