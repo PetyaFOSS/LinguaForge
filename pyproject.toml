@@ -1,0 +1,53 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "linguaforge"
+dynamic = ["version"]
+description = "Núcleo modular de localización de videojuegos (MVP: Ren'Py, en -> es)"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11,<3.14"
+authors = [{ name = "LinguaForge contributors" }]
+keywords = ["localization", "renpy", "translation", "glossary", "translation-memory"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Localization",
+]
+dependencies = []
+
+[project.optional-dependencies]
+# Extra opcional: motor de traducción Argos Translate.
+argos = ["argostranslate"]
+# Apertium es un CLI externo; no requiere dependencias Python.
+apertium = []
+# Ollama y las APIs en la nube usan urllib de la biblioteca estándar.
+ollama = []
+cloud = []
+dev = ["pytest>=8"]
+
+[tool.hatch.version]
+path = "src/linguaforge/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/linguaforge"]
+# package-data: el glosario semilla debe viajar dentro del wheel.
+artifacts = ["src/linguaforge/data/*.csv"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "sdk: requiere el SDK de Ren'Py real (se omite si no hay RENPY_SDK)",
+    "argos: requiere argostranslate y el paquete en->es instalados",
+    "benchmark: pruebas de rendimiento; solo corren con --run-benchmark",
+]

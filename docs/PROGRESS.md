@@ -1,0 +1,116 @@
+# Progreso
+
+## Fase 0 — Referencia y esqueleto ✅ (2026-11-24)
+
+### Hecho
+
+- Referencia clonada en `~/references/translate-renpy` (fuera del repo),
+  commit `6e04748f0f5f961e16f31f180e7ca761140df51b`.
+  - Licencia leída: **MIT**, `Copyright (c) 2025 teolin`.
+  - No se copió código; solo inspiración del pipeline
+    Config → Extract → Translate → Correct → Merge. Registrado en
+    `CREDITS.md` y `docs/DECISIONS.md`.
+- Esqueleto de carpetas de la sección 4.
+- `pyproject.toml` con hatchling, `requires-python = ">=3.11,<3.14"`,
+  extras, package-data para `src/linguaforge/data/*.csv` y la sección
+  `[tool.pytest.ini_options]` exacta.
+- `core/models.py` con todos los tipos de la sección 5 y `core/errors.py`.
+- `tests/conftest.py` con `--run-benchmark`, skips con motivo y fixtures
+  `sample_game`, `golden_tl_dir`, `sdk_path`.
+- `tests/test_models.py`, glosario semilla, `README.md`, `CREDITS.md`,
+  `LICENSE` (MIT), `docs/DECISIONS.md`, `.gitignore`.
+- Entorno de pruebas: Python **3.12.16** vía `uv`, en `.venv/`.
+
+### Verificaciones ejecutadas
+
+- `python -c "import linguaforge"` → `0.1.0 1`.
+- `python -m pip install -e ".[dev]"` → OK.
+- `pytest -q` → `4 passed` (sin warnings).
+- Wheel con `linguaforge/data/glossary_slang_en_es.csv`.
+
+---
+
+## Fase 1 — Núcleo sin motor ✅ (2026-11-24)
+
+### Hecho
+
+- `core/placeholders.py`: `mask`, `unmask`, `restore`, `validate`,
+  `token_spans`. Tokens `XPH{n}X` para etiquetas, interpolaciones, formatos
+  printf y escapes `{{`, `[[`, `%%`, `\n`. La validación compara
+  multiconjuntos (reordenar sí; perder, duplicar o inventar no).
+- `core/glossary.py`: `GlossaryEntry` y `Glossary` con CSV (cabecera exacta),
+  JSON (lista o `{"entries": [...]}`) y TBX 2.0. Carga del glosario semilla
+  vía `importlib.resources`. Coincidencia exacta y en frase con `whole_word`,
+  `case_sensitive`, prioridad y desempate por longitud. `dnt` fuerza
+  `target = source`.
+- `core/translation_memory.py`: `TMEntry` y `TranslationMemory` sobre SQLite.
+  Al abrir ejecuta `PRAGMA journal_mode=WAL` y `PRAGMA synchronous=NORMAL`.
+  `source_norm` colapsa espacios; índice único
+  `(src_lang, tgt_lang, source_norm, quality)`. Búsqueda exacta que prefiere
+  `human`, y difusa con prefiltro SQL por longitud ±30 % antes de
+  `SequenceMatcher`. Import/export CSV y TMX.
+- `core/config.py`: carga de `linguaforge.toml`, valores por defecto y
+  validación con rutas de clave en los mensajes (por ejemplo
+  `chain.fuzzy_threshold debe ser número entre 0 y 1`).
+- `core/provider_chain.py`: cadena configurable, fallback ante proveedores no
+  disponibles o que lanzan excepciones, reintentos solo de red, máscara de
+  placeholders y términos de glosario para proveedores automáticos,
+  validación con un reintento, sugerencia difusa no final, lotes con
+  checkpoint y paralelización solo de proveedores de red.
+- `core/plugin_loader.py`: descubrimiento por entry points
+  (`linguaforge.engines`, `linguaforge.providers`) y por carpeta local
+  (`~/.config/linguaforge/plugins/` o `%APPDATA%\linguaforge\plugins\`),
+  rechazo de `api_version != 1`, y selección del motor con mayor confianza
+  (mínimo 0.5).
+- `engines/base.py` y `providers/base.py`: interfaces exactas de la sección 6.
+- `errors.py` ampliado con `GlossaryError` y `TranslationMemoryError`.
+- Tests: `test_placeholders.py`, `test_glossary.py`,
+  `test_translation_memory.py`, `test_provider_chain.py`,
+  `test_core_isolation.py`, más `test_config.py` y `test_plugin_loader.py`
+  (ver desviaciones).
+
+### Lo que pasa (resultado real)
+
+```
+........................................................................ [ 76%]
+......................                                                   [100%]
+94 passed in 0.06s
+```
+
+- 0 omitidos y 0 warnings en la suite.
+- `test_translation_memory.py` afirma explícitamente que
+  `PRAGMA journal_mode` devuelve `wal`.
+- `test_core_isolation.py` recorre todos los `.py` de
+  `src/linguaforge/core/` y falla si aparece `renpy` (case-insensitive) o una
+  importación de `linguaforge.plugins`.
+- `python -m compileall -q src tests` → OK.
+- `grep -rin renpy src/linguaforge/core/` → sin coincidencias.
+- `grep -rn linguaforge.plugins src/linguaforge/core/` → sin coincidencias.
+- `uv build --wheel` → OK; el wheel contiene los seis módulos de núcleo
+  nuevos, las dos interfaces y el CSV semilla.
+
+### Lo que no se probó (y por qué)
+
+- **Proveedores reales** (`glossary_provider`, `tm_provider`,
+  `argos_provider`, `manual_provider`): pertenecen a la Fase 2. La cadena se
+  probó con proveedores falsos deterministas.
+- **Argos Translate**: no está instalado en el venv; la prueba real marcada
+  `argos` llegará en Fase 2.
+- **SDK de Ren'Py**: no se ejecutó; el plugin es Fase 3.
+- **Entry points instalados**: el descubrimiento por carpeta local está
+  probado; no hay ningún paquete de terceros con entry points instalado en
+  este entorno, así que esa vía no se ejecutó de extremo a extremo.
+- **Timeout de 30 s**: la ruta existe, pero no se probó con una llamada de red
+  realmente bloqueada. Los reintentos y el backoff sí se probaron con un
+  proveedor falso (3 llamadas, esperas 1 s y 2 s).
+- **Windows**: no hay máquina disponible; las rutas usan `pathlib` y
+  `os.name`, pero no se ejecutaron allí.
+- **Benchmark de TM**: es Fase 4 y no se ejecutó.
+
+### Pendiente
+
+- **Fase 2**: proveedores offline y pruebas reales con Argos.
+- **Fase 3**: plugin Ren'Py y fixtures reales.
+- **Fase 4**: CLI, pipeline completo, `units.json`, E2E y benchmark.
+- **Fase 5**: Apertium, Ollama, LibreTranslate, cloud.
+- **Fase 6**: README completo y documentación final.

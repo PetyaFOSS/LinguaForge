@@ -1,0 +1,7 @@
+source,target,type,case_sensitive,whole_word,priority,note
+lol,jaja,slang,false,true,10,jerga de internet
+afk,ausente,slang,false,true,10,jerga de internet
+brb,ahora vuelvo,slang,false,true,10,jerga de internet
+omg,¡Dios mío!,slang,false,true,10,jerga de internet
+btw,por cierto,slang,false,true,10,jerga de internet
+idk,ni idea,slang,false,true,10,jerga de internet
