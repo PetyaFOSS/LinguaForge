@@ -116,7 +116,7 @@
 
 ---
 
-## Fase 2 — Proveedores offline ✅ con un fallo conocido de Argos
+## Fase 2 — Proveedores offline ✅ (cerrada en Fase 2.2)
 
 ### Hecho
 
@@ -184,5 +184,72 @@ FAILED tests/test_chain_offline.py::test_argos_through_chain_keeps_placeholders
 - **Fase 5**: Apertium, Ollama, LibreTranslate, cloud.
 - **Fase 6**: README completo y documentación final.
 - **Limitación conocida**: el formato `XPH{n}X` se corrompe con tokens
-  adyacentes en Argos; requiere una decisión de formato en una fase posterior,
-  no un parche silencioso en Fase 2.
+  adyacentes en Argos; resuelta en la Fase 2.2 con fusión y respaldo por
+  segmentos (ver abajo).
+
+---
+
+## Fase 2.2 — Cierre de Fase 2 ✅
+
+### Hecho
+
+- `core/placeholders.py`: fusión de placeholders adyacentes en un solo token
+  `XPH{n}X`; `unmask()`/`validate()` conservan firma y semántica; nueva
+  `has_stray_chars()`.
+- `core/provider_chain.py`: eliminado el reintento por placeholders alterados;
+  detección de tokens alterados o residuos; respaldo por segmentos con una
+  sola llamada al mismo proveedor por lote, conservación de espacios,
+  corrección de puntuación, `MT`/confianza 0.4/`notes="traducción por
+  segmentos"`; error final si el respaldo falla.
+- Protección de términos de glosario unificada con los placeholders: los
+  términos adyacentes se fusionan y se restauran con su `target`.
+- `providers/argos_provider.py`: mitigación acotada de Stanza con
+  `download_method=DownloadMethod.NONE` durante la traducción, restaurada al
+  terminar.
+- Corpus sintético movido a `tests/fixtures/token_corpus_en.json` (60 frases).
+- Tests nuevos/actualizados: `test_placeholders.py`,
+  `test_provider_chain.py`, `test_chain_fallback.py`,
+  `test_argos_provider.py` y `test_chain_offline.py`.
+
+### Resultado real
+
+```
+........................................................................ [ 51%]
+...................................................................      [100%]
+139 passed in 3.74s
+```
+
+- **139 passed, 0 failed, 0 skipped.** Los tests `argos` se ejecutaron.
+- Corpus Argos de 60 frases: **0 ERROR, 0 residuos, 0 placeholders perdidos**;
+  **2 frases usaron el respaldo** (`c20`, `c41`).
+- Mini-corpus Argos de 20 frases: **0/20 en ERROR**.
+- El test (c) existente `test_argos_through_chain_keeps_placeholders` pasa
+  sin modificarlo.
+- `test_core_isolation.py` sigue en verde.
+
+### Stanza
+
+- Sin neutralización y con `connect`/`getaddrinfo` bloqueados, Argos lanza
+  `ConnectionError` en **0.032 s** en dos procesos limpios; no devuelve
+  resultado válido.
+- Mecanismo documentado: `stanza.Pipeline(..., download_method=...)` con
+  `DownloadMethod.NONE` (también `None`/`REUSE_RESOURCES`). Aplicado solo
+  dentro de `argos_provider` y restaurado al salir.
+- Con la mitigación, la primera llamada devuelve `Hola.` en **0.692 s** y el
+  test con `connect`/`getaddrinfo` bloqueados pasa.
+
+### Lo que no se probó
+
+- **Windows**.
+- **Otros pares de idiomas de Argos** distintos de `en→es`.
+- **SDK de Ren'Py**: es Fase 3.
+- **Juego real**: `DEEP_VAULT_69-0.7.7-pc` solo tenía `archive.rpa`, sin `.rpy`.
+- **Benchmark de rendimiento** de la TM/Argos: es Fase 4.
+- **Entry points de terceros**.
+
+### Pendiente
+
+- **Fase 3**: plugin Ren'Py.
+- **Fase 4**: CLI, pipeline completo, `units.json`, E2E y benchmark.
+- **Fase 5**: Apertium, Ollama, LibreTranslate, cloud.
+- **Fase 6**: README completo y documentación final.

@@ -197,7 +197,7 @@ def test_reordered_placeholders_are_valid() -> None:
     assert unit.target == "{/b} hola {b}"
 
 
-def test_lost_placeholder_becomes_error_after_one_retry() -> None:
+def test_lost_placeholder_does_not_retry_and_uses_segment_fallback() -> None:
     drop = ScriptedProvider(
         "argos",
         behavior=lambda unit: ProviderResult(unit.id, "Hola mundo", 1.0),
@@ -208,9 +208,12 @@ def test_lost_placeholder_becomes_error_after_one_retry() -> None:
     chain.translate([unit], "en", "es")
 
     assert len(drop.calls) == 2
-    assert unit.status is UnitStatus.ERROR
-    assert unit.target == unit.source
-    assert unit.notes == "placeholders alterados por argos"
+    assert drop.calls[0] == ["Hello XPH0XworldXPH1X"]
+    assert drop.calls[1] == ["Hello", "world"]
+    assert unit.status is UnitStatus.MT
+    assert unit.confidence == 0.4
+    assert unit.notes == "traducción por segmentos"
+    assert unit.target == "Hola mundo {b}Hola mundo{/b}"
 
 
 def test_glossary_terms_are_protected_for_providers_without_support() -> None:

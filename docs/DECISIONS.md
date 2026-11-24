@@ -186,3 +186,294 @@ el hilo principal (probado con ids de hilo). La conexión SQLite usa
 `check_same_thread=True`, de modo que cualquier intento de escritura desde un
 hilo de trabajo falla en vez de corromper la base.
 
+## 2026-11-24 — Fase 2
+
+### Reintentos: decisión confirmada
+
+Queda confirmado que "3 intentos, backoff 1s/2s/4s" significa **3 llamadas
+totales** con esperas de 1 s y 2 s entre ellas. El 4 s no se usa. No se tocó
+`provider_chain.py` ni `test_provider_chain.py`.
+
+### Verificación real de Argos
+
+- El venv no tenía Argos: `importlib.metadata.version('argostranslate')`
+  lanzó `PackageNotFoundError` y `import argostranslate.translate` lanzó
+  `ModuleNotFoundError`.
+- Instalación única en el venv:
+  `uv pip install --python .venv/bin/python -e ".[argos]"` → exit 0.
+- Versión instalada: **argostranslate 1.11.0**.
+- Paquete de idioma instalado una sola vez con la API real:
+  `argostranslate.package.update_package_index()`,
+  `get_available_packages()`, selección de `from_code == "en"` y
+  `to_code == "es"`, `download()` e `install()`. Salida literal:
+
+  ```
+  disponibles: 100
+  paquete: English → Spanish
+  descargado en: /home/catp/.local/cache/argos-translate/downloads/translate-en_es.argosmodel
+  instalado: English → Spanish
+  instalados: [('en', 'es')]
+  ```
+
+- Verificación pedida:
+
+  ```
+  $ python -c "import importlib.metadata as m; print(m.version('argostranslate'))"
+  1.11.0
+
+  $ python -c "import argostranslate.translate as t; print(t.translate('Hello', 'en', 'es'))"
+  2026-11-24 17:32:01 WARNING: Language en package default expects mwt, which has been added
+  Hola.
+  ```
+
+  En la primera carga también apareció un `SyntaxWarning` interno de `stanza`
+  (`invalid escape sequence '\T'`); no impide traducir.
+- El Python del sistema (3.14) **no** tiene Argos: `PackageNotFoundError` y
+  `ModuleNotFoundError`. `pacman -Qs argos` no devolvió nada. Por tanto no hay
+  una versión distinta del sistema que documentar.
+- API usada: `get_installed_packages()`,
+  `get_translation_from_codes(src, tgt)` y el método
+  `CachedTranslation.translate(input_text)`.
+- CPU: `argostranslate.settings.device` vale `cpu` por defecto y
+  `ARGOS_DEVICE_TYPE` es la variable de entorno que lo controla
+  (`compute_type` queda en `auto`). No se fuerza nada en código porque el
+  valor por defecto ya es CPU.
+
+### Convención de la cadena para resultados ausentes y texto crudo
+
+Leído `core/provider_chain.py` sin modificarlo:
+
+- Un proveedor "sin resultado" simplemente **omite** la unidad de la lista
+  devuelta. La cadena indexa solo los `ProviderResult` presentes; un
+  `text=None` tampoco se aplica.
+- `glossary`, `tm` y `manual` están en `_LOCAL_PROVIDER_IDS`, así que la
+  cadena les pasa el **texto crudo** (`source`), no enmascarado. Por eso las
+  coincidencias exactas de glosario/TM con textos que contienen `{b}` o
+  `[player]` funcionan sin problema. La advertencia del enunciado sobre texto
+  enmascarado no aplica a estos tres; sí aplica a Argos, que es automático.
+- Los proveedores no enmascaran, desenmascaran ni validan: eso queda en la
+  cadena.
+
+### TM exacta y `record()`
+
+- Coincidencia exacta `human` → `TM_EXACT`, confianza 1.0, `final=True`.
+- Coincidencia exacta solo `machine` → `MT`, confianza
+  `MACHINE_EXACT_CONFIDENCE = 0.9`, `final=True`.
+- Si existen ambas, `lookup_exact` ya devuelve `human`.
+- `record()` guarda `REVIEWED` como `human` y `MT` como `machine`; ignora
+  `PENDING`, `ERROR`, `GLOSSARY`, `TM_EXACT`, `TM_FUZZY` y `target is None`.
+  Si ya hay una entrada `human` para la misma fuente, no inserta una
+  `machine` redundante. Se documenta en el docstring que debe llamarse desde
+  el hilo principal.
+
+### Argos en la cadena: fallo real de placeholders (no se ocultó)
+
+El test exigido con `"Hello, {b}[player]{/b}!"` **falla**:
+
+- Texto enmascarado: `Hello, XPH0XXPH1XXPH2X!`
+- Argos tokeniza los tokens adyacentes así:
+  `['▁Hello', ',', '▁X', 'PH', '0', 'X', 'X', 'PH', '1', 'X', 'X', 'PH', '2', 'X', '!']`
+- Argos devuelve `¡Hola, XPH0XXPH1XPH2X!`, donde `XPH2X` queda corrupto.
+- La cadena reintenta una vez, Argos vuelve a corromperlo y la unidad queda
+  `ERROR`, con `target = source` y
+  `notes = "placeholders alterados por argos"`.
+- No se debilitó el test ni se cambió `placeholders.py` ni la cadena.
+
+Mini-corpus real de 20 frases con 1–3 placeholders: **1/20 en ERROR (5 %)**.
+El único error fue `u6`, `"Literal {{braces}} and [[brackets]]."`. Al no
+superar el 10 %, no es obligatorio proponer otro formato; aun así, la
+alternativa que se estudiaría en una fase posterior (sin implementarla) es un
+token delimitado que no se fusione con palabras vecinas, por ejemplo
+`⟦0⟧` o tokens separados por espacios, lo que requeriría cambiar el núcleo.
+
+### Extras de constructor y firmas
+
+- `TMProvider(config, glossary=None, tm=None, fuzzy_threshold=None)`:
+  `fuzzy_threshold` se lee de `config["fuzzy_threshold"]` si no se pasa.
+- `ArgosProvider(config, glossary=None, src_lang=None, tgt_lang=None)`:
+  `is_available()` no recibe el par (la interfaz base no lo permite), así que
+  usa los idiomas del constructor/config, por defecto `en`/`es`.
+- `ManualProvider.apply_import(units, rows, tm=None, src_lang="en",
+  tgt_lang="es")`.
+- `ManualProvider.translate_batch` devuelve lista vacía; `write_csv` y
+  `export_rows` son `staticmethod` para poder usarse con o sin instancia.
+
+### Git
+
+El directorio no era un repositorio git. Se inicializó y se hizo un commit
+base antes de crear los proveedores para poder verificar la instrucción de
+cierre. `git diff --stat -- src/linguaforge/core src/linguaforge/engines
+src/linguaforge/providers/base.py` sale vacío; los archivos nuevos de
+`providers/` están sin seguimiento y no afectan a ese diff.
+
+### Resultado de la fase
+
+`pytest -q -ra`: **126 passed, 1 failed, 0 skipped**. El único fallo es el
+test de integración Argos descrito arriba; no se ocultó ni se marcó como
+`xfail`. Argos está realmente instalado, por eso los tests `argos` se
+ejecutaron y no se omitieron.
+
+## Fase 2.1 — experimento de tokens
+
+Medición realizada en `scratch/bench_tokens.py` con el Argos 1.11.0 ya
+instalado y el par en→es local. No se modificó `src/`, `tests/` ni el test
+(c) fallido. `scratch/` está en `.gitignore`.
+
+- Corpus: 60 frases (20 adyacentes, 15 separadas, 10 escapes, 8 printf,
+  7 control); 27 frases tienen un token al inicio o al final.
+- Validación: multiconjunto de tokens del formato en el resultado igual al
+  original y, tras desenmascarar, conteo exacto de cada placeholder original.
+  En F no se insertan tokens en la frase: la validación de tokens es
+  vacua y los placeholders se reinsertan por construcción.
+- Argos se ejecutó con `socket.connect` deshabilitado. Stanza refresca
+  siempre su índice `resources.json` por HTTP aunque los modelos ya estén
+  locales; el arnés neutraliza únicamente esa actualización
+  (`download_resources_json`) y usa los modelos locales de Argos. No se
+  descargó ningún modelo durante el experimento.
+- Calentamiento previo: `'Hola.'` en 0.70 s.
+
+| formato | adyacentes | separadas | escapes | printf | control | total |
+|---|---:|---:|---:|---:|---:|---:|
+| A `XPH{n}X` sin fusión | 14/20 | 15/15 | 10/10 | 8/8 | 7/7 | 54/60 |
+| B `XPH{n}X` + fusión | 19/20 | 15/15 | 10/10 | 8/8 | 7/7 | 59/60 |
+| C `⟦{n}⟧` + fusión | 5/20 | 4/15 | 0/10 | 3/8 | 2/7 | 14/60 |
+| D `__PH{n}__` + fusión | 0/20 | 0/15 | 0/10 | 0/8 | 0/7 | 0/60 |
+| E `XPH{n}X` + fusión + espacios | 19/20 | 15/15 | 9/10 | 8/8 | 7/7 | 58/60 |
+| F segmentación | 20/20 | 15/15 | 10/10 | 8/8 | 7/7 | 60/60 |
+
+Tiempos totales con modelo caliente:
+
+| formato | segundos |
+|---|---:|
+| A | 1.45 |
+| B | 1.22 |
+| C | 1.13 |
+| D | 3.78 |
+| E | 1.26 |
+| F | 0.86 |
+
+A se repitió: 1.41 s (segunda pasada). **Argos fue determinista**: las 60
+salidas crudas coincidieron exactamente entre las dos pasadas de A.
+
+Fallos por formato: A 6 (c01, c05, c14, c16, c19, c20); B 1 (c20); C 46;
+D 60; E 2 (c20, c40); F 0. La salida completa con `masked`, `raw` y
+`target` de cada fallo, y los 8 ejemplos por formato con semilla 42, está en
+`scratch/bench_output.txt`.
+
+### Fase 2.1b — corpus real y red de Stanza
+
+- Juego comprobado (variable `LINGUAFORGE_TEST_GAME` o ruta por defecto):
+  `/home/catp/Escritorio/juegos prueva/DEEP_VAULT_69-0.7.7-pc`.
+- La carpeta existe y contiene `game/`. Acceso de solo lectura; no se copió
+  ni se escribió nada dentro del juego.
+- Contenido de `game/`: **0 archivos `.rpy`** (excluyendo `tl/`),
+  **0 `.rpyc`**, **1 `.rpa`** (`archive.rpa`, 960 453 185 bytes) y
+  **1 `.rpyb`** (`cache/bytecode-312.rpyb`).
+- Cadenas encontradas: **0**. Porcentaje con placeholders: no calculable
+  (0/0). Porcentaje con tokens adyacentes: no calculable. Conteos por tipo y
+  top de etiquetas/interpolaciones: no aplicables. No se extrajo ni se
+  imprimió diálogo del juego.
+- Según la condición de parada de la fase, **no se generó
+  `scratch/corpus_real.py`**, **no se ejecutaron los formatos A–F sobre un
+  corpus real** y **no se ejecutó la medición de red de Stanza** del
+  apartado 4. No hay tabla de corpus real, métrica de residuos ni ejemplos.
+- Salida real de `scratch/scan_game.py`:
+
+  ```
+  juego: /home/catp/Escritorio/juegos prueva/DEEP_VAULT_69-0.7.7-pc
+  archivos .rpy en game/ (sin tl/): 0
+  archivos .rpyc en game/: 0
+  archivos .rpa en game/: 1
+  archivos .rpyb en game/: 1
+  DETENIDO: no hay archivos .rpy en game/; no se calculan porcentajes ni se continúa con el corpus.
+  ```
+
+## Fase 2.2 — Stanza y red
+
+### Decisión de formato
+
+Resumen de la Fase 2.1: A 54/60, B 59/60, C 14/60, D 0/60, E 58/60,
+F 60/60. Se adopta B (tokens `XPH{n}X` con fusión de adyacentes) como camino
+principal y F (segmentación) como respaldo. C, D y E quedan descartados.
+
+### Fusión de placeholders
+
+- `mask()` mantiene el formato `XPH{n}X` y ahora fusiona placeholders
+  adyacentes en un solo token; `tokens[n]` guarda la concatenación exacta.
+- `unmask()` y `validate()` conservan firma y semántica de multiconjunto.
+- Aserciones nuevas verificadas:
+  - `mask("Hello {b}[player]{/b}!")` → `("Hello XPH0X!", ["{b}[player]{/b}"])`.
+  - `mask("{b}{i}Hi{/i}{/b}")` → `("XPH0XHiXPH1X", ["{b}{i}", "{/i}{/b}"])`.
+  - `mask("[a][b]")` → `("XPH0X", ["[a][b]"])`.
+  - `mask("{b}Hi{/b} [x]")` → `("XPH0XHiXPH1X XPH2X", ["{b}", "{/b}", "[x]"])`.
+- Aserciones de escapes añadidas: `"{{[["`, `"100%%\\n"`, `"{{[[%%"` y
+  `"{b}\\n"` fusionan en un único token con el valor concatenado.
+- Aserciones antiguas modificadas en `tests/test_placeholders.py`:
+  - `test_mask_spec_example` pasa a esperar la fusión.
+  - `test_unmask_spec_example` añade el caso fusionado.
+  - Las pruebas de `validate` de reordenación/pérdida/duplicado/invención
+    usan ahora una fuente con tokens separados (`"{b}Hello [player] {/b}!"`)
+    para seguir probando el multiconjunto sin depender de tokens pegados.
+  - `test_lost_placeholder_becomes_error_after_one_retry` se sustituye por
+    `test_lost_placeholder_does_not_retry_and_uses_segment_fallback`.
+- Función nueva `has_stray_chars(masked_source, masked_translation)`: cuenta
+  `[ ] { } %` y devuelve True solo si hay más en la traducción.
+- La protección de términos de glosario y los placeholders se construyen
+  ahora con la misma lista de tramos: si un término es adyacente a un
+  placeholder, se fusionan en un token y al restaurar se usa el `target` del
+  término. Probado en `test_glossary_term_adjacent_to_placeholder_is_fused`.
+
+### Cadena: fin del reintento y respaldo por segmentos
+
+- Se eliminó el reintento por placeholders alterados.
+- Una unidad falla si `validate` es False o si `has_stray_chars` es True
+  después del desenmascarado.
+- Respaldo para proveedores automáticos:
+  - Se parte el `source` original en los mismos tramos protegidos.
+  - Solo se traducen tramos con al menos un carácter alfabético; los tramos
+    de espacios, dígitos o puntuación se copian.
+  - Se conservan los espacios iniciales y finales de cada tramo.
+  - Todos los tramos de las unidades fallidas se envían al mismo proveedor
+    con ids `"<id>#seg<k>"`; los reintentos de red de la sección 7 siguen
+    aplicándose.
+  - Puntuación: si el original termina en `,` `:` `;` y la traducción en
+    `.` o `-`, se sustituye el carácter final; si el original no termina en
+    `.` `!` `?` ni `…` y la traducción termina en `.`, se elimina ese punto.
+  - Éxito: `MT`, confianza `0.4`, `notes="traducción por segmentos"`.
+  - Fallo de un tramo o residuos: `ERROR`, `target=source`,
+    `notes="placeholders alterados por <provider>"`.
+- Los proveedores no automáticos mantienen su comportamiento.
+
+### Stanza y red
+
+- Sonda en dos procesos limpios con `socket.socket.connect` y
+  `socket.getaddrinfo` lanzando `OSError`, sin neutralizar nada:
+  - proceso 1: `ConnectionError` en 0.032 s.
+  - proceso 2: `ConnectionError` en 0.032 s.
+  - Mensaje truncado: `HTTPSConnectionPool(host='raw.githubusercontent.com',
+    port=443): Max retries exceeded with url:
+    /stanfordnlp/stanza-resources/main/resources_1.10.0.json ...`
+  - Resultado válido: no.
+- Stanza 1.10.1 documenta en `stanza.Pipeline` el parámetro
+  `download_method`; su propio log indica que el refresco se desactiva con
+  `download_method=None` o `DownloadMethod.REUSE_RESOURCES`. Existe además
+  `DownloadMethod.NONE`. No hay un parámetro equivalente expuesto por la API
+  de Argos.
+- Mitigación aplicada en `providers/argos_provider.py`: durante la traducción
+  se envuelve `stanza.Pipeline` de forma temporal para usar
+  `download_method=DownloadMethod.NONE`, y se restaura al terminar. No hay
+  efecto global permanente.
+- Comprobación con red bloqueada: primera llamada válida (`Hola.`) en
+  0.692 s. El test `test_translation_does_not_use_network` bloquea
+  `connect` y `getaddrinfo` y pasa. `argos_provider` no descarga ni consulta
+  red.
+
+### Resultado
+
+`pytest -q -ra`: **139 passed, 0 skipped**. Corpus Argos de 60 frases:
+0 errores, 0 residuos, 0 placeholders perdidos; 2 unidades usaron el
+respaldo (`c20`, `c41`). Mini-corpus Argos de 20 frases: 0 errores.
+
+
+
+

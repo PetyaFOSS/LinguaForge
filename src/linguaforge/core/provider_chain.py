@@ -7,7 +7,7 @@ import logging
 import math
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from linguaforge.core import placeholders
 from linguaforge.core.config import DEFAULT_CHAIN_ORDER
@@ -20,6 +20,24 @@ _LOCAL_PROVIDER_IDS = frozenset({"glossary", "tm", "manual"})
 
 #: Estados que se vuelven a procesar sin `--force`.
 _REPROCESSABLE_STATUSES = frozenset({UnitStatus.PENDING, UnitStatus.ERROR})
+
+
+@dataclass(slots=True)
+class _Piece:
+    """Tramo de una unidad enmascarada: literal o protegido."""
+
+    protected: bool
+    value: str
+    token: str | None = None
+
+
+@dataclass(slots=True)
+class _MaskedUnit:
+    """Resultado de enmascarar una unidad, con piezas para el respaldo."""
+
+    masked: str
+    tokens: dict[str, str]
+    pieces: list[_Piece]
 
 
 class ProviderChain:
@@ -174,7 +192,7 @@ class ProviderChain:
                 break
 
             if self._is_automated(provider):
-                indexed, replacements = self._run_automated(
+                indexed, mask_infos = self._run_automated(
                     provider,
                     candidates,
                     src_lang,
@@ -182,13 +200,15 @@ class ProviderChain:
                 )
             else:
                 indexed = self._run_plain(provider, candidates, src_lang, tgt_lang)
-                replacements = None
+                mask_infos = None
 
             self._apply_results(
                 provider,
                 candidates,
                 indexed,
-                replacements,
+                mask_infos,
+                src_lang,
+                tgt_lang,
                 final_ids,
                 failed_ids,
                 produced_ids,
@@ -233,70 +253,85 @@ class ProviderChain:
         units: Sequence[TranslationUnit],
         src_lang: str,
         tgt_lang: str,
-    ) -> tuple[dict[str, ProviderResult], dict[str, dict[str, str]]]:
+    ) -> tuple[dict[str, ProviderResult], dict[str, _MaskedUnit]]:
         masked_units: list[TranslationUnit] = []
-        replacements: dict[str, dict[str, str]] = {}
+        mask_infos: dict[str, _MaskedUnit] = {}
 
         for unit in units:
-            masked, mapped = self._mask_unit(unit, provider)
-            masked_units.append(replace(unit, source=masked))
-            replacements[unit.id] = mapped
+            info = self._mask_unit(unit, provider)
+            mask_infos[unit.id] = info
+            masked_units.append(replace(unit, source=info.masked))
 
         masked_by_id = {unit.id: unit for unit in masked_units}
         results = self._run_chunks(provider, masked_units, src_lang, tgt_lang)
         indexed = self._index_results(results, set(masked_by_id))
+        return indexed, mask_infos
 
-        invalid = [
-            unit_id
-            for unit_id, result in indexed.items()
-            if result.text is not None
-            and not placeholders.validate(
-                list(replacements[unit_id]),
-                result.text,
-            )
-        ]
+    @staticmethod
+    def _placeholder_spans(source: str) -> list[tuple[int, int, str]]:
+        """Posiciones de los placeholders fusionados en el texto original."""
+        masked, tokens = placeholders.mask(source)
+        spans = placeholders.token_spans(masked)
+        located: list[tuple[int, int, str]] = []
+        raw_position = 0
+        masked_position = 0
 
-        if invalid:
-            retry_units = [masked_by_id[unit_id] for unit_id in invalid]
-            retry_results = self._run_chunks(
-                provider,
-                retry_units,
-                src_lang,
-                tgt_lang,
-            )
-            invalid_set = set(invalid)
-            for result in retry_results:
-                if result.unit_id in invalid_set:
-                    indexed[result.unit_id] = result
-
-        return indexed, replacements
+        for token_index, (masked_start, masked_end) in enumerate(spans):
+            raw_position += masked_start - masked_position
+            original = tokens[token_index]
+            located.append((raw_position, raw_position + len(original), original))
+            raw_position += len(original)
+            masked_position = masked_end
+        return located
 
     def _mask_unit(
         self,
         unit: TranslationUnit,
         provider: TranslationProvider,
-    ) -> tuple[str, dict[str, str]]:
-        masked, tokens = placeholders.mask(unit.source)
-        replacements = {f"XPH{index}X": token for index, token in enumerate(tokens)}
-        next_index = len(tokens)
+    ) -> _MaskedUnit:
+        spans: list[tuple[int, int, str]] = self._placeholder_spans(unit.source)
 
         if self.glossary is not None and not provider.supports_glossary:
-            reserved = placeholders.token_spans(masked)
-            selected = [
-                (start, end, entry)
-                for start, end, entry in self.glossary.matches(masked)
-                if not any(
+            reserved = [(start, end) for start, end, _ in spans]
+            for start, end, entry in self.glossary.matches(unit.source):
+                if any(
                     token_start < end and start < token_end
                     for token_start, token_end in reserved
-                )
-            ]
-            for start, end, entry in reversed(selected):
-                token = f"XPH{next_index}X"
-                next_index += 1
-                masked = masked[:start] + token + masked[end:]
-                replacements[token] = entry.target
+                ):
+                    continue
+                spans.append((start, end, entry.target))
 
-        return masked, replacements
+        spans.sort(key=lambda item: item[0])
+        merged: list[tuple[int, int, str]] = []
+        for start, end, replacement_text in spans:
+            if merged and start == merged[-1][1]:
+                previous = merged[-1]
+                merged[-1] = (
+                    previous[0],
+                    end,
+                    previous[2] + replacement_text,
+                )
+            else:
+                merged.append((start, end, replacement_text))
+
+        pieces: list[_Piece] = []
+        tokens: dict[str, str] = {}
+        last = 0
+        for index, (start, end, replacement_text) in enumerate(merged):
+            if start > last:
+                pieces.append(_Piece(False, unit.source[last:start]))
+            token = f"XPH{index}X"
+            pieces.append(_Piece(True, replacement_text, token))
+            tokens[token] = replacement_text
+            last = end
+        if last < len(unit.source):
+            pieces.append(_Piece(False, unit.source[last:]))
+
+        masked = "".join(
+            piece.token if piece.protected and piece.token else piece.value
+            for piece in pieces
+        )
+        return _MaskedUnit(masked=masked, tokens=tokens, pieces=pieces)
 
     def _run_chunks(
         self,
@@ -410,12 +445,16 @@ class ProviderChain:
         provider: TranslationProvider,
         units: Sequence[TranslationUnit],
         indexed: Mapping[str, ProviderResult],
-        replacements: Mapping[str, dict[str, str]] | None,
+        mask_infos: Mapping[str, _MaskedUnit] | None,
+        src_lang: str,
+        tgt_lang: str,
         final_ids: set[str],
         failed_ids: set[str],
         produced_ids: set[str],
         fuzzy: dict[str, tuple[str, float, str]],
     ) -> None:
+        invalid: list[TranslationUnit] = []
+
         for unit in units:
             if unit.id in failed_ids:
                 continue
@@ -429,38 +468,195 @@ class ProviderChain:
                 continue
 
             text = result.text
-            if replacements is not None:
-                mapping = replacements[unit.id]
-                if not placeholders.validate(list(mapping), text):
-                    unit.target = unit.source
-                    unit.status = UnitStatus.ERROR
-                    unit.provider = provider.id
-                    unit.confidence = 0.0
-                    unit.notes = f"placeholders alterados por {provider.id}"
-                    failed_ids.add(unit.id)
+            if mask_infos is not None:
+                info = mask_infos[unit.id]
+                if not placeholders.validate(list(info.tokens), text):
+                    invalid.append(unit)
                     continue
-                text = placeholders.restore(text, mapping)
+                text = placeholders.restore(text, info.tokens)
+                if placeholders.has_stray_chars(
+                    info.masked,
+                    placeholders.mask(text)[0],
+                ):
+                    invalid.append(unit)
+                    continue
 
-            status = (
-                result.status
-                if isinstance(result.status, UnitStatus)
-                else UnitStatus(result.status)
+            self._apply_single(
+                provider,
+                unit,
+                result,
+                text,
+                final_ids,
+                produced_ids,
+                fuzzy,
             )
 
-            if status is UnitStatus.TM_FUZZY and not result.final:
-                fuzzy[unit.id] = (text, result.confidence, provider.id)
+        if invalid and mask_infos is not None:
+            self._segment_fallback(
+                provider,
+                invalid,
+                mask_infos,
+                src_lang,
+                tgt_lang,
+                final_ids,
+                failed_ids,
+                produced_ids,
+            )
+
+    def _apply_single(
+        self,
+        provider: TranslationProvider,
+        unit: TranslationUnit,
+        result: ProviderResult,
+        text: str,
+        final_ids: set[str],
+        produced_ids: set[str],
+        fuzzy: dict[str, tuple[str, float, str]],
+    ) -> None:
+        status = (
+            result.status
+            if isinstance(result.status, UnitStatus)
+            else UnitStatus(result.status)
+        )
+
+        if status is UnitStatus.TM_FUZZY and not result.final:
+            fuzzy[unit.id] = (text, result.confidence, provider.id)
+            return
+
+        previous_status = unit.status
+        unit.target = text
+        unit.status = status
+        unit.provider = provider.id
+        unit.confidence = result.confidence
+        if previous_status is UnitStatus.ERROR and status is not UnitStatus.ERROR:
+            unit.notes = None
+        produced_ids.add(unit.id)
+        if result.final:
+            final_ids.add(unit.id)
+
+    def _segment_fallback(
+        self,
+        provider: TranslationProvider,
+        units: Sequence[TranslationUnit],
+        mask_infos: Mapping[str, _MaskedUnit],
+        src_lang: str,
+        tgt_lang: str,
+        final_ids: set[str],
+        failed_ids: set[str],
+        produced_ids: set[str],
+    ) -> None:
+        segment_units: list[TranslationUnit] = []
+        segment_ids: dict[str, dict[int, str]] = {}
+
+        for unit in units:
+            info = mask_infos[unit.id]
+            spec: dict[int, str] = {}
+            counter = 0
+            for index, piece in enumerate(info.pieces):
+                if piece.protected:
+                    continue
+                core = piece.value.strip()
+                if not core or not any(char.isalpha() for char in core):
+                    continue
+                segment_id = f"{unit.id}#seg{counter}"
+                counter += 1
+                spec[index] = segment_id
+                segment_units.append(
+                    replace(
+                        unit,
+                        id=segment_id,
+                        source=core,
+                        target=None,
+                        status=UnitStatus.PENDING,
+                        provider=None,
+                        confidence=0.0,
+                        notes=None,
+                    )
+                )
+            segment_ids[unit.id] = spec
+
+        results = (
+            self._run_chunks(provider, segment_units, src_lang, tgt_lang)
+            if segment_units
+            else []
+        )
+        indexed = self._index_results(
+            results,
+            {segment.id for segment in segment_units},
+        )
+
+        for unit in units:
+            info = mask_infos[unit.id]
+            spec = segment_ids[unit.id]
+            pieces_out: list[str] = []
+            ok = True
+
+            for index, piece in enumerate(info.pieces):
+                if piece.protected:
+                    pieces_out.append(piece.value)
+                    continue
+                segment_id = spec.get(index)
+                if segment_id is None:
+                    pieces_out.append(piece.value)
+                    continue
+
+                result = indexed.get(segment_id)
+                if result is None or result.error or result.text is None:
+                    ok = False
+                    break
+
+                core = piece.value.strip()
+                leading = piece.value[: len(piece.value) - len(piece.value.lstrip())]
+                trailing = piece.value[len(piece.value.rstrip()) :]
+                translated = self._adjust_punctuation(core, result.text.strip())
+                pieces_out.append(f"{leading}{translated}{trailing}")
+
+            if not ok:
+                self._set_placeholder_error(unit, provider, failed_ids)
                 continue
 
-            previous_status = unit.status
-            unit.target = text
-            unit.status = status
+            final_text = "".join(pieces_out)
+            if placeholders.has_stray_chars(
+                info.masked,
+                placeholders.mask(final_text)[0],
+            ):
+                self._set_placeholder_error(unit, provider, failed_ids)
+                continue
+
+            unit.target = final_text
+            unit.status = UnitStatus.MT
             unit.provider = provider.id
-            unit.confidence = result.confidence
-            if previous_status is UnitStatus.ERROR and status is not UnitStatus.ERROR:
-                unit.notes = None
+            unit.confidence = 0.4
+            unit.notes = "traducción por segmentos"
             produced_ids.add(unit.id)
-            if result.final:
-                final_ids.add(unit.id)
+            final_ids.add(unit.id)
+
+    @staticmethod
+    def _adjust_punctuation(original: str, translated: str) -> str:
+        """Ajusta el punto final de un tramo traducido a la puntuación original."""
+        original = original.strip()
+        translated = translated.strip()
+        if not original or not translated:
+            return translated
+
+        if original[-1] in ",:;" and translated[-1] in ".-":
+            translated = translated[:-1] + original[-1]
+        if original[-1] not in ".!?…" and translated.endswith("."):
+            translated = translated[:-1]
+        return translated
+
+    @staticmethod
+    def _set_placeholder_error(
+        unit: TranslationUnit,
+        provider: TranslationProvider,
+        failed_ids: set[str],
+    ) -> None:
+        unit.target = unit.source
+        unit.status = UnitStatus.ERROR
+        unit.provider = provider.id
+        unit.confidence = 0.0
+        unit.notes = f"placeholders alterados por {provider.id}"
+        failed_ids.add(unit.id)
 
 
 def default_provider_order() -> list[str]:

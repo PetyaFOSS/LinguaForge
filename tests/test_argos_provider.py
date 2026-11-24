@@ -93,12 +93,16 @@ def test_real_availability_and_translation() -> None:
 
 @pytest.mark.argos
 def test_translation_does_not_use_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    from argostranslate import translate as argos_translate
+
+    argos_translate.get_installed_languages.cache_clear()
     argos_provider._MODEL_CACHE.clear()
 
     def deny_connection(*args: object, **kwargs: object) -> None:
-        raise AssertionError("translate_batch intentó usar la red")
+        raise OSError("translate_batch intentó usar la red")
 
     monkeypatch.setattr(socket.socket, "connect", deny_connection)
+    monkeypatch.setattr(socket, "getaddrinfo", deny_connection)
     provider = ArgosProvider({"src_lang": "en", "tgt_lang": "es"})
 
     results = provider.translate_batch([_unit("u1", "Hello")], "en", "es")

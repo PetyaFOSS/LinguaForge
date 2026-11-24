@@ -5,7 +5,8 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from typing import Any
 
 from linguaforge.core.glossary import Glossary
@@ -40,6 +41,34 @@ def _pair_installed(src_lang: str, tgt_lang: str) -> bool:
         entry.from_code == src_lang and entry.to_code == tgt_lang
         for entry in package.get_installed_packages()
     )
+
+
+@contextmanager
+def _offline_stanza() -> Iterator[None]:
+    """Evita que Stanza refresque su índice de recursos mientras se traduce.
+
+    `stanza.Pipeline` documenta `download_method`; se usa `NONE` para que
+    cargue exclusivamente los recursos locales. El parche es temporal y se
+    restaura al salir.
+    """
+    try:
+        import stanza
+        from stanza.pipeline.core import DownloadMethod
+    except Exception:
+        yield
+        return
+
+    original_pipeline = stanza.Pipeline
+
+    def offline_pipeline(*args: Any, **kwargs: Any) -> Any:
+        kwargs.setdefault("download_method", DownloadMethod.NONE)
+        return original_pipeline(*args, **kwargs)
+
+    stanza.Pipeline = offline_pipeline  # type: ignore[assignment]
+    try:
+        yield
+    finally:
+        stanza.Pipeline = original_pipeline  # type: ignore[assignment]
 
 
 class ArgosProvider(TranslationProvider):
@@ -120,32 +149,33 @@ class ArgosProvider(TranslationProvider):
         started = time.perf_counter()
         results: list[ProviderResult] = []
 
-        for unit in units:
-            if not unit.source.strip():
-                continue
-            try:
-                translation = self._translation(src_lang, tgt_lang)
-                text = translation.translate(unit.source)
-            except Exception as exc:
+        with _offline_stanza():
+            for unit in units:
+                if not unit.source.strip():
+                    continue
+                try:
+                    translation = self._translation(src_lang, tgt_lang)
+                    text = translation.translate(unit.source)
+                except Exception as exc:
+                    results.append(
+                        ProviderResult(
+                            unit_id=unit.id,
+                            text=None,
+                            confidence=0.0,
+                            error=str(exc),
+                        )
+                    )
+                    continue
+
                 results.append(
                     ProviderResult(
                         unit_id=unit.id,
-                        text=None,
-                        confidence=0.0,
-                        error=str(exc),
+                        text=text,
+                        confidence=0.5,
+                        final=True,
+                        status=UnitStatus.MT,
                     )
                 )
-                continue
-
-            results.append(
-                ProviderResult(
-                    unit_id=unit.id,
-                    text=text,
-                    confidence=0.5,
-                    final=True,
-                    status=UnitStatus.MT,
-                )
-            )
 
         elapsed = time.perf_counter() - started
         total = len(units)

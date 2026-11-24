@@ -1,0 +1,302 @@
+[
+  {
+    "id": "c01",
+    "source": "Hello, {b}[player]{/b}!",
+    "group": "adjacent"
+  },
+  {
+    "id": "c02",
+    "source": "{i}[name]{/i} smiled.",
+    "group": "adjacent"
+  },
+  {
+    "id": "c03",
+    "source": "[a][b] arrived.",
+    "group": "adjacent"
+  },
+  {
+    "id": "c04",
+    "source": "{b}{i}Warning{/i}{/b}: leave now.",
+    "group": "adjacent"
+  },
+  {
+    "id": "c05",
+    "source": "Thanks, {color=#f00}[player!t]{/color}.",
+    "group": "adjacent"
+  },
+  {
+    "id": "c06",
+    "source": "[player]{w=0.5}[gold] left.",
+    "group": "adjacent"
+  },
+  {
+    "id": "c07",
+    "source": "{b}Go{/b}[player]!",
+    "group": "adjacent"
+  },
+  {
+    "id": "c08",
+    "source": "[x][y][z] are here.",
+    "group": "adjacent"
+  },
+  {
+    "id": "c09",
+    "source": "{i}{b}Danger{/b}{/i}!",
+    "group": "adjacent"
+  },
+  {
+    "id": "c10",
+    "source": "Wait, {w=0.5}[name].",
+    "group": "adjacent"
+  },
+  {
+    "id": "c11",
+    "source": "[a.b][c.d] agree.",
+    "group": "adjacent"
+  },
+  {
+    "id": "c12",
+    "source": "{size=+4}[title]{/size} opened.",
+    "group": "adjacent"
+  },
+  {
+    "id": "c13",
+    "source": "[player][name] spoke.",
+    "group": "adjacent"
+  },
+  {
+    "id": "c14",
+    "source": "{b}Ready?{/b}[player]",
+    "group": "adjacent"
+  },
+  {
+    "id": "c15",
+    "source": "At [time]{w=0.2}[place], we met.",
+    "group": "adjacent"
+  },
+  {
+    "id": "c16",
+    "source": "{color=#0f0}{b}Good{/b}{/color}!",
+    "group": "adjacent"
+  },
+  {
+    "id": "c17",
+    "source": "[item][count] found.",
+    "group": "adjacent"
+  },
+  {
+    "id": "c18",
+    "source": "{i}Hi{/i}[player]{w=0.5}",
+    "group": "adjacent"
+  },
+  {
+    "id": "c19",
+    "source": "{b}{i}{u}Now{/u}{/i}{/b}!",
+    "group": "adjacent"
+  },
+  {
+    "id": "c20",
+    "source": "[name]!{w=0.5}[player]?",
+    "group": "adjacent"
+  },
+  {
+    "id": "c21",
+    "source": "You have [gold] coins and [items] items.",
+    "group": "separated"
+  },
+  {
+    "id": "c22",
+    "source": "Press {b}Start{/b} to continue.",
+    "group": "separated"
+  },
+  {
+    "id": "c23",
+    "source": "Talk to [npc.name] before [time].",
+    "group": "separated"
+  },
+  {
+    "id": "c24",
+    "source": "The {b}king{/b} has many soldiers.",
+    "group": "separated"
+  },
+  {
+    "id": "c25",
+    "source": "{i}Listen{/i} carefully to [player].",
+    "group": "separated"
+  },
+  {
+    "id": "c26",
+    "source": "Give [player] the [item].",
+    "group": "separated"
+  },
+  {
+    "id": "c27",
+    "source": "Open {b}Menu{/b} and choose [option].",
+    "group": "separated"
+  },
+  {
+    "id": "c28",
+    "source": "[hero] found {b}gold{/b} in [chest].",
+    "group": "separated"
+  },
+  {
+    "id": "c29",
+    "source": "Ask [npc.name] about {b}the quest{/b}.",
+    "group": "separated"
+  },
+  {
+    "id": "c30",
+    "source": "Wait for [time], then talk to [player].",
+    "group": "separated"
+  },
+  {
+    "id": "c31",
+    "source": "{b}Welcome{/b} to [place], [name].",
+    "group": "separated"
+  },
+  {
+    "id": "c32",
+    "source": "Use [key] on {b}the door{/b}.",
+    "group": "separated"
+  },
+  {
+    "id": "c33",
+    "source": "[player] and [companion] left [place].",
+    "group": "separated"
+  },
+  {
+    "id": "c34",
+    "source": "The {i}old{/i} [item] was [quality].",
+    "group": "separated"
+  },
+  {
+    "id": "c35",
+    "source": "Tell [name] that {b}we are ready{/b}.",
+    "group": "separated"
+  },
+  {
+    "id": "c36",
+    "source": "Literal {{braces}} and [[brackets]].",
+    "group": "escapes"
+  },
+  {
+    "id": "c37",
+    "source": "100%% sure.",
+    "group": "escapes"
+  },
+  {
+    "id": "c38",
+    "source": "Line one\\nLine two.",
+    "group": "escapes"
+  },
+  {
+    "id": "c39",
+    "source": "Use {{name}} to greet [[player]].",
+    "group": "escapes"
+  },
+  {
+    "id": "c40",
+    "source": "{{literal}} is here.",
+    "group": "escapes"
+  },
+  {
+    "id": "c41",
+    "source": "A [[bracket]] and a %% sign.",
+    "group": "escapes"
+  },
+  {
+    "id": "c42",
+    "source": "First\\nSecond\\nThird.",
+    "group": "escapes"
+  },
+  {
+    "id": "c43",
+    "source": "{{Nested}} [[marks]] and %%.",
+    "group": "escapes"
+  },
+  {
+    "id": "c44",
+    "source": "Type {{x}} then [[y]].",
+    "group": "escapes"
+  },
+  {
+    "id": "c45",
+    "source": "End with {{brace}} and [[x]]",
+    "group": "escapes"
+  },
+  {
+    "id": "c46",
+    "source": "You have %s coins.",
+    "group": "printf"
+  },
+  {
+    "id": "c47",
+    "source": "Score: %d points.",
+    "group": "printf"
+  },
+  {
+    "id": "c48",
+    "source": "Hello, %(name)s!",
+    "group": "printf"
+  },
+  {
+    "id": "c49",
+    "source": "%s and %d are ready.",
+    "group": "printf"
+  },
+  {
+    "id": "c50",
+    "source": "Give %(item)s to [player].",
+    "group": "printf"
+  },
+  {
+    "id": "c51",
+    "source": "Press %s to continue.",
+    "group": "printf"
+  },
+  {
+    "id": "c52",
+    "source": "%(name)s arrived.",
+    "group": "printf"
+  },
+  {
+    "id": "c53",
+    "source": "You need %d %(resource)s.",
+    "group": "printf"
+  },
+  {
+    "id": "c54",
+    "source": "Wait {w=0.5} for the result.",
+    "group": "control"
+  },
+  {
+    "id": "c55",
+    "source": "This line is instant.{nw}",
+    "group": "control"
+  },
+  {
+    "id": "c56",
+    "source": "{p}The story continues.",
+    "group": "control"
+  },
+  {
+    "id": "c57",
+    "source": "Use {fast} mode now.",
+    "group": "control"
+  },
+  {
+    "id": "c58",
+    "source": "This is {color=#f00}red{/color} text.",
+    "group": "control"
+  },
+  {
+    "id": "c59",
+    "source": "{w=0.5}{nw} A pause and no wait.",
+    "group": "control"
+  },
+  {
+    "id": "c60",
+    "source": "Ready?{w=0.5}{p} Continue.",
+    "group": "control"
+  }
+]

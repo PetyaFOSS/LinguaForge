@@ -1,9 +1,10 @@
 """Enmascarado, restauración y validación de placeholders de texto.
 
 Los marcadores propios del motor de juego se sustituyen por tokens
-`XPH{n}X` para que un proveedor automático no los altere. La validación
-compara multiconjuntos: se permite reordenar, pero no perder, duplicar ni
-inventar tokens.
+`XPH{n}X` para que un proveedor automático no los altere. Los placeholders
+adyacentes (sin ningún carácter entre ellos) se fusionan en un solo token.
+La validación compara multiconjuntos: se permite reordenar, pero no perder,
+duplicar ni inventar tokens.
 """
 
 from __future__ import annotations
@@ -21,12 +22,6 @@ _FORMAT_RE = re.compile(r"%(?:\([^()\s]+\))?[sd]")
 _INDEX_RE = re.compile(r"^XPH(\d+)X$")
 
 
-def _add_token(tokens: list[str], value: str) -> str:
-    """Añade `value` a la lista y devuelve su token."""
-    tokens.append(value)
-    return f"XPH{len(tokens) - 1}X"
-
-
 def _match_bracket(text: str, start: int) -> int:
     """Devuelve el índice del `]` que cierra el `[` de `start`, o -1."""
     depth = 0
@@ -41,14 +36,17 @@ def _match_bracket(text: str, start: int) -> int:
     return -1
 
 
-def mask(text: str) -> tuple[str, list[str]]:
-    """Sustituye los placeholders de `text` por tokens.
+def _append_piece(pieces: list[tuple[bool, str]], is_token: bool, value: str) -> None:
+    """Añade un tramo literal o de placeholder, compactando literales."""
+    if not is_token and pieces and not pieces[-1][0]:
+        pieces[-1] = (False, pieces[-1][1] + value)
+    else:
+        pieces.append((is_token, value))
 
-    Devuelve `(texto_enmascarado, tokens)` donde `tokens[i]` es el texto
-    original del token `XPH{i}X`.
-    """
-    tokens: list[str] = []
-    out: list[str] = []
+
+def _pieces(text: str) -> list[tuple[bool, str]]:
+    """Divide el texto en literales y placeholders, sin fusionar todavía."""
+    pieces: list[tuple[bool, str]] = []
     index = 0
     length = len(text)
 
@@ -58,50 +56,77 @@ def mask(text: str) -> tuple[str, list[str]]:
         # Escapes de llave y corchete: `{{` y `[[` van antes que sus
         # respectivos bloques para no consumirlos como etiquetas.
         if char == "{" and text.startswith("{{", index):
-            out.append(_add_token(tokens, "{{"))
+            _append_piece(pieces, True, "{{")
             index += 2
             continue
 
         if char == "{":
             end = text.find("}", index + 1)
             if end != -1 and "{" not in text[index + 1 : end]:
-                out.append(_add_token(tokens, text[index : end + 1]))
+                _append_piece(pieces, True, text[index : end + 1])
                 index = end + 1
                 continue
 
         if char == "[" and text.startswith("[[", index):
-            out.append(_add_token(tokens, "[["))
+            _append_piece(pieces, True, "[[")
             index += 2
             continue
 
         if char == "[":
             end = _match_bracket(text, index)
             if end != -1:
-                out.append(_add_token(tokens, text[index : end + 1]))
+                _append_piece(pieces, True, text[index : end + 1])
                 index = end + 1
                 continue
 
         if char == "%" and text.startswith("%%", index):
-            out.append(_add_token(tokens, "%%"))
+            _append_piece(pieces, True, "%%")
             index += 2
             continue
 
         if char == "%":
             match = _FORMAT_RE.match(text, index)
             if match is not None:
-                out.append(_add_token(tokens, match.group(0)))
+                _append_piece(pieces, True, match.group(0))
                 index = match.end()
                 continue
 
         if char == "\\" and text.startswith("\\n", index):
-            out.append(_add_token(tokens, "\\n"))
+            _append_piece(pieces, True, "\\n")
             index += 2
             continue
 
-        out.append(char)
+        _append_piece(pieces, False, char)
         index += 1
 
-    return "".join(out), tokens
+    return pieces
+
+
+def mask(text: str) -> tuple[str, list[str]]:
+    """Sustituye los placeholders de `text` por tokens.
+
+    Los placeholders contiguos se agrupan en un único token cuyo valor es la
+    concatenación exacta de todos ellos. Devuelve
+    `(texto_enmascarado, tokens)`, donde `tokens[i]` es el texto original del
+    token `XPH{i}X`.
+    """
+    merged: list[tuple[bool, str]] = []
+    for is_token, value in _pieces(text):
+        if is_token and merged and merged[-1][0]:
+            merged[-1] = (True, merged[-1][1] + value)
+        else:
+            merged.append((is_token, value))
+
+    tokens: list[str] = []
+    output: list[str] = []
+    for is_token, value in merged:
+        if is_token:
+            token = f"XPH{len(tokens)}X"
+            tokens.append(value)
+            output.append(token)
+        else:
+            output.append(value)
+    return "".join(output), tokens
 
 
 def restore(masked_text: str, replacements: Mapping[str, str]) -> str:
@@ -146,3 +171,11 @@ def validate(
 
     actual = Counter(TOKEN_RE.findall(translated_text))
     return expected == actual
+
+
+def has_stray_chars(masked_source: str, masked_translation: str) -> bool:
+    """True si la traducción tiene más `[ ] { } %` que el original."""
+    return any(
+        masked_translation.count(char) > masked_source.count(char)
+        for char in "[]{}%"
+    )

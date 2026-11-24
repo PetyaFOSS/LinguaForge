@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import json
 import threading
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
 
+from linguaforge.core import placeholders as ph
 from linguaforge.core.glossary import Glossary
 from linguaforge.core.models import ProviderResult, TranslationUnit, UnitStatus
 from linguaforge.core.provider_chain import ProviderChain
@@ -17,6 +20,10 @@ from linguaforge.providers.argos_provider import ArgosProvider
 from linguaforge.providers.base import TranslationProvider
 from linguaforge.providers.glossary_provider import GlossaryProvider
 from linguaforge.providers.tm_provider import TMProvider
+
+CORPUS_FIXTURE = (
+    Path(__file__).resolve().parent / "fixtures" / "token_corpus_en.json"
+)
 
 
 class FixedProvider(TranslationProvider):
@@ -252,3 +259,60 @@ def test_argos_mini_corpus_placeholder_error_rate() -> None:
         f"errores={errors}"
     )
     assert len(units) == len(MINI_CORPUS)
+
+
+def test_token_corpus_fixture_shape() -> None:
+    corpus = json.loads(CORPUS_FIXTURE.read_text(encoding="utf-8"))
+    assert len(corpus) == 60
+    assert Counter(item["group"] for item in corpus) == {
+        "adjacent": 20,
+        "separated": 15,
+        "escapes": 10,
+        "printf": 8,
+        "control": 7,
+    }
+    assert all({"id", "source", "group"} <= set(item) for item in corpus)
+
+
+@pytest.mark.argos
+def test_argos_full_token_corpus_has_no_errors() -> None:
+    argos_provider._MODEL_CACHE.clear()
+    corpus = json.loads(CORPUS_FIXTURE.read_text(encoding="utf-8"))
+    units = [
+        _unit(item["id"], item["source"])
+        for item in corpus
+    ]
+    provider = ArgosProvider({"src_lang": "en", "tgt_lang": "es"})
+    chain = ProviderChain([provider], order=["argos"], batch_size=60)
+
+    chain.translate(units, "en", "es")
+
+    errors = [unit.id for unit in units if unit.status is UnitStatus.ERROR]
+    stray = []
+    missing = []
+    fallback = []
+    for unit in units:
+        target = unit.target or ""
+        masked_source, source_tokens = ph.mask(unit.source)
+        masked_target, _ = ph.mask(target)
+        if ph.has_stray_chars(masked_source, masked_target):
+            stray.append(unit.id)
+        for token, expected in Counter(source_tokens).items():
+            if target.count(token) != expected:
+                missing.append(unit.id)
+                break
+        if unit.notes == "traducción por segmentos":
+            fallback.append(unit.id)
+
+    print(
+        "argos corpus 60: "
+        f"ERROR={len(errors)} {errors}; "
+        f"stray={len(stray)} {stray}; "
+        f"placeholders_faltantes={len(missing)} {missing}; "
+        f"respaldo={len(fallback)} {fallback}"
+    )
+    assert errors == []
+    assert stray == []
+    assert missing == []
+    assert len(units) == 60
+    assert provider.is_available() == (True, "")
