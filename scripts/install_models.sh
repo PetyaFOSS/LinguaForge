@@ -238,23 +238,38 @@ valid_installed() {
 
 write_smoke_script() {
   cat >"$TMP_DIR/smoke.py" <<'PY'
+import os
 import sys
 
 import ctranslate2
 import sentencepiece as spm
 
 model_dir = sys.argv[1]
-source_spm = sys.argv[2]
-token = sys.argv[3] if len(sys.argv) > 3 else ""
-
-translator = ctranslate2.Translator(model_dir, device="cpu")
-processor = spm.SentencePieceProcessor(model_file=source_spm)
-tokens = processor.encode("Hello, how are you?", out_type=str)
-kwargs = {}
+token = sys.argv[2] if len(sys.argv) > 2 else ""
+source = "Hello, how are you?"
+source_sp = spm.SentencePieceProcessor(
+    model_file=os.path.join(model_dir, "source.spm")
+)
+target_sp = spm.SentencePieceProcessor(
+    model_file=os.path.join(model_dir, "target.spm")
+)
+tokens = source_sp.encode(source, out_type=str)
 if token:
-    kwargs["target_prefix"] = [[token]]
-result = translator.translate_batch([tokens], **kwargs)
-print("SMOKE_OK " + " ".join(result[0].hypotheses[0]))
+    tokens = [token, *tokens]
+tokens = [*tokens, "</s>"]
+translator = ctranslate2.Translator(model_dir, device="cpu")
+result = translator.translate_batch([tokens], beam_size=4)
+hypothesis = list(result[0].hypotheses[0])
+if hypothesis and hypothesis[-1] == "</s>":
+    hypothesis = hypothesis[:-1]
+output = target_sp.decode(hypothesis).strip()
+if not output:
+    print("SMOKE_FAIL empty")
+    sys.exit(1)
+if output == source:
+    print("SMOKE_FAIL identical to input")
+    sys.exit(1)
+print("SMOKE_OK " + output)
 PY
 }
 
@@ -293,7 +308,7 @@ setup_toolchain() {
 
 smoke_test() {
   local model_dir="$1" token="$2" log="$3"
-  "$VENV/bin/python" "$TMP_DIR/smoke.py" "$model_dir" "$model_dir/source.spm" "$token" >>"$log" 2>&1
+  "$VENV/bin/python" "$TMP_DIR/smoke.py" "$model_dir" "$token" >>"$log" 2>&1
 }
 
 install_one() {
@@ -385,7 +400,7 @@ install_one() {
       installed_at: $installed_at,
       ctranslate2_version: $ct2,
       quantization: $quantization,
-      target_token: $token,
+      target_token: (if $token == "" then null else $token end),
       model: $name,
       smoke_test: "ok"
     }' >"$final/model_info.json"

@@ -33,6 +33,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 10.0 — lanzador gráfico e instalador de modelos](#fase-100--lanzador-gráfico-e-instalador-de-modelos)
 - [Fase 10.0b — UX de selección de carpetas](#fase-100b--ux-de-selección-de-carpetas)
 - [Fase 10.0c — Corrección del motor en zenity](#fase-100c--corrección-del-motor-en-zenity)
+- [Fase 10.1 — Proveedor OPUS-MT](#fase-101--proveedor-opus-mt)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -2451,3 +2452,56 @@ radiolist, zenity 4.2.2 devolvió `TRUE` y la GUI mostró
 - El test con zenity falso comprueba que la línea del `--radiolist` usa
   `--print-column=2`.
 - `pytest -q -ra`: **285 passed, 2 skipped**; `shellcheck` 0.
+
+## Fase 10.1 — Proveedor OPUS-MT
+
+- Entorno: modelo base `opus-mt-en-es` **instalado** (79 MB, int8),
+  `ctranslate2 4.9.1`, `sentencepiece 0.2.3`; `doctor` lista
+  `opus_mt(api 1)`. El modelo big **no** está instalado.
+- Nuevo `src/linguaforge/providers/opus_mt_provider.py`:
+  `id="opus_mt"`, `requires_network=False`, `requires_gpu=False`,
+  `supports_glossary=False`; imports perezosos de CTranslate2/SentencePiece.
+- Config `[providers.opus_mt]`: `variant` (`base`|`big`), `model_dir`
+  (por defecto el directorio de `install_models.sh`, resolviendo el subdirectorio
+  del modelo), `beam_size` (4), `compute_type` (`int8`), `max_batch_size`
+  (**32**, medido con lotes 8/16/32/64; 32/64 fueron los mejores),
+  `intra_threads` (0 = automático). Cada clave valida con su ruta
+  `providers.opus_mt.<clave>` en el error.
+- `is_available()` comprueba extra, directorio, `model.bin`,
+  `shared_vocabulary.json|txt` y `source.spm`/`target.spm`; el motivo incluye
+  `scripts/install_models.sh --model <variant>`. No usa red.
+- Formato verificado con el modelo real y la documentación oficial de
+  CTranslate2 OPUS-MT: se tokeniza con `source.spm`, **se añade `</s>`**
+  al final de la entrada (sin él la salida degenera), se decodifica con
+  `target.spm` y se elimina un `</s>` final de la hipótesis si aparece.
+  Si `model_info.json` trae `target_token` no vacío, se antepone a los tokens
+  de entrada; `null`/vacío/ausente no añaden token.
+- Resultados por unidad: `status=MT`, `confidence=0.5` (igual que Argos),
+  `final=True`; un error del lote o del modelo se devuelve por unidad sin
+  excepción. El proveedor no toca los tokens `XPH…`; la cadena valida y usa
+  el respaldo por segmentos.
+- Registro: `pipeline.py` solo añade el import y la entrada `"opus_mt"` (2
+  líneas). `pyproject.toml`: extra `[opus]` (`ctranslate2`, `sentencepiece`),
+  entry point `linguaforge.providers` y marker `opus`.
+- `scripts/install_models.sh`: el smoke test ahora añade `</s>`, usa
+  `source.spm`/`target.spm`, falla si la salida está vacía o es idéntica a la
+  entrada, y escribe `target_token` como `null` o el token. Verificado con el
+  script embebido real: `SMOKE_OK Hola, ¿cómo estás?`.
+- `scripts/linguaforge_gui.sh`: la fila OPUS-MT muestra «disponible» cuando
+  `doctor` lista `opus_mt` y el modelo está instalado; «no instalado (se puede
+  instalar)» si el proveedor está registrado pero falta el modelo, con oferta
+  de ejecutar `install_models.sh`; solo muestra «no disponible (requiere Fase
+  10.1)» si el proveedor no está registrado.
+- Tests: 17 en `tests/test_opus_mt_provider.py` (disponibilidad, config,
+  token, errores por unidad, cadena con placeholders y respaldo por segmentos,
+  y real). El test real de 20 frases tardó **0.0686 s** en total
+  (**0.0034 s/frase**) tras un warm-up. Test de GUI con zenity falso para fila
+  disponible, selección de `opus_base` y oferta de instalación de `opus_big`;
+  E2E headless con `opus_base` sobre el fixture.
+- `pytest -q -ra`: **305 passed, 2 skipped**. Los tests `opus` se ejecutaron
+  (modelo base instalado); no hubo skips `opus`. Solo se omiten el SDK real
+  sin `LINGUAFORGE_TEST_GAME` y el benchmark.
+- `pip install -e ".[dev,opus]"` y `compileall` con código 0; `shellcheck` 0.
+- No se tocaron `engines/`, `plugins/` ni `providers/base.py`.
+
+No se recomienda ni se aplica ningún otro cambio de código.

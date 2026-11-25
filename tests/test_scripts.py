@@ -248,7 +248,11 @@ def test_cancel_and_resume(tmp_path: Path) -> None:
     assert (tmp_path / "copy" / "jugar_es.sh").is_file()
 
 
-def test_fake_zenity_folder_validation(tmp_path: Path) -> None:
+def fake_zenity_flow(
+    tmp_path: Path,
+    engine: str = "argos",
+    install_answer: int = 1,
+) -> tuple[Path, Path, dict[str, str], Path, Path]:
     game = prepare_game(tmp_path)
     sdk = fake_sdk(tmp_path)
     (game / "game" / "tl" / "None").mkdir(parents=True, exist_ok=True)
@@ -280,11 +284,12 @@ def test_fake_zenity_folder_validation(tmp_path: Path) -> None:
         "      *) exit 1 ;;\n"
         "    esac\n"
         "    ;;\n"
-        '  *"--list"*"--radiolist"*) printf \'%s\\n\' "argos" ;;\n'
+        '  *"--list"*"--radiolist"*) printf \'%s\\n\' "${FAKE_ENGINE:-argos}" ;;\n'
         '  *"--list"*"Idioma"*) printf \'%s\\n\' "Inglés → Español" ;;\n'
         '  *"--list"*"Método"*) printf \'%s\\n\' "Abrir selector" ;;\n'
         '  *"--list"*"Corregir carpeta"*) printf \'%s\\n\' "Usar la carpeta contenedora" ;;\n'
         '  *"--list"*"Confirmar"*) printf \'%s\\n\' "Continuar" ;;\n'
+        '  *"--question"*"Instalar modelo OPUS-MT"*) exit "${FAKE_INSTALL_ANSWER:-1}" ;;\n'
         '  *"--question"*) exit 1 ;;\n'
         "  *) exit 0 ;;\n"
         "esac\n",
@@ -303,7 +308,20 @@ def test_fake_zenity_folder_validation(tmp_path: Path) -> None:
         "FAKE_SDK": str(sdk),
         "FAKE_SDK_COUNT": str(tmp_path / "sdk_count"),
         "FAKE_ZENITY_LOG": str(log),
+        "FAKE_ENGINE": engine,
+        "FAKE_INSTALL_ANSWER": str(install_answer),
     }
+    return game, sdk, env, log, config_dir
+
+
+def _opus_model(variant: str) -> Path:
+    base = Path.home() / ".local" / "share"
+    name = "opus-mt-en-es" if variant == "base" else "opus-mt-tc-big-en-es"
+    return base / "linguaforge" / "models" / "opus-mt" / name
+
+
+def test_fake_zenity_folder_validation(tmp_path: Path) -> None:
+    game, sdk, env, log, config_dir = fake_zenity_flow(tmp_path)
     before = tree_hash(game)
     completed = subprocess.run(
         [str(GUI)],
@@ -327,6 +345,8 @@ def test_fake_zenity_folder_validation(tmp_path: Path) -> None:
     assert "Confirmar SDK" in text
     radiolist_line = next(line for line in text.splitlines() if "--radiolist" in line)
     assert "--print-column=2" in radiolist_line
+    assert "OPUS-MT base — disponible" in text
+    assert "OPUS-MT big — no instalado" in text or "OPUS-MT big — disponible" in text
     default_dir = Path.home() / "proyectos"
     if not default_dir.is_dir():
         default_dir = Path.home()
@@ -334,8 +354,57 @@ def test_fake_zenity_folder_validation(tmp_path: Path) -> None:
     conf = (config_dir / "launcher.conf").read_text(encoding="utf-8")
     assert f"GAME={game}" in conf
     assert f"SDK={sdk}" in conf
+    bad_sdk = Path("/home/catp/proyectos/bloom_jugable")
+    if not bad_sdk.is_dir() or (bad_sdk / "renpy.sh").is_file():
+        bad_sdk = tmp_path / "bad_sdk"
     assert str(bad_sdk) not in conf
     assert "se descarta" in completed.stderr
+
+
+@pytest.mark.opus
+def test_fake_zenity_selects_opus_base(tmp_path: Path) -> None:
+    if not (_opus_model("base") / "model.bin").is_file():
+        pytest.skip("modelo OPUS-MT base no instalado")
+    game, _sdk, env, log, _config = fake_zenity_flow(tmp_path, engine="opus_base")
+    before = tree_hash(game)
+    completed = subprocess.run(
+        [str(GUI)],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode == 0, completed.stderr
+    text = log.read_text(encoding="utf-8")
+    assert "OPUS-MT base — disponible" in text
+    assert "Motor: opus_base" in text
+    assert not (tmp_path / "copy").exists()
+    assert tree_hash(game) == before
+
+
+def test_fake_zenity_offers_opus_install(tmp_path: Path) -> None:
+    if (_opus_model("big") / "model.bin").is_file():
+        pytest.skip("modelo OPUS-MT big ya instalado")
+    game, _sdk, env, log, _config = fake_zenity_flow(
+        tmp_path, engine="opus_big", install_answer=1
+    )
+    before = tree_hash(game)
+    completed = subprocess.run(
+        [str(GUI)],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode == 5, completed.stderr
+    text = log.read_text(encoding="utf-8")
+    assert "OPUS-MT big — no instalado" in text
+    assert "Instalar modelo OPUS-MT" in text
+    assert "scripts/install_models.sh --model big" in text
+    assert not (tmp_path / "copy").exists()
+    assert tree_hash(game) == before
 
 
 @pytest.mark.sdk
@@ -346,6 +415,34 @@ def test_headless_with_real_sdk(tmp_path: Path, sdk_path: Path) -> None:
         [str(GUI), "--headless"],
         cwd=ROOT,
         env=gui_env(tmp_path, game, sdk_path),
+        capture_output=True,
+        text=True,
+        timeout=900,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert tree_hash(game) == before
+    total, status, targets = units_stats(tmp_path / "project")
+    assert total > 0
+    assert status.get("pending", 0) == 0
+    assert targets == total
+    wrapper = tmp_path / "copy" / "jugar_es.sh"
+    assert wrapper.is_file()
+    assert "RENPY_LANGUAGE=spanish" in wrapper.read_text(encoding="utf-8")
+
+
+@pytest.mark.opus
+def test_headless_with_opus_base(tmp_path: Path) -> None:
+    if not (_opus_model("base") / "model.bin").is_file():
+        pytest.skip("modelo OPUS-MT base no instalado")
+    game = prepare_game(tmp_path)
+    sdk = fake_sdk(tmp_path)
+    env = gui_env(tmp_path, game, sdk)
+    env["LF_ENGINE"] = "opus_base"
+    before = tree_hash(game)
+    completed = subprocess.run(
+        [str(GUI), "--headless"],
+        cwd=ROOT,
+        env=env,
         capture_output=True,
         text=True,
         timeout=900,

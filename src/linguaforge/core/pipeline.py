@@ -32,6 +32,7 @@ from linguaforge.providers.glossary_provider import GlossaryProvider
 from linguaforge.providers.libretranslate_provider import LibreTranslateProvider
 from linguaforge.providers.manual_provider import ImportReport, ManualProvider
 from linguaforge.providers.ollama_provider import OllamaProvider
+from linguaforge.providers.opus_mt_provider import OpusMtProvider
 from linguaforge.providers.tm_provider import TMProvider
 
 
@@ -100,6 +101,7 @@ def _provider_classes() -> dict[str, type[TranslationProvider]]:
         "glossary": GlossaryProvider,
         "tm": TMProvider,
         "argos": ArgosProvider,
+        "opus_mt": OpusMtProvider,
         "apertium": ApertiumProvider,
         "libretranslate": LibreTranslateProvider,
         "ollama": OllamaProvider,

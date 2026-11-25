@@ -462,12 +462,43 @@ save_conf() {
   printf 'GAME=%s\nSDK=%s\n' "${GAME:-}" "${SDK:-}" >"$CONF"
 }
 
-engine_available() {
-  local engine="$1" doctor
+provider_registered() {
+  local provider="$1" doctor
   doctor=$("$CLI" doctor 2>/dev/null) || return 1
+  grep -q "${provider}(" <<<"$doctor"
+}
+
+opus_model_name() {
+  case "$1" in
+    base) printf '%s\n' "opus-mt-en-es" ;;
+    big) printf '%s\n' "opus-mt-tc-big-en-es" ;;
+  esac
+}
+
+opus_model_root() {
+  local base="${XDG_DATA_HOME:-$HOME/.local/share}"
+  printf '%s\n' "$base/linguaforge/models/opus-mt"
+}
+
+opus_model_installed() {
+  local variant="$1" dir
+  dir="$(opus_model_root)/$(opus_model_name "$variant")"
+  [[ -f "$dir/model.bin" ]] || return 1
+  [[ -f "$dir/source.spm" ]] || return 1
+  [[ -f "$dir/target.spm" ]] || return 1
+  [[ -f "$dir/shared_vocabulary.json" || -f "$dir/shared_vocabulary.txt" ]]
+}
+
+engine_available() {
+  local engine="$1"
   case "$engine" in
-    argos) grep -q "Argos en→es: sí" <<<"$doctor" ;;
-    opus_base|opus_big) grep -q "opus_mt" <<<"$doctor" ;;
+    argos)
+      "$CLI" doctor 2>/dev/null | grep -q "Argos en→es: sí"
+      ;;
+    opus_base|opus_big)
+      provider_registered opus_mt || return 1
+      opus_model_installed "${engine#opus_}"
+      ;;
     *) return 1 ;;
   esac
 }
@@ -508,14 +539,30 @@ choose_engine() {
     fi
     return 0
   fi
-  local rows=() choice="" attempts=0
+  local rows=() choice="" attempts=0 opus_registered=0 variant install_log question
   rows=(TRUE "argos" "Argos (local, CPU)")
   if ! engine_available argos; then
     rows[0]=FALSE
     rows[2]="Argos — no disponible"
   fi
-  rows+=(FALSE "opus_base" "OPUS-MT base — no disponible (requiere Fase 10.1)")
-  rows+=(FALSE "opus_big" "OPUS-MT big — no disponible (requiere Fase 10.1)")
+  if provider_registered opus_mt; then
+    opus_registered=1
+  fi
+  if ((opus_registered)); then
+    if opus_model_installed base; then
+      rows+=(FALSE "opus_base" "OPUS-MT base — disponible")
+    else
+      rows+=(FALSE "opus_base" "OPUS-MT base — no instalado (se puede instalar)")
+    fi
+    if opus_model_installed big; then
+      rows+=(FALSE "opus_big" "OPUS-MT big — disponible")
+    else
+      rows+=(FALSE "opus_big" "OPUS-MT big — no instalado (se puede instalar)")
+    fi
+  else
+    rows+=(FALSE "opus_base" "OPUS-MT base — no disponible (requiere Fase 10.1)")
+    rows+=(FALSE "opus_big" "OPUS-MT big — no disponible (requiere Fase 10.1)")
+  fi
   while ((attempts < 3)); do
     choice=$(zenity --list --radiolist --title="Motor" \
       --column="Sel" --column="Motor" --column="Estado" --print-column=2 \
@@ -524,8 +571,26 @@ choose_engine() {
       ENGINE=$choice
       return 0
     fi
-    if [[ "$choice" == "TRUE" || "$choice" == "FALSE" || -z "$choice" ]]; then
+    if [[ "$choice" == "opus_base" || "$choice" == "opus_big" ]] && ((opus_registered)); then
+      variant="${choice#opus_}"
+      question=$(printf 'El modelo %s no está instalado.\n\n¿Ejecutar scripts/install_models.sh --model %s ahora? Puede tardar y requiere red.' "$choice" "$variant")
+      if zenity --question --title="Instalar modelo OPUS-MT" \
+        --text="$question" --width=680; then
+        install_log="${TMPDIR:-/tmp}/linguaforge_install_models_gui.log"
+        if "$SCRIPT_DIR/install_models.sh" --model "$variant" --yes >"$install_log" 2>&1; then
+          if engine_available "$choice"; then
+            ENGINE=$choice
+            return 0
+          fi
+          ui_error "La instalación terminó pero el modelo $choice no está disponible. Revisa $install_log"
+        else
+          ui_error "La instalación falló. Revisa $install_log"
+        fi
+      fi
+    elif [[ "$choice" == "TRUE" || "$choice" == "FALSE" || -z "$choice" ]]; then
       ui_error "No se pudo leer el motor seleccionado. Inténtalo de nuevo."
+    elif ((opus_registered)); then
+      ui_error "El modelo $choice no está instalado. Puedes instalarlo desde la lista."
     else
       ui_error "Motor no disponible: $choice. Los OPUS-MT requieren la Fase 10.1."
     fi

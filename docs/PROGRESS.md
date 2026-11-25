@@ -1072,3 +1072,28 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - Test zenity falso verifica `--print-column=2` en la línea del radiolist.
 - `pytest -q -ra`: **285 passed, 2 skipped**; `shellcheck` 0.
 - `src` sin cambios.
+
+---
+
+## Fase 10.1 — Proveedor OPUS-MT ✅
+
+- Proveedor `opus_mt` en `src/linguaforge/providers/opus_mt_provider.py`:
+  CTranslate2+SentencePiece perezosos, config validada, `</s>` obligatorio,
+  `target_token` opcional, errores por unidad, confianza 0.5.
+- Modelo base real instalado; big no instalado. `doctor` lista
+  `opus_mt(api 1)`.
+- 17 tests del proveedor, incluido el real de 20 frases:
+  **0.0686 s total / 0.0034 s por frase** tras warm-up.
+- GUI: fila OPUS-MT disponible con el modelo base; oferta de instalación para
+  big; test con zenity falso; E2E headless con `opus_base`.
+- Installer: smoke test con `</s>`, falla vacío/idéntico y guarda
+  `target_token` null/token.
+- `pytest -q -ra`: **305 passed, 2 skipped**; no hubo skips `opus`.
+- `pip install -e ".[dev,opus]"`, `compileall` y `shellcheck`: código 0.
+- `src` solo cambia `opus_mt_provider.py` (nuevo) y `pipeline.py` (2 líneas).
+
+### No probado
+
+- Modelo `opus-mt-tc-big-en-es` (no instalado): descarga y traducción reales.
+- Recorrido visual completo de la GUI real.
+- Calidad subjetiva más allá de las 20 frases de prueba.
