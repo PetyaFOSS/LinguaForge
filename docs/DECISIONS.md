@@ -34,6 +34,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 10.0b — UX de selección de carpetas](#fase-100b--ux-de-selección-de-carpetas)
 - [Fase 10.0c — Corrección del motor en zenity](#fase-100c--corrección-del-motor-en-zenity)
 - [Fase 10.1 — Proveedor OPUS-MT](#fase-101--proveedor-opus-mt)
+- [Fase 10.2 — Soporte para .rpa](#fase-102--soporte-para-rpa)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -2505,3 +2506,74 @@ radiolist, zenity 4.2.2 devolvió `TRUE` y la GUI mostró
 - No se tocaron `engines/`, `plugins/` ni `providers/base.py`.
 
 No se recomienda ni se aplica ningún otro cambio de código.
+
+## Fase 10.2 — Soporte para .rpa
+
+### Extractor RPA (`plugins/renpy/rpa_extractor.py`)
+
+- Usa solo biblioteca estándar: `pickle`, `zlib` y `struct`.
+- Cabecera válida: `RPA-3.0` o `RPA-2.0`. En RPA-3.0 lee el offset del índice
+  y la clave; el índice viene comprimido con zlib y es un pickle. Los
+  offsets/longitudes del índice están XOR con la clave de la cabecera (la
+  clave se interpreta como entero hexadecimal, igual que el SDK; no como
+  little-endian de bytes). RPA-2.0 no usa XOR.
+- El índice se carga con un `pickle.Unpickler` restringido que prohíbe
+  `find_class`; no se ejecuta código del archivo. Soporta trozos de 2 o 3
+  campos (con prefijo `start`) y rechaza rutas absolutas, `..` y nombres
+  vacíos antes de escribir.
+- Comprobación real de solo lectura sobre DEEP_VAULT: RPA-3.0, clave
+  `0x42424242`, **7 516 entradas** y 960 228 442 bytes. El flujo completo
+  sobre ese juego real no se ejecutó; sí el fixture sintético.
+
+### Extractor de Ren'Py
+
+- Si `game/` tiene al menos un `.rpa` y **menos de 2** archivos `.rpy`/`.rpyc`
+  sueltos fuera de `tl/` (el caso DEEP_VAULT), se usa la rama RPA:
+  - crea `workspace/game_unpacked/game/`;
+  - extrae `.rpy`, `.rpyc`, `.rpym` y `.rpymc` del/los `.rpa`;
+  - elimina un `game_unpacked/game/tl/spanish/` que pudiera venir del `.rpa`;
+  - ejecuta el SDK sobre `workspace/game_unpacked/`;
+  - copia el `tl/spanish/` generado a `workspace/tl_generated/spanish/`;
+  - limpia `game_unpacked/` en un `finally` (solo si su padre es el
+    workspace).
+- Se añade el aviso `Se extrajo archive.rpa para la extracción (N archivos
+  .rpy/.rpyc).`; no se pega texto del juego. El resto de la extracción
+  (unidades, warnings, versión del motor) es común.
+- La rama normal conserva `build_game_copy` y el comportamiento anterior.
+
+### Inyector y prioridad de `game/tl/`
+
+- El inyector escribe la carpeta física `game/tl/<idioma>/` junto al `.rpa`;
+  **nunca** modifica el `.rpa`. Se añadió el comentario de seguridad en
+  `_publish`.
+- El cargador de Ren'Py consulta primero los archivos físicos
+  (`load_from_filesystem`) y solo después los archivos (`load_from_archive`),
+  por lo que `game/tl/spanish/` tiene prioridad sobre el contenido del `.rpa`.
+- Test con el SDK real: un `archive.rpa` contiene
+  `tl/spanish/priority.rpy` con `RPA_MARKER` y la copia física contiene
+  `PHYSICAL_MARKER`; `renpy.loader.load` devuelve el marcador físico y `lint`
+  termina con código 0.
+
+### Fixture y flujo completo
+
+- `tests/fixtures/renpy_rpa_game/game/archive.rpa`: RPA-3.0 de 6 828 bytes,
+  7 entradas, clave `0xDEADBEEF`, con los `.rpy`/`.rpyc` del juego de prueba y
+  un `tl/spanish/priority.rpy` marcador. SHA-256:
+  `759931c872e233372d831b165d9335983c7f19fb6bd1dbcbbfecb2f4351a2177`.
+- Flujo CLI sobre una copia: `extract` → **334 unidades** (13 diálogo + 321
+  cadena; 18 con origen `game/`), aviso de extracción del `.rpa`, espacio
+  `game_unpacked` limpio; `translate --chain opus_mt,manual --offline` →
+  **334/334 `mt`**, todas con `provider="opus_mt"`; `inject` → **4 archivos**
+  en `game/tl/spanish/` (common, options, screens, script). El SHA-256 del
+  `.rpa` no cambia (copia y fixture original).
+- Tests: 7 en `tests/test_rpa_extractor.py` (cabecera/índice, extracción,
+  path traversal, RPA-2.0, cabecera inválida, flujo CLI con OPUS-MT y
+  prioridad física). `pytest -q -ra`: **312 passed, 2 skipped** (SDK real sin
+  `LINGUAFORGE_TEST_GAME` y benchmark). `compileall` código 0.
+- No se modificaron `providers/` ni `core/translation_memory.py`.
+
+### No probado
+
+- Flujo completo sobre DEEP_VAULT real (solo se leyó su índice).
+- Modelo OPUS-MT big.
+- GUI real completa.

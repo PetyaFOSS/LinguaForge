@@ -81,6 +81,9 @@ def _publish(
     output_dir: Path,
     overwrite: bool,
 ) -> tuple[list[Path], Path | None]:
+    # En juegos empaquetados en .rpa, Ren'Py busca primero los archivos
+    # físicos: game/tl/<idioma>/ tiene prioridad sobre el contenido del .rpa.
+    # El .rpa original no se modifica nunca.
     game_tl = game_root / "game" / "tl"
     game_tl.mkdir(parents=True, exist_ok=True)
     target = game_tl / language

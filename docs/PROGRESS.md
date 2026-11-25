@@ -1097,3 +1097,28 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - Modelo `opus-mt-tc-big-en-es` (no instalado): descarga y traducción reales.
 - Recorrido visual completo de la GUI real.
 - Calidad subjetiva más allá de las 20 frases de prueba.
+
+---
+
+## Fase 10.2 — Soporte para .rpa ✅
+
+- `rpa_extractor.py` (stdlib): RPA-3.0/2.0, índice zlib+pickle, XOR de
+  offsets/longitudes con la clave, unpickler restringido y protección de rutas.
+- Extractor: rama RPA-only (`<2` `.rpy`/`.rpyc` sueltos), desempaqueta en
+  `workspace/game_unpacked/`, ejecuta el SDK allí, copia `tl/spanish`, limpia
+  y avisa de la extracción.
+- Inyector: escribe `game/tl/spanish/` junto al `.rpa`; nunca toca el `.rpa`.
+  Test de prioridad física con marcador `PHYSICAL_MARKER` vs `RPA_MARKER`.
+- Fixture `renpy_rpa_game`: 6 828 bytes, 7 entradas, RPA-3.0, clave
+  `0xDEADBEEF`, SHA-256 `759931c8…1a2177`.
+- Flujo CLI completo: 334 unidades, extract con aviso, translate
+  `opus_mt,manual` → 334 `mt` con `provider="opus_mt"`, inject 4 archivos;
+  `.rpa` intacto; `game_unpacked` limpio.
+- `pytest -q -ra`: **312 passed, 2 skipped**; `compileall` 0.
+- No se tocaron `providers/` ni `core/translation_memory.py`.
+
+### No probado
+
+- Flujo completo sobre DEEP_VAULT real (solo índice leído: 7 516 entradas).
+- OPUS-MT big.
+- GUI real completa.

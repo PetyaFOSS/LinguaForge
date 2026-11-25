@@ -1,0 +1,194 @@
+"""Lector y extractor mínimo de archivos RPA-2.0 y RPA-3.0."""
+
+from __future__ import annotations
+
+import io
+import pickle
+import struct
+import zlib
+from collections.abc import Iterable
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+
+_HEADER_VERSIONS = {"RPA-2.0", "RPA-3.0"}
+
+
+class RpaError(Exception):
+    """Archivo RPA inválido o no soportado."""
+
+
+@dataclass(frozen=True, slots=True)
+class RpaHeader:
+    """Cabecera de un archivo RPA."""
+
+    version: str
+    index_offset: int
+    key: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class RpaEntry:
+    """Una entrada del índice: nombre y trozos (offset, longitud, prefijo)."""
+
+    name: str
+    chunks: tuple[tuple[int, int, bytes], ...]
+
+    @property
+    def size(self) -> int:
+        return sum(length + len(start) for _, length, start in self.chunks)
+
+
+class _SafeUnpickler(pickle.Unpickler):
+    """Impide que un índice malicioso importe clases o ejecute código."""
+
+    def find_class(self, module: str, name: str) -> object:
+        raise pickle.UnpicklingError(
+            f"clase no permitida en el índice RPA: {module}.{name}"
+        )
+
+
+def _parse_header(raw: bytes) -> RpaHeader:
+    parts = raw.decode("ascii", "replace").strip().split()
+    if len(parts) < 2 or parts[0] not in _HEADER_VERSIONS:
+        raise RpaError("cabecera RPA no reconocida (se esperaba RPA-2.0 o RPA-3.0)")
+    version = parts[0]
+    try:
+        index_offset = int(parts[1], 16)
+    except ValueError as exc:
+        raise RpaError("offset de índice RPA inválido") from exc
+    key: int | None = None
+    if version == "RPA-3.0":
+        if len(parts) < 3:
+            raise RpaError("cabecera RPA-3.0 sin clave")
+        try:
+            raw_key = int(parts[2], 16) & 0xFFFFFFFF
+            key = struct.unpack("<I", struct.pack("<I", raw_key))[0]
+        except (ValueError, struct.error) as exc:
+            raise RpaError("clave RPA-3.0 inválida") from exc
+    return RpaHeader(version=version, index_offset=index_offset, key=key)
+
+
+def read_header(path: Path | str) -> RpaHeader:
+    """Lee y valida la cabecera, sin tocar el índice."""
+    with Path(path).open("rb") as handle:
+        raw = handle.readline(64)
+    return _parse_header(raw)
+
+
+def _read_index_pickle(path: Path, header: RpaHeader) -> object:
+    with path.open("rb") as handle:
+        handle.seek(header.index_offset)
+        compressed = handle.read()
+    try:
+        raw = zlib.decompress(compressed)
+    except zlib.error as exc:
+        raise RpaError("el índice RPA no es zlib válido") from exc
+    try:
+        return _SafeUnpickler(io.BytesIO(raw)).load()
+    except Exception as exc:
+        raise RpaError(f"no se pudo leer el índice RPA: {exc}") from exc
+
+
+def _normalize_chunks(value: object, key: int | None) -> tuple[tuple[int, int, bytes], ...]:
+    if isinstance(value, tuple):
+        value = [value]
+    if not isinstance(value, list):
+        raise RpaError("entrada de índice RPA con formato inválido")
+    chunks: list[tuple[int, int, bytes]] = []
+    for chunk in value:
+        if not isinstance(chunk, (tuple, list)) or len(chunk) not in (2, 3):
+            raise RpaError("trozo de índice RPA con formato inválido")
+        try:
+            offset = int(chunk[0])
+            length = int(chunk[1])
+        except (TypeError, ValueError) as exc:
+            raise RpaError("trozo de índice RPA con números inválidos") from exc
+        if key is not None:
+            offset ^= key
+            length ^= key
+        start = chunk[2] if len(chunk) == 3 else b""
+        if start is None:
+            start = b""
+        elif not isinstance(start, (bytes, bytearray)):
+            start = str(start).encode("latin-1")
+        if offset < 0 or length < 0:
+            raise RpaError("trozo de índice RPA con offset/longitud negativos")
+        chunks.append((offset, length, bytes(start)))
+    return tuple(chunks)
+
+
+def read_index(path: Path | str) -> dict[str, RpaEntry]:
+    """Devuelve el índice desofuscado sin escribir nada."""
+    rpa = Path(path)
+    header = read_header(rpa)
+    raw_index = _read_index_pickle(rpa, header)
+    if not isinstance(raw_index, dict):
+        raise RpaError("el índice RPA no es un diccionario")
+    index: dict[str, RpaEntry] = {}
+    for raw_name, raw_chunks in raw_index.items():
+        if isinstance(raw_name, bytes):
+            name = raw_name.decode("utf-8", "replace")
+        elif isinstance(raw_name, str):
+            name = raw_name
+        else:
+            continue
+        index[name] = RpaEntry(
+            name=name,
+            chunks=_normalize_chunks(raw_chunks, header.key),
+        )
+    return index
+
+
+def _safe_relative(name: str) -> Path | None:
+    if "\x00" in name:
+        return None
+    cleaned = name.replace("\\", "/").lstrip("/")
+    parts = PurePosixPath(cleaned).parts
+    if not parts or any(part in {"", ".", ".."} for part in parts):
+        return None
+    return Path(*parts)
+
+
+def extract(
+    path: Path | str,
+    destination: Path | str,
+    *,
+    suffixes: Iterable[str] | None = None,
+    warnings: list[str] | None = None,
+) -> list[Path]:
+    """Extrae las entradas seleccionadas; nunca escribe fuera de `destination`."""
+    rpa = Path(path)
+    target_root = Path(destination)
+    target_root.mkdir(parents=True, exist_ok=True)
+    suffix_set = (
+        tuple(suffix.lower() for suffix in suffixes)
+        if suffixes is not None
+        else None
+    )
+    extracted: list[Path] = []
+    for name, entry in read_index(rpa).items():
+        if suffix_set is not None and not name.lower().endswith(suffix_set):
+            continue
+        relative = _safe_relative(name)
+        if relative is None:
+            if warnings is not None:
+                warnings.append(f"RPA: ruta no segura ignorada: {name}")
+            continue
+        target = target_root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with rpa.open("rb") as source, target.open("wb") as output:
+            for offset, length, start in entry.chunks:
+                if start:
+                    output.write(start)
+                source.seek(offset)
+                remaining = length
+                while remaining > 0:
+                    data = source.read(min(1024 * 1024, remaining))
+                    if not data:
+                        raise RpaError(
+                            f"el archivo RPA terminó antes de {name}"
+                        )
+                    output.write(data)
+                    remaining -= len(data)
+        extracted.append(target)
+    return extracted
