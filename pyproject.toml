@@ -38,6 +38,9 @@ dev = ["pytest>=8"]
 [project.entry-points."linguaforge.engines"]
 renpy = "linguaforge.plugins.renpy:RenpyPlugin"
 
+[project.entry-points."linguaforge.providers"]
+ollama = "linguaforge.providers.ollama_provider:OllamaProvider"
+
 [project.scripts]
 linguaforge = "linguaforge.cli:main"
 

@@ -463,3 +463,51 @@ FAILED tests/test_chain_offline.py::test_argos_through_chain_keeps_placeholders
 
 - **Fase 5**: Apertium, Ollama, LibreTranslate, cloud.
 - **Fase 6**: README completo y documentación final.
+
+---
+
+## Fase 5a — Proveedor Ollama ✅
+
+### Hecho
+
+- `providers/ollama_provider.py` con host validado, modelo obligatorio,
+  temperatura/timeout/`num_ctx`, disponibilidad vía `/api/tags` y una petición
+  `/api/chat` por unidad.
+- Prompt con contexto (`context_prev`/`speaker`) y texto intacto; limpieza de
+  comillas; errores por unidad sin excepción; logs sin texto del juego en INFO.
+- Registro por entry point y en `pipeline._provider_classes()`; cambio mínimo
+  justificado en `core/pipeline.py`.
+- 15 tests con servidor HTTP falso local; cadena con placeholders, respaldo
+  por segmentos y `max_workers` 1 vs 4.
+
+### Verificación real
+
+- Ollama 0.40.17 disponible; servidor temporal arrancado.
+- `/api/tags`: `{"models":[]}`.
+- `/api/chat` sin modelo: `{"error":"model 'no-such-model' not found"}`.
+- Sin modelos instalados; no se descargó ninguno.
+- Formato tomado de `https://docs.ollama.com/api/chat` (OpenAPI 0.1.0).
+
+### Resultado real
+
+```
+231 passed, 1 skipped in 51.40s
+```
+
+- 1 omitido: benchmark.
+- `doctor`: proveedores `argos`, `glossary`, `manual`, `ollama`, `tm`, todos
+  api 1.
+- `git diff --stat -- src`: solo `ollama_provider.py` y el registro en
+  `pipeline.py`; `engines/`, `plugins/` y `providers/base.py` intactos.
+
+### Lo que no se probó
+
+- Un modelo Ollama real y la calidad de sus traducciones.
+- GPU.
+- Windows.
+- Servidor real con modelos instalados; solo el falso local.
+
+### Pendiente
+
+- **Fase 5b**: siguientes proveedores/acciones de la Fase 5.
+- **Fase 6**: README completo y documentación final.

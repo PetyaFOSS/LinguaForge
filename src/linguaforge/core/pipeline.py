@@ -28,6 +28,7 @@ from linguaforge.providers.argos_provider import ArgosProvider
 from linguaforge.providers.base import TranslationProvider
 from linguaforge.providers.glossary_provider import GlossaryProvider
 from linguaforge.providers.manual_provider import ImportReport, ManualProvider
+from linguaforge.providers.ollama_provider import OllamaProvider
 from linguaforge.providers.tm_provider import TMProvider
 
 
@@ -96,6 +97,7 @@ def _provider_classes() -> dict[str, type[TranslationProvider]]:
         "glossary": GlossaryProvider,
         "tm": TMProvider,
         "argos": ArgosProvider,
+        "ollama": OllamaProvider,
         "manual": ManualProvider,
     }
     for provider_class in discover_provider_classes():

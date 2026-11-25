@@ -117,9 +117,10 @@ def test_api_version_mismatch_is_rejected(tmp_path: Path) -> None:
 def test_discover_provider_classes(tmp_path: Path) -> None:
     _write(tmp_path, "demo_provider.py", PROVIDER_SOURCE)
     classes = discover_provider_classes(tmp_path)
-    assert [cls.id for cls in classes] == ["demo_provider"]
+    assert "demo_provider" in [cls.id for cls in classes]
 
-    instance = classes[0]({})
+    demo = next(cls for cls in classes if cls.id == "demo_provider")
+    instance = demo({})
     assert instance.translate_batch([], "en", "es") == []
 
 

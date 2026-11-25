@@ -883,3 +883,64 @@ S2 20000 clase a tope 2000: media=463.46 ms, p95=1221.62 ms, n=100
   `engines/`, `providers/` y `plugins/` siguen vacíos.
 - `pip install -e ".[dev]"` y `compileall -q src tests`: OK.
 
+## Fase 5a — Proveedor Ollama
+
+### Verificación real
+
+- `which ollama`: `/usr/bin/ollama`.
+- Cliente/servidor: **Ollama 0.40.17**.
+- Servidor arrancado temporalmente con `ollama serve`; `/api/tags` devolvió
+  literalmente `{"models":[]}`.
+- Llamada mínima a `/api/chat` sin modelo instalado:
+  `{"error":"model 'no-such-model' not found"}` (HTTP 404).
+- No hay modelos instalados; no se descargó ninguno. **No se probó contra un
+  modelo real.**
+- El formato de `/api/chat` se tomó de la documentación oficial:
+  `https://docs.ollama.com/api/chat` (OpenAPI `0.1.0`, consultada el
+  2026-11-24). Campos usados: `model`, `messages` (`role`/`content`),
+  `stream`, `options.temperature`, `options.num_ctx`; respuesta
+  `message.content`. No se inventaron campos.
+
+### Implementación
+
+- `providers/ollama_provider.py`: `id="ollama"`, `requires_network=True`,
+  `requires_gpu=False`, `supports_glossary=False`.
+- Config: `host` (solo `http://`/`https://`), `model` obligatorio,
+  `temperature` (0.2), `timeout` (30), `num_ctx` opcional.
+- `is_available()`: modelo vacío, servidor caído (timeout 3 s) o modelo
+  ausente; mensajes con `ollama serve` / `ollama pull <model>`.
+- Una petición `/api/chat` por unidad con `stream:false`; prompt de sistema
+  fijo, contexto (`context_prev`/`speaker`) marcado como contexto y texto
+  original intacto.
+- Limpieza: `strip()` y un par de comillas envolventes solo si el original no
+  las tenía. Sin heurísticas sobre `XPH{n}X`.
+- Respuesta vacía, JSON inválido o campo ausente: `ProviderResult` con error
+  por unidad; no excepción; continúa con las demás.
+- `confidence=0.6`, `status=MT`, `final=True`.
+- Logs: solo DEBUG con número de unidades; nunca texto de unidad en INFO.
+- Sin escrituras en TM/units.json; la concurrencia la controla la cadena.
+
+### Registro y tests
+
+- Entry point:
+  `linguaforge.providers` → `ollama = "linguaforge.providers.ollama_provider:OllamaProvider"`.
+- Registro integrado en `pipeline._provider_classes()` para que
+  `--chain ollama` funcione aunque el entry point aún no esté recién
+  instalado. Es el único cambio en `core/` y está justificado por el registro.
+- Tests con `http.server` local en `tests/test_ollama_provider.py`:
+  disponibilidad (modelo vacío, servidor caído, modelo ausente, correcto),
+  validación de host, petición/prompt/contexto, respuesta correcta, vacía,
+  JSON roto, HTTP 500, timeout, comillas, cadena con placeholders, respaldo
+  por segmentos al destruir `XPH0X`, `max_workers=1` vs 4 y logs.
+- `linguaforge doctor` muestra
+  `proveedores: argos(api 1), glossary(api 1), manual(api 1), ollama(api 1), tm(api 1)`.
+
+### Resultado y límites
+
+- `pytest -q -ra`: **231 passed, 1 skipped** (benchmark).
+- `pip install -e ".[dev]"` y `compileall -q src tests`: OK.
+- `src/` solo cambia `providers/ollama_provider.py` (nuevo) y el registro en
+  `core/pipeline.py`; `engines/`, `plugins/` y `providers/base.py` intactos.
+- **No probado:** un modelo Ollama real, calidad de traducción, GPU, ni
+  respuestas de un servidor con modelos. Tampoco Windows.
+
