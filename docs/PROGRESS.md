@@ -558,3 +558,45 @@ FAILED tests/test_chain_offline.py::test_argos_through_chain_keeps_placeholders
 
 - **Fase 5c**: siguiente parte de la Fase 5.
 - **Fase 6**: README completo y documentación final.
+
+---
+
+## Fase 5c — Cloud stub y cierre de Fase 5 ✅
+
+### Hecho
+
+- Apertium: se pasa `-u`; un `*` residual se trata como error y no llega al
+  target. Test específico añadido.
+- `providers/cloud_api_provider.py`: stub documentado con contrato JSON propio,
+  `endpoint`, `api_key_env`, timeout, sin red en `is_available`, clave no
+  expuesta.
+- Registro en `pipeline.py` y entry point; extra `cloud` sin dependencias.
+- Tests cloud con servidor local, `--offline` para cloud/Ollama/LibreTranslate
+  y auditoría de clave centinela.
+
+### Resultado real
+
+```
+257 passed, 1 skipped in 59.93s
+```
+
+- 1 omitido: benchmark.
+- `doctor`: proveedores `apertium`, `argos`, `cloud`, `glossary`,
+  `libretranslate`, `manual`, `ollama` y `tm`, todos api 1.
+- Auditoría de claves:
+  `LibreTranslate requests: 1`, `Cloud requests: 1`,
+  `CLI exit: 0, 0`, `apariciones de la clave: 0`.
+- `git diff --stat -- src`: solo `apertium_provider.py` (star), `cloud_api_provider.py`
+  (nuevo) y `pipeline.py` (registro); `engines/`, `plugins/` y
+  `providers/base.py` intactos.
+
+### Lo que no se probó
+
+- El cloud es un stub, no un servicio real.
+- Apertium real y LibreTranslate real; calidad, claves y pares reales.
+- Windows y cargas reales.
+
+### Pendiente
+
+- **Fase 6**: README completo y documentación final.
+- Fin de la Fase 5.

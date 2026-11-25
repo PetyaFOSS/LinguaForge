@@ -90,7 +90,7 @@ def test_availability_cases(tmp_path: Path, monkeypatch) -> None:
     assert _provider().supports("en", "fr") is False
 
 
-def test_translation_and_star(tmp_path: Path, monkeypatch) -> None:
+def test_translation_and_rejects_star(tmp_path: Path, monkeypatch) -> None:
     _fake(tmp_path, monkeypatch)
     provider = _provider()
     result = provider.translate_batch([TranslationUnit("u1", "Hello")], "en", "es")
@@ -101,8 +101,9 @@ def test_translation_and_star(tmp_path: Path, monkeypatch) -> None:
 
     monkeypatch.setenv("FAKE_APERTIUM", "star")
     result = provider.translate_batch([TranslationUnit("u1", "Hello")], "en", "es")
-    assert result[0].confidence == 0.3
-    assert result[0].error is None
+    assert result[0].text is None
+    assert result[0].error
+    assert "*" not in (result[0].text or "")
 
 
 def test_errors_and_timeout(tmp_path: Path, monkeypatch) -> None:
@@ -137,9 +138,23 @@ def test_subprocess_uses_list_and_shell_false(tmp_path: Path, monkeypatch) -> No
         [TranslationUnit("u1", "Hello")], "en", "es"
     )
     assert result[0].text == "ES:Hello"
-    assert captured["command"] == [str(binary), "eng-spa"]
+    assert captured["command"] == [str(binary), "-u", "eng-spa"]
     assert captured["kwargs"]["shell"] is False
     assert captured["kwargs"]["input"] == "Hello"
+
+
+def test_chain_never_leaves_apertium_marker_in_target(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    _fake(tmp_path, monkeypatch)
+    monkeypatch.setenv("FAKE_APERTIUM", "star")
+    unit = TranslationUnit("u1", "Hello, {b}[player]{/b}!")
+    ProviderChain([_provider()], order=["apertium"]).translate(
+        [unit], "en", "es"
+    )
+    assert unit.target is None or "*" not in unit.target
+    assert "*" not in (unit.target or "")
 
 
 def test_chain_preserves_placeholders_and_fallback(

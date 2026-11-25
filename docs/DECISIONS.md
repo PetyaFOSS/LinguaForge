@@ -1012,3 +1012,64 @@ No se cambió ningún test de fases anteriores salvo esta limpieza.
 - LibreTranslate real no disponible; no se probó calidad ni API keys reales.
 - Windows, GPU y cargas reales no probados.
 
+## Fase 5c — Proveedor cloud y cierre de la Fase 5
+
+### Marcador `*` de Apertium
+
+- Se pasa `-u` al binario, documentado en el manpage de Apertium 3.9.12
+  (`-u Disable marking of unknown words with the '*' character`), para que el
+  marcado no llegue al target.
+- Si aun así aparece un `*` residual en stdout, el proveedor devuelve un
+  `ProviderResult` con error y `text=None`; nunca se inyecta ese marcador.
+- Test añadido: un binario falso que marca con `*` no deja `*` en el target
+  final; se actualizó el test anterior de `*` para la nueva decisión.
+
+### Stub cloud
+
+- `providers/cloud_api_provider.py`: `id="cloud"`, red, sin GPU ni glosario.
+- Contrato propio documentado en el docstring: `POST <endpoint>` con JSON
+  `{"text","source","target"}` y respuesta `{"translation"}`; la clave se
+  envía en `Authorization: Bearer <clave>`.
+- Config: `endpoint` http/https, `api_key_env` (nombre de variable), `timeout`
+  (30). No hay servicio real integrado; cada servicio necesitará su adaptador.
+- `is_available()` no hace red: exige endpoint y variable de entorno no vacía;
+  no muestra el valor de la clave.
+- La clave se lee en cada petición y no aparece en logs, errores, `repr` ni
+  `units.json`.
+- Registro manual en `pipeline._provider_classes()` (decisión explícita) y
+  entry point en `pyproject.toml`; extra `cloud=[]` sin dependencias.
+
+### Auditoría de claves
+
+`scratch/key_audit.py` ejecuta la cadena real contra servidores falsos de
+LibreTranslate y cloud, con una clave centinela en el entorno, y busca la
+clave en logs DEBUG, `units.json`, `tm.sqlite`, `linguaforge.toml`,
+`workspace/` y stdout/stderr del CLI:
+
+```
+LibreTranslate requests: 1
+Cloud requests: 1
+CLI exit: 0, 0
+apariciones de la clave: 0
+```
+
+### Resultado
+
+- `pytest -q -ra`: **257 passed, 1 skipped** (benchmark).
+- `doctor`:
+  `proveedores: apertium(api 1), argos(api 1), cloud(api 1),
+  glossary(api 1), libretranslate(api 1), manual(api 1), ollama(api 1),
+  tm(api 1)`.
+- `git diff --stat -- src`: solo `apertium_provider.py` (ajuste `*`),
+  `cloud_api_provider.py` (nuevo) y el registro en `pipeline.py`;
+  `engines/`, `plugins/` y `providers/base.py` intactos.
+- `pip install -e ".[dev]"` y `compileall -q src tests`: OK.
+- El `--offline` de `cloud`, `ollama` y `libretranslate` está cubierto con
+  código de salida 5 y mensaje claro.
+
+### Límites
+
+- El proveedor cloud es un stub, no un servicio real.
+- No se probó Apertium real, LibreTranslate real ni calidad de traducción.
+- Windows y cargas reales no probados.
+

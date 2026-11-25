@@ -27,6 +27,7 @@ from linguaforge.engines.base import EnginePlugin
 from linguaforge.providers.apertium_provider import ApertiumProvider
 from linguaforge.providers.argos_provider import ArgosProvider
 from linguaforge.providers.base import TranslationProvider
+from linguaforge.providers.cloud_api_provider import CloudApiProvider
 from linguaforge.providers.glossary_provider import GlossaryProvider
 from linguaforge.providers.libretranslate_provider import LibreTranslateProvider
 from linguaforge.providers.manual_provider import ImportReport, ManualProvider
@@ -102,6 +103,7 @@ def _provider_classes() -> dict[str, type[TranslationProvider]]:
         "apertium": ApertiumProvider,
         "libretranslate": LibreTranslateProvider,
         "ollama": OllamaProvider,
+        "cloud": CloudApiProvider,
         "manual": ManualProvider,
     }
     for provider_class in discover_provider_classes():

@@ -6,6 +6,8 @@ import csv
 import types
 from pathlib import Path
 
+import pytest
+
 from linguaforge.cli import main
 from linguaforge.core.models import TranslationUnit, UnitStatus
 from linguaforge.core.project import Project
@@ -92,6 +94,27 @@ def test_offline_network_provider_is_code_5(
         str(project.path),
         "--chain",
         "net",
+        "--offline",
+    ]) == 5
+
+
+@pytest.mark.parametrize(
+    "provider_id",
+    ["cloud", "ollama", "libretranslate"],
+)
+def test_offline_builtin_network_providers_are_code_5(
+    tmp_path: Path,
+    sample_game: Path,
+    provider_id: str,
+) -> None:
+    project = _project(tmp_path, sample_game)
+    project.close()
+    assert main([
+        "translate",
+        "--project",
+        str(project.path),
+        "--chain",
+        provider_id,
         "--offline",
     ]) == 5
 

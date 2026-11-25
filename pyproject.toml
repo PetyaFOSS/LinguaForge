@@ -44,6 +44,7 @@ renpy = "linguaforge.plugins.renpy:RenpyPlugin"
 ollama = "linguaforge.providers.ollama_provider:OllamaProvider"
 apertium = "linguaforge.providers.apertium_provider:ApertiumProvider"
 libretranslate = "linguaforge.providers.libretranslate_provider:LibreTranslateProvider"
+cloud = "linguaforge.providers.cloud_api_provider:CloudApiProvider"
 
 [project.scripts]
 linguaforge = "linguaforge.cli:main"

@@ -140,7 +140,7 @@ class ApertiumProvider(TranslationProvider):
                 continue
             try:
                 completed = subprocess.run(
-                    [executable, mode],
+                    [executable, "-u", mode],
                     shell=False,
                     input=unit.source,
                     capture_output=True,
@@ -172,12 +172,21 @@ class ApertiumProvider(TranslationProvider):
                 continue
 
             text = completed.stdout.strip()
-            confidence = 0.3 if "*" in text else 0.45
+            if "*" in text:
+                results.append(
+                    ProviderResult(
+                        unit.id,
+                        None,
+                        0.0,
+                        error="Apertium devolvió el marcador * de desconocida",
+                    )
+                )
+                continue
             results.append(
                 ProviderResult(
                     unit.id,
                     text,
-                    confidence,
+                    0.45,
                     final=True,
                     status=UnitStatus.MT,
                 )
