@@ -690,6 +690,67 @@ respaldo (`c20`, `c41`). Mini-corpus Argos de 20 frases: 0 errores.
   src/linguaforge/plugins` sale vacío; `core/` solo añade `project.py` y
   `pipeline.py`.
 
+## Fase 4.1 — Optimización de la TM fuzzy
+
+### Perfilado (antes de cambiar código)
+
+`scratch/profile_tm.py`, 50 000 entradas de 20–200 caracteres, semilla 42,
+100 consultas (50 variaciones leves de entradas y 50 frases sin relación).
+Línea base:
+
+| etapa | media | % del tiempo |
+|---|---:|---:|
+| SQL | 43.29 ms | 1.2 % |
+| filas Python | 16.27 ms | 0.5 % |
+| `SequenceMatcher` | 3479.32 ms | 98.3 % |
+| total | 3538.88 ms / 100 consultas | 35.39 ms/consulta |
+
+Candidatos por consulta: media **18 122.1**, mínimo **2 185**, máximo
+**27 145**.
+
+### Optimizaciones
+
+| versión | total 100 consultas | media/consulta | SQL | filas | matcher |
+|---|---:|---:|---:|---:|---:|
+| línea base | 3538.88 ms | 35.39 ms | 1.2 % | 0.5 % | 98.3 % |
+| O1: columna `length` + índice `(src_lang, tgt_lang, length)` | 3469.07 ms | 34.69 ms | 1.0 % | 0.4 % | 98.6 % |
+| O2: `real_quick_ratio`/`quick_ratio` + matcher reutilizado | 317.72 ms | **3.18 ms** | 10.6 % | 4.6 % | 84.8 % |
+
+- O1 añade la columna `length` y rellena `length = length(source_norm)` de
+  forma idempotente al abrir una TM antigua. El índice único de la sección 10
+  no cambia. Se añade `idx_entries_length`; los inserts nuevos escriben
+  `length`.
+- O2 usa un único `SequenceMatcher` con `set_seq2(consulta)` y
+  `set_seq1(candidato)`, descarta con `real_quick_ratio` y `quick_ratio` y
+  solo calcula `ratio` para los candidatos que superan las cotas.
+- O3 no se aplicó: O1+O2 ya dejan la media del perfil exigido en 3.18 ms,
+  por debajo de 50 ms. Un prototipo de multiconjunto de caracteres medía
+  +45.9 % de tamaño de base y no mejoraba el caso del benchmark legado; no se
+  implementó.
+- Benchmark legado de `tests/test_tm_benchmark.py` (todas las consultas son
+  frases aleatorias del mismo vocabulario y sin relación con las entradas):
+  **137.219 s totales, 1372.19 ms/consulta** tras O2 (antes 262.706 s /
+  2627.06 ms). Es una carga distinta del perfil 50/50; no se cambió el test
+  para ocultar el número.
+
+### Equivalencia y cierre
+
+- `tests/test_tm_equivalence.py`: 2 000 entradas, 200 consultas, referencia
+  ingenua que recorre todas las entradas con el prefiltro de longitud. Se
+  comparan mejor coincidencia, similitud y preferencia `human`; pasa. También
+  comprueba `journal_mode == "wal"` y que `real_quick_ratio`/`quick_ratio` son
+  cotas superiores de `ratio` en 100 pares.
+- La migración antigua → `length` está probada y es idempotente; conserva
+  `idx_entries_unique`.
+- `git diff --stat -- src` lista solo
+  `src/linguaforge/core/translation_memory.py`.
+- Recuento de tests: 203 era el estado antes de añadir el test CLI de SDK;
+  204 después; **207** tras las pruebas de equivalencia y migración. El
+  benchmark sigue omitido sin `--run-benchmark`.
+- `pytest -q -ra`: **207 passed, 1 skipped** (benchmark) en 46.44 s.
+- `pytest --run-benchmark -s tests/test_tm_benchmark.py`: 1 passed en
+  137.83 s.
+
 
 
 

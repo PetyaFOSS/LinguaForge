@@ -370,3 +370,49 @@ FAILED tests/test_chain_offline.py::test_argos_through_chain_keeps_placeholders
 
 - **Fase 5**: Apertium, Ollama, LibreTranslate, cloud.
 - **Fase 6**: README completo y documentación final.
+
+---
+
+## Fase 4.1 — Optimización de la TM fuzzy ✅
+
+### Hecho
+
+- Perfilado de 50 000 entradas y 100 consultas 50/50 en
+  `scratch/profile_tm.py`: 35.39 ms/consulta de línea base, 98.3 % en
+  `SequenceMatcher`, 18 122 candidatos de media.
+- O1: columna `length`, migración idempotente y índice
+  `(src_lang, tgt_lang, length)`: 34.69 ms/consulta.
+- O2: cotas `real_quick_ratio`/`quick_ratio`, matcher reutilizado y
+  `ratio` solo para candidatos prometedores: **3.18 ms/consulta**.
+- O3 no aplicado: el perfil exigido ya está por debajo de 50 ms; el
+  prototipo de multiconjunto crecía 45.9 % y no mejoraba el caso del
+  benchmark legado.
+- `tests/test_tm_equivalence.py`: 2 000 entradas, 200 consultas, referencia
+  ingenua, WAL y cotas de `quick_ratio`; verde.
+- Test de migración de esquema antiguo y reapertura idempotente.
+
+### Resultado real
+
+```
+207 passed, 1 skipped in 46.44s
+```
+
+- 1 omitido: benchmark, que solo corre con `--run-benchmark`.
+- `pytest --run-benchmark -s tests/test_tm_benchmark.py`: 1 passed en
+  137.83 s; **1372.19 ms/consulta** (benchmark legado con consultas del
+  mismo vocabulario, distinto del perfil 50/50).
+- `git diff --stat -- src` solo
+  `src/linguaforge/core/translation_memory.py`.
+
+### Lo que no se probó
+
+- O3 no se implementó (no era necesario para el perfil; su prototipo no
+  mejoraba).
+- El benchmark legado sigue por encima de 50 ms; se reporta sin cambiar su
+  distribución.
+- Windows y otras cargas de TM.
+
+### Pendiente
+
+- **Fase 5**: Apertium, Ollama, LibreTranslate, cloud.
+- **Fase 6**: README completo y documentación final.

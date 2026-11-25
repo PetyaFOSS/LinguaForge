@@ -66,6 +66,18 @@ def test_fuzzy_prefilter_by_length(
         def __init__(self, *args: object) -> None:
             pass
 
+        def set_seq2(self, value: str) -> None:
+            pass
+
+        def set_seq1(self, value: str) -> None:
+            pass
+
+        def real_quick_ratio(self) -> float:
+            return 1.0
+
+        def quick_ratio(self) -> float:
+            return 1.0
+
         def ratio(self) -> float:
             return 1.0
 
@@ -139,3 +151,48 @@ def test_minimal_csv_is_accepted(tmp_path: Path) -> None:
     assert entry.src_lang == "en"
     assert entry.tgt_lang == "es"
     memory.close()
+
+
+def test_old_schema_migration_is_idempotent(tmp_path: Path) -> None:
+    import sqlite3
+
+    db = tmp_path / "old.sqlite"
+    connection = sqlite3.connect(db)
+    connection.execute(
+        """
+        CREATE TABLE entries (
+            src_lang TEXT NOT NULL, tgt_lang TEXT NOT NULL,
+            source_norm TEXT NOT NULL, source TEXT NOT NULL,
+            target TEXT NOT NULL, quality TEXT NOT NULL,
+            created_at TEXT NOT NULL, project TEXT
+        )
+        """
+    )
+    connection.execute(
+        "INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        ("en", "es", "hello world", "Hello world", "Hola mundo", "machine", "x", None),
+    )
+    connection.commit()
+    connection.close()
+
+    first = TranslationMemory(db)
+    columns = {
+        row["name"] for row in first._conn.execute("PRAGMA table_info(entries)")
+    }
+    assert "length" in columns
+    assert first._conn.execute("SELECT length FROM entries").fetchone()[0] == 11
+    first.close()
+
+    second = TranslationMemory(db)
+    try:
+        assert second.journal_mode == "wal"
+        assert second._conn.execute("SELECT length FROM entries").fetchone()[0] == 11
+        indexes = {
+            row["name"] for row in second._conn.execute(
+                "PRAGMA index_list(entries)"
+            )
+        }
+        assert "idx_entries_length" in indexes
+        assert "idx_entries_unique" in indexes
+    finally:
+        second.close()

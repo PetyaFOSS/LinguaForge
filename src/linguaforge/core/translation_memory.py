@@ -26,13 +26,19 @@ CREATE TABLE IF NOT EXISTS entries (
     target TEXT NOT NULL,
     quality TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    project TEXT
+    project TEXT,
+    length INTEGER
 )
 """
 
 _UNIQUE_INDEX = (
     "CREATE UNIQUE INDEX IF NOT EXISTS idx_entries_unique "
     "ON entries(src_lang, tgt_lang, source_norm, quality)"
+)
+
+_LENGTH_INDEX = (
+    "CREATE INDEX IF NOT EXISTS idx_entries_length "
+    "ON entries(src_lang, tgt_lang, length)"
 )
 
 CSV_HEADER = ("src_lang", "tgt_lang", "source", "target", "quality", "project")
@@ -98,6 +104,17 @@ class TranslationMemory:
         self._conn.execute("PRAGMA synchronous=NORMAL")
         self._conn.execute(_SCHEMA)
         self._conn.execute(_UNIQUE_INDEX)
+        columns = {
+            str(row["name"])
+            for row in self._conn.execute("PRAGMA table_info(entries)").fetchall()
+        }
+        if "length" not in columns:
+            self._conn.execute("ALTER TABLE entries ADD COLUMN length INTEGER")
+        self._conn.execute(
+            "UPDATE entries SET length = length(source_norm) "
+            "WHERE length IS NULL"
+        )
+        self._conn.execute(_LENGTH_INDEX)
         self._conn.commit()
 
     # ------------------------------------------------------------ conexión
@@ -170,17 +187,24 @@ class TranslationMemory:
             """
             SELECT * FROM entries
             WHERE src_lang = ? AND tgt_lang = ?
-              AND length(source_norm) BETWEEN ? AND ?
+              AND length BETWEEN ? AND ?
             """,
             (source_lang, target_lang, minimum, maximum),
         ).fetchall()
 
         best: dict[str, tuple[TMEntry, float]] = {}
+        matcher = SequenceMatcher(None)
+        matcher.set_seq2(normalized)
         for row in rows:
-            entry = self._row_to_entry(row)
-            ratio = SequenceMatcher(None, normalized, row["source_norm"]).ratio()
+            matcher.set_seq1(row["source_norm"])
+            if matcher.real_quick_ratio() < threshold:
+                continue
+            if matcher.quick_ratio() < threshold:
+                continue
+            ratio = matcher.ratio()
             if ratio < threshold:
                 continue
+            entry = self._row_to_entry(row)
             current = best.get(row["source_norm"])
             if current is None or self._prefer(entry, ratio, current[0], current[1]):
                 best[row["source_norm"]] = (entry, ratio)
@@ -239,28 +263,31 @@ class TranslationMemory:
     def _insert(self, entry: TMEntry) -> None:
         """Inserta o actualiza sin commit (para importaciones por lotes)."""
         created_at = entry.created_at or _now()
+        normalized = _normalize(entry.source)
         self._require_conn().execute(
             """
             INSERT INTO entries
                 (src_lang, tgt_lang, source_norm, source, target, quality,
-                 created_at, project)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                 created_at, project, length)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(src_lang, tgt_lang, source_norm, quality)
             DO UPDATE SET
                 source = excluded.source,
                 target = excluded.target,
                 created_at = excluded.created_at,
-                project = excluded.project
+                project = excluded.project,
+                length = excluded.length
             """,
             (
                 entry.src_lang,
                 entry.tgt_lang,
-                _normalize(entry.source),
+                normalized,
                 entry.source,
                 entry.target,
                 entry.quality,
                 created_at,
                 entry.project,
+                len(normalized),
             ),
         )
 
