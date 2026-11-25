@@ -310,3 +310,63 @@ FAILED tests/test_chain_offline.py::test_argos_through_chain_keeps_placeholders
 - **Fase 4**: CLI, pipeline completo, `units.json`, E2E y benchmark.
 - **Fase 5**: Apertium, Ollama, LibreTranslate, cloud.
 - **Fase 6**: README completo y documentación final.
+
+---
+
+## Fase 4 — CLI, pipeline y benchmark ✅
+
+### Hecho
+
+- `core/project.py`: estructura del proyecto, `Project.create/load`, rutas,
+  TM única, `load_units/save_units` atómicos con schema 1.
+- `core/pipeline.py`: `extract`, `translate`, `review_import`, `inject`;
+  proveedores integrados/descubiertos, checkpoint por lote, TM machine/human,
+  idempotencia y `--offline`.
+- `cli.py`: todos los subcomandos, códigos de salida, PO, import/export de
+  glosario/TM, `models install argos` y `doctor`.
+- Entry point `linguaforge = "linguaforge.cli:main"`.
+- Tests: `test_project.py`, `test_pipeline.py`, `test_cli.py`,
+  `test_e2e.py`, `test_tm_benchmark.py` y la ampliación de
+  `test_sdk_integration.py`.
+
+### Resultado real
+
+```
+204 passed, 1 skipped in 11.63s
+```
+
+- 1 omitido: `test_tm_benchmark.py`, porque solo corre con
+  `--run-benchmark`.
+- Con `pytest --run-benchmark -s tests/test_tm_benchmark.py`: 1 passed en
+  263.24 s.
+- Benchmark: **262.706 s totales, 2627.06 ms por consulta fuzzy**.
+  Por encima de 50 ms; propuesta no implementada: índice/columna de longitud
+  o caché por lote.
+- `linguaforge detect tests/fixtures/renpy_sample_game`:
+
+  ```
+  renpy 0.95
+  ```
+
+  código 0.
+- `doctor` (con `RENPY_SDK`) informa Python 3.12.16, SDK 8.4.1.25072401,
+  Argos 1.11.0, Stanza 1.10.1, par en→es, Apertium no encontrado, motor
+  `renpy` y proveedores `argos/glossary/manual/tm` con api 1.
+- E2E con SDK/proveedor falsos y flujo real por CLI: OK.
+- `pytest` con `RENPY_SDK` y `LINGUAFORGE_TEST_GAME`: los tests `sdk` y
+  `argos` se ejecutaron.
+
+### Lo que no se probó
+
+- Windows.
+- Otras versiones del SDK; solo 8.4.1.25072401.
+- Apertium no está instalado.
+- El benchmark es una sola pasada; no es una comparación estadística.
+- Juego real: solo 12 unidades y 3 con placeholder; el E2E real queda
+  limitado a esa muestra.
+- Los subcomandos de modelos distintos de Argos y las Fases 5/6.
+
+### Pendiente
+
+- **Fase 5**: Apertium, Ollama, LibreTranslate, cloud.
+- **Fase 6**: README completo y documentación final.

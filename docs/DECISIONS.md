@@ -608,6 +608,88 @@ respaldo (`c20`, `c41`). Mini-corpus Argos de 20 frases: 0 errores.
   (0 adyacentes, 3 separadas); 0 ERROR, 0 residuos, 0 respaldos; cadena 1.86 s.
 - No se imprime texto del juego real en tests, docs ni logs.
 
+## Fase 4 — CLI, pipeline y benchmark
+
+### Estructura y project
+
+- `Project.create` genera `linguaforge.toml`, `units.json` (schema 1),
+  `tm.sqlite`, `glossary.csv` (copia del semilla) y `workspace/`.
+- `Project.load` usa `core/config.py`; las rutas son propiedades `pathlib`.
+- `units.json` se escribe de forma atómica con `os.replace`; un esquema
+  distinto de 1 lanza `UnitsFileError` con un mensaje claro.
+- El `game_path` se guarda absoluto; al cargar, un valor relativo se resuelve
+  respecto al directorio del proyecto.
+- `Project.tm` mantiene una sola conexión por proceso y se usa solo desde el
+  hilo principal.
+
+### Pipeline
+
+- `extract`: detector/plugin elegido por `plugin_loader`, `opts` genéricos y
+  guardado de unidades con el id del motor.
+- `translate`: construye proveedores integrados y descubiertos, respeta
+  `--chain`, `--force` y `--offline`; guarda `units.json` y llama a
+  `TMProvider.record()` tras cada checkpoint de lote.
+- `review_import`: reutiliza `ManualProvider.apply_import`; las filas
+  modificadas pasan a `REVIEWED` y a TM `human`.
+- `inject`: delega en el plugin con `overwrite`, `dry_run` y
+  `set_default_language`.
+- El respaldo por lote se hace con el checkpoint de la cadena; no hay
+  escrituras desde hilos de trabajo.
+
+### CLI
+
+- Subcomandos implementados: `detect`, `init`, `extract`, `translate`,
+  `inject`, `review export/import`, `glossary import/export`,
+  `tm import/export`, `models install argos` y `doctor`.
+- `main(argv=None) -> int`, sin `sys.exit` en las funciones de comando.
+- Mapeo de errores: `SdkNotFoundError` → 3, `EngineNotFoundError` → 4,
+  `ProviderUnavailableError` → 5, placeholders → 6, argumentos → 2, resto 1.
+- `--offline` aborta con código 5 si algún proveedor de la cadena requiere
+  red. `--verbose` muestra el traceback; sin él no se imprime.
+- `init` crea exactamente los archivos indicados.
+- `review export csv` usa la cabecera `id,status,speaker,source,target,notes`
+  y reutiliza `ManualProvider.export_rows`; `review export po` genera PO con
+  `msgctxt` = id, cabecera UTF-8 y escapes de comillas, barras y saltos.
+  `review import` acepta CSV y PO, y solo actualiza ids existentes.
+- `glossary` y `tm` importan/exportan por extensión.
+- `models install argos` es la única acción de red; usa la API real ya
+  verificada y es idempotente si el par ya está instalado.
+- `doctor` informa de Python, SDK, Argos, Stanza, par en→es, Apertium,
+  motores y proveedores; cada comprobación es independiente y no lanza.
+
+### E2E y benchmark
+
+- E2E con SDK falso y proveedor local falso: `init → extract → translate →
+  review export → review import → inject`; `units.json`, TM `machine`/`human`,
+  `tl/spanish`, hash del resto del juego y segunda pasada sin re-traducir.
+- Benchmark con 50 000 entradas y 100 consultas fuzzy:
+  **262.706 s totales, 2627.06 ms por consulta**.
+  Supera ampliamente los 50 ms. Propuesta sin implementar: precomputar una
+  columna/índice de longitud (o un índice por buckets de longitud) para que el
+  prefiltro no recorra la tabla completa; alternativa: caché por lote. No se
+  tocó `translation_memory.py`.
+- Con `pytest -q -ra` (sin benchmark): **204 passed, 1 skipped**; el omitido
+  es el benchmark, que solo corre con `--run-benchmark`.
+- Con `pytest --run-benchmark -s tests/test_tm_benchmark.py`:
+  **1 passed en 263.24 s**.
+
+### Desviaciones
+
+- `init` escribe una configuración mínima (project/chain/argos); las opciones
+  de motor se pasan por `opts` y no se escriben en el TOML.
+- `review export` escribe a stdout, no a un archivo (el enunciado no fija
+  destino).
+- El benchmark usa consultas sintéticas independientes de las entradas; es
+  un caso de consultas no coincidentes. El número es el real y está por
+  encima del umbral.
+- El CLI usa el import perezoso indicado de `linguaforge.plugins.renpy.sdk`
+  solo en `doctor`; el núcleo (`core/`) sigue sin contener la palabra.
+- `Apertium` no está instalado en este entorno (`doctor` muestra
+  `no encontrado`).
+- `git diff --stat -- src/linguaforge/engines src/linguaforge/providers
+  src/linguaforge/plugins` sale vacío; `core/` solo añade `project.py` y
+  `pipeline.py`.
+
 
 
 

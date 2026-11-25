@@ -1,0 +1,211 @@
+"""CLI: subcomandos, códigos de salida, revisión y doctor."""
+
+from __future__ import annotations
+
+import csv
+import types
+from pathlib import Path
+
+from linguaforge.cli import main
+from linguaforge.core.models import TranslationUnit, UnitStatus
+from linguaforge.core.project import Project
+from linguaforge.core.translation_memory import TMEntry
+
+
+def _project(tmp_path: Path, sample_game: Path) -> Project:
+    return Project.create(tmp_path / "proj", sample_game)
+
+
+def _net_plugin(tmp_path: Path, monkeypatch) -> None:
+    config_home = tmp_path / "config"
+    plugins = config_home / "linguaforge" / "plugins"
+    plugins.mkdir(parents=True)
+    (plugins / "net_provider.py").write_text(
+        '''
+from linguaforge.providers.base import TranslationProvider
+
+
+class NetProvider(TranslationProvider):
+    id = "net"
+    requires_network = True
+
+    def is_available(self):
+        return True, ""
+
+    def supports(self, src_lang, tgt_lang):
+        return True
+
+    def translate_batch(self, units, src_lang, tgt_lang):
+        return []
+''',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
+    monkeypatch.setenv("APPDATA", str(config_home))
+
+
+def test_detect_and_init(tmp_path: Path, sample_game: Path, capsys) -> None:
+    code = main(["detect", str(sample_game)])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "renpy" in out
+    assert "0.95" in out
+
+    project_dir = tmp_path / "nuevo"
+    assert main(["init", str(sample_game), "--project", str(project_dir)]) == 0
+    for name in ("linguaforge.toml", "units.json", "tm.sqlite", "glossary.csv"):
+        assert (project_dir / name).is_file()
+    assert (project_dir / "workspace").is_dir()
+
+
+def test_argument_and_engine_errors(tmp_path: Path) -> None:
+    assert main(["detect"]) == 2
+    assert main(["detect", str(tmp_path / "no-existe")]) == 4
+
+
+def test_sdk_missing_is_code_3(
+    tmp_path: Path,
+    sample_game: Path,
+    monkeypatch,
+) -> None:
+    project = _project(tmp_path, sample_game)
+    project.close()
+    monkeypatch.delenv("RENPY_SDK", raising=False)
+    monkeypatch.setattr(
+        "linguaforge.plugins.renpy.sdk.shutil.which",
+        lambda name: None,
+    )
+    assert main(["extract", "--project", str(project.path)]) == 3
+
+
+def test_offline_network_provider_is_code_5(
+    tmp_path: Path,
+    sample_game: Path,
+    monkeypatch,
+) -> None:
+    _net_plugin(tmp_path, monkeypatch)
+    project = _project(tmp_path, sample_game)
+    project.close()
+    assert main([
+        "translate",
+        "--project",
+        str(project.path),
+        "--chain",
+        "net",
+        "--offline",
+    ]) == 5
+
+
+def test_review_csv_and_po(
+    tmp_path: Path,
+    sample_game: Path,
+    capsys,
+) -> None:
+    project = _project(tmp_path, sample_game)
+    project.save_units(
+        [TranslationUnit("u1", "Hello", "Viejo", UnitStatus.MT)],
+        engine="test",
+    )
+    project.close()
+
+    assert main([
+        "review", "export", "--project", str(project.path), "--format", "csv"
+    ]) == 0
+    csv_text = capsys.readouterr().out
+    assert csv_text.splitlines()[0] == "id,status,speaker,source,target,notes"
+
+    csv_file = tmp_path / "review.csv"
+    rows = list(csv.DictReader(csv_text.splitlines()))
+    rows[0]["target"] = "Nuevo"
+    with csv_file.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    assert main([
+        "review", "import", str(csv_file), "--project", str(project.path)
+    ]) == 0
+    loaded = Project.load(project.path)
+    try:
+        assert loaded.load_units()[0].status is UnitStatus.REVIEWED
+        assert loaded.tm.lookup_exact("Hello").quality == "human"
+    finally:
+        loaded.close()
+
+    assert main([
+        "review", "export", "--project", str(project.path), "--format", "po"
+    ]) == 0
+    po_text = capsys.readouterr().out
+    assert 'msgctxt "u1"' in po_text
+    po_file = tmp_path / "review.po"
+    po_file.write_text(po_text.replace('msgstr "Nuevo"', 'msgstr "Poedit"'), encoding="utf-8")
+    assert main([
+        "review", "import", str(po_file), "--project", str(project.path)
+    ]) == 0
+
+
+def test_glossary_and_tm_commands(
+    tmp_path: Path,
+    sample_game: Path,
+) -> None:
+    project = _project(tmp_path, sample_game)
+    project.close()
+    glossary_out = tmp_path / "glossary_export.json"
+    assert main([
+        "glossary", "export", str(glossary_out), "--project", str(project.path)
+    ]) == 0
+    assert glossary_out.is_file()
+
+    project = Project.load(project.path)
+    project.tm.add(TMEntry("Hello", "Hola"))
+    project.close()
+    tm_out = tmp_path / "tm.csv"
+    assert main([
+        "tm", "export", str(tm_out), "--project", str(project.path)
+    ]) == 0
+    assert "Hello" in tm_out.read_text(encoding="utf-8")
+
+
+def test_models_install_is_mocked(
+    tmp_path: Path,
+    monkeypatch,
+    capsys,
+) -> None:
+    import argostranslate.package as package
+
+    installed: list[object] = []
+    downloaded: list[str] = []
+    installed_calls: list[str] = []
+
+    class Available:
+        from_code = "en"
+        to_code = "es"
+
+        def download(self):
+            downloaded.append("en-es")
+
+        def install(self):
+            installed_calls.append("en-es")
+
+    monkeypatch.setattr(package, "get_installed_packages", lambda: installed)
+    monkeypatch.setattr(package, "update_package_index", lambda: None)
+    monkeypatch.setattr(package, "get_available_packages", lambda: [Available()])
+
+    assert main(["models", "install", "argos", "--src", "en", "--tgt", "es"]) == 0
+    assert downloaded == ["en-es"]
+    assert installed_calls == ["en-es"]
+
+    installed.append(types.SimpleNamespace(from_code="en", to_code="es"))
+    assert main(["models", "install", "argos", "--src", "en", "--tgt", "es"]) == 0
+    assert downloaded == ["en-es"]
+    assert "ya instalado" in capsys.readouterr().out
+
+
+def test_doctor_never_raises(capsys) -> None:
+    assert main(["doctor"]) == 0
+    out = capsys.readouterr().out
+    assert "Python:" in out
+    assert "SDK:" in out
+    assert "Argos" in out
+    assert "Apertium:" in out
+    assert "motores:" in out
+    assert "proveedores:" in out

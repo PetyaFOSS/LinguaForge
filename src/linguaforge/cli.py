@@ -1,0 +1,512 @@
+"""CLI de LinguaForge."""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import importlib
+import importlib.metadata
+import json
+import platform
+import re
+import shutil
+import sys
+import traceback
+from pathlib import Path
+from typing import Any
+
+from linguaforge.core import pipeline
+from linguaforge.core.errors import (
+    EngineNotFoundError,
+    LinguaForgeError,
+    ProviderUnavailableError,
+)
+from linguaforge.core.glossary import Glossary
+from linguaforge.core.models import TranslationUnit
+from linguaforge.core.plugin_loader import (
+    discover_engine_plugins,
+    select_engine,
+)
+from linguaforge.core.project import Project
+from linguaforge.providers.manual_provider import ManualProvider
+
+
+class _CliArgumentError(Exception):
+    """Error de argumentos que la CLI convierte en código 2."""
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        raise _CliArgumentError(message)
+
+
+def _build_parser() -> _Parser:
+    parser = _Parser(prog="linguaforge")
+    parser.add_argument("--verbose", action="store_true")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    detect = sub.add_parser("detect")
+    detect.add_argument("path")
+    detect.set_defaults(func=_cmd_detect)
+
+    init = sub.add_parser("init")
+    init.add_argument("game_path")
+    init.add_argument("--project", required=True)
+    init.add_argument("--src", default="en")
+    init.add_argument("--tgt", default="es")
+    init.add_argument("--engine", default="auto")
+    init.set_defaults(func=_cmd_init)
+
+    extract = sub.add_parser("extract")
+    extract.add_argument("--project", required=True)
+    extract.add_argument("--sdk")
+    extract.set_defaults(func=_cmd_extract)
+
+    translate = sub.add_parser("translate")
+    translate.add_argument("--project", required=True)
+    translate.add_argument("--chain")
+    translate.add_argument("--force", action="store_true")
+    translate.add_argument("--offline", action="store_true")
+    translate.set_defaults(func=_cmd_translate)
+
+    inject = sub.add_parser("inject")
+    inject.add_argument("--project", required=True)
+    inject.add_argument("--sdk")
+    inject.add_argument("--overwrite", action="store_true")
+    inject.add_argument("--set-default-language", action="store_true")
+    inject.add_argument("--dry-run", action="store_true")
+    inject.set_defaults(func=_cmd_inject)
+
+    review = sub.add_parser("review")
+    review_sub = review.add_subparsers(dest="review_command", required=True)
+    review_export = review_sub.add_parser("export")
+    review_export.add_argument("--project", required=True)
+    review_export.add_argument("--format", choices=["csv", "po"], default="csv")
+    review_export.set_defaults(func=_cmd_review_export)
+    review_import = review_sub.add_parser("import")
+    review_import.add_argument("file")
+    review_import.add_argument("--project", required=True)
+    review_import.set_defaults(func=_cmd_review_import)
+
+    glossary = sub.add_parser("glossary")
+    glossary_sub = glossary.add_subparsers(dest="glossary_command", required=True)
+    glossary_import = glossary_sub.add_parser("import")
+    glossary_import.add_argument("file")
+    glossary_import.add_argument("--project", required=True)
+    glossary_import.set_defaults(func=_cmd_glossary_import)
+    glossary_export = glossary_sub.add_parser("export")
+    glossary_export.add_argument("file")
+    glossary_export.add_argument("--project", required=True)
+    glossary_export.set_defaults(func=_cmd_glossary_export)
+
+    tm = sub.add_parser("tm")
+    tm_sub = tm.add_subparsers(dest="tm_command", required=True)
+    tm_import = tm_sub.add_parser("import")
+    tm_import.add_argument("file")
+    tm_import.add_argument("--project", required=True)
+    tm_import.set_defaults(func=_cmd_tm_import)
+    tm_export = tm_sub.add_parser("export")
+    tm_export.add_argument("file")
+    tm_export.add_argument("--project", required=True)
+    tm_export.set_defaults(func=_cmd_tm_export)
+
+    models = sub.add_parser("models")
+    models_sub = models.add_subparsers(dest="models_command", required=True)
+    install = models_sub.add_parser("install")
+    install.add_argument("model", choices=["argos"])
+    install.add_argument("--src", default="en")
+    install.add_argument("--tgt", default="es")
+    install.set_defaults(func=_cmd_models_install)
+
+    doctor = sub.add_parser("doctor")
+    doctor.set_defaults(func=_cmd_doctor)
+    return parser
+
+
+def _project(directory: str) -> Project:
+    return Project.load(directory)
+
+
+def _cmd_detect(args: argparse.Namespace) -> int:
+    engines = discover_engine_plugins()
+    engine, detected = select_engine(Path(args.path), engines)
+    print(f"{engine.id} {detected.confidence:.2f}")
+    return 0
+
+
+def _cmd_init(args: argparse.Namespace) -> int:
+    project = Project.create(
+        args.project,
+        args.game_path,
+        src=args.src,
+        tgt=args.tgt,
+        engine=args.engine,
+    )
+    project.close()
+    print(f"proyecto: {Path(args.project)}")
+    return 0
+
+
+def _cmd_extract(args: argparse.Namespace) -> int:
+    project = _project(args.project)
+    try:
+        result = pipeline.extract(project, sdk=args.sdk)
+    finally:
+        project.close()
+    print(f"unidades: {len(result.units)}")
+    for warning in result.warnings:
+        print(f"aviso: {warning}", file=sys.stderr)
+    return 0
+
+
+def _cmd_translate(args: argparse.Namespace) -> int:
+    project = _project(args.project)
+    chain = args.chain.split(",") if args.chain else None
+    try:
+        report = pipeline.translate(
+            project,
+            chain=chain,
+            force=args.force,
+            offline=args.offline,
+        )
+    finally:
+        project.close()
+    translated = sum(1 for unit in report.units if unit.target is not None)
+    print(f"unidades: {len(report.units)}; con target: {translated}")
+    for warning in report.warnings:
+        print(f"aviso: {warning}", file=sys.stderr)
+    return 0
+
+
+def _cmd_inject(args: argparse.Namespace) -> int:
+    project = _project(args.project)
+    try:
+        report = pipeline.inject(
+            project,
+            sdk=args.sdk,
+            overwrite=args.overwrite,
+            dry_run=args.dry_run,
+            set_default_language=args.set_default_language,
+        )
+    finally:
+        project.close()
+    print(f"archivos: {len(report.written_files)}")
+    if report.backup_path is not None:
+        print(f"respaldo: {report.backup_path}")
+    return 0
+
+
+def _csv_text(units: list[TranslationUnit]) -> str:
+    import io
+
+    stream = io.StringIO(newline="")
+    writer = csv.DictWriter(
+        stream,
+        fieldnames=["id", "status", "speaker", "source", "target", "notes"],
+        lineterminator="\n",
+    )
+    writer.writeheader()
+    writer.writerows(ManualProvider.export_rows(units))
+    return stream.getvalue()
+
+
+def _po_escape(text: str) -> str:
+    return (
+        text.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+        .replace("\t", "\\t")
+    )
+
+
+def _po_unescape(text: str) -> str:
+    output: list[str] = []
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if char != "\\" or index + 1 >= len(text):
+            output.append(char)
+            index += 1
+            continue
+        following = text[index + 1]
+        mapping = {
+            "n": "\n",
+            "r": "\r",
+            "t": "\t",
+            '"': '"',
+            "\\": "\\",
+        }
+        output.append(mapping.get(following, following))
+        index += 2
+    return "".join(output)
+
+
+def _po_text(units: list[TranslationUnit]) -> str:
+    lines = [
+        'msgid ""',
+        'msgstr ""',
+        '"Content-Type: text/plain; charset=UTF-8\\n"',
+        '"Language: es\\n"',
+        "",
+    ]
+    for unit in units:
+        lines.append(f'msgctxt "{_po_escape(unit.id)}"')
+        lines.append(f'msgid "{_po_escape(unit.source)}"')
+        lines.append(f'msgstr "{_po_escape(unit.target or "")}"')
+        lines.append("")
+    return "\n".join(lines)
+
+
+def _parse_po(text: str) -> list[dict[str, str]]:
+    entries: list[dict[str, str]] = []
+    current: dict[str, str] = {}
+    field: str | None = None
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            if not line and current:
+                if current.get("id"):
+                    entries.append(current)
+                current = {}
+                field = None
+            continue
+        match = re.match(r'^(msgctxt|msgid|msgstr)\s+"(.*)"$', line)
+        if match is not None:
+            field = match.group(1)
+            value = _po_unescape(match.group(2))
+            if field == "msgctxt":
+                current["id"] = value
+            elif field == "msgid":
+                current["source"] = value
+            else:
+                current["target"] = value
+            continue
+        if line.startswith('"') and line.endswith('"') and field is not None:
+            value = _po_unescape(line[1:-1])
+            key = "id" if field == "msgctxt" else (
+                "source" if field == "msgid" else "target"
+            )
+            current[key] = current.get(key, "") + value
+    if current and current.get("id"):
+        entries.append(current)
+    return entries
+
+
+def _cmd_review_export(args: argparse.Namespace) -> int:
+    project = _project(args.project)
+    units = project.load_units()
+    project.close()
+    if args.format == "po":
+        sys.stdout.write(_po_text(units))
+    else:
+        sys.stdout.write(_csv_text(units))
+    return 0
+
+
+def _cmd_review_import(args: argparse.Namespace) -> int:
+    path = Path(args.file)
+    text = path.read_text(encoding="utf-8")
+    rows: list[dict[str, str]]
+    if path.suffix.lower() == ".po":
+        rows = _parse_po(text)
+    else:
+        import io
+
+        reader = csv.DictReader(io.StringIO(text, newline=""))
+        rows = list(reader)
+    project = _project(args.project)
+    try:
+        report = pipeline.review_import(project, rows)
+    finally:
+        project.close()
+    print(
+        f"actualizadas: {len(report.updated)}; "
+        f"sin cambios: {report.unchanged}; "
+        f"desconocidas: {len(report.unknown_ids)}"
+    )
+    return 0
+
+
+def _cmd_glossary_import(args: argparse.Namespace) -> int:
+    project = _project(args.project)
+    try:
+        Glossary.load(args.file).save(project.glossary_path)
+    finally:
+        project.close()
+    print(f"glosario importado: {project.glossary_path}")
+    return 0
+
+
+def _cmd_glossary_export(args: argparse.Namespace) -> int:
+    project = _project(args.project)
+    try:
+        project.load_glossary().save(args.file)
+    finally:
+        project.close()
+    print(f"glosario exportado: {args.file}")
+    return 0
+
+
+def _cmd_tm_import(args: argparse.Namespace) -> int:
+    project = _project(args.project)
+    try:
+        suffix = Path(args.file).suffix.lower()
+        count = (
+            project.tm.import_tmx(args.file)
+            if suffix == ".tmx"
+            else project.tm.import_csv(args.file)
+        )
+    finally:
+        project.close()
+    print(f"entradas importadas: {count}")
+    return 0
+
+
+def _cmd_tm_export(args: argparse.Namespace) -> int:
+    project = _project(args.project)
+    try:
+        suffix = Path(args.file).suffix.lower()
+        count = (
+            project.tm.export_tmx(args.file)
+            if suffix == ".tmx"
+            else project.tm.export_csv(args.file)
+        )
+    finally:
+        project.close()
+    print(f"entradas exportadas: {count}")
+    return 0
+
+
+def _install_argos(src: str, tgt: str) -> int:
+    try:
+        package = importlib.import_module("argostranslate.package")
+    except Exception as exc:
+        print(f"Argos no instalado: {exc}", file=sys.stderr)
+        return 5
+
+    installed = package.get_installed_packages()
+    if any(
+        entry.from_code == src and entry.to_code == tgt
+        for entry in installed
+    ):
+        print(f"paquete {src}→{tgt} ya instalado")
+        return 0
+
+    try:
+        package.update_package_index()
+        available = package.get_available_packages()
+        selected = next(
+            (
+                entry
+                for entry in available
+                if entry.from_code == src and entry.to_code == tgt
+            ),
+            None,
+        )
+        if selected is None:
+            print(f"paquete {src}→{tgt} no disponible", file=sys.stderr)
+            return 5
+        selected.download()
+        selected.install()
+    except Exception as exc:
+        print(f"No se pudo instalar {src}→{tgt}: {exc}", file=sys.stderr)
+        return 5
+    print(f"paquete {src}→{tgt} instalado")
+    return 0
+
+
+def _cmd_models_install(args: argparse.Namespace) -> int:
+    if args.model == "argos":
+        return _install_argos(args.src, args.tgt)
+    return 2
+
+
+def _cmd_doctor(args: argparse.Namespace) -> int:
+    print(f"Python: {platform.python_version()}")
+
+    try:
+        sdk_module = importlib.import_module("linguaforge.plugins.renpy.sdk")
+        sdk_path = sdk_module.locate_sdk()
+        version = sdk_module.get_version(sdk_path)
+        version_text = ".".join(str(part) for part in version) if version else "desconocida"
+        print(f"SDK: {sdk_path} ({version_text})")
+    except Exception:
+        print("SDK: no encontrado")
+
+    for module_name in ("argostranslate", "stanza"):
+        try:
+            print(
+                f"{module_name}: "
+                f"{importlib.metadata.version(module_name)}"
+            )
+        except Exception:
+            print(f"{module_name}: no instalado")
+
+    try:
+        package = importlib.import_module("argostranslate.package")
+        installed = package.get_installed_packages()
+        pair = any(
+            entry.from_code == "en" and entry.to_code == "es"
+            for entry in installed
+        )
+        print(f"Argos en→es: {'sí' if pair else 'no'}")
+    except Exception:
+        print("Argos en→es: no")
+
+    apertium = shutil.which("apertium")
+    print(f"Apertium: {apertium or 'no encontrado'}")
+
+    try:
+        engines = discover_engine_plugins()
+        print(
+            "motores: "
+            + (", ".join(f"{engine.id}(api {engine.api_version})" for engine in engines)
+               if engines else "ninguno")
+        )
+    except Exception as exc:
+        print(f"motores: error: {exc}")
+
+    try:
+        providers = pipeline._provider_classes()
+        print(
+            "proveedores: "
+            + ", ".join(
+                f"{provider_id}(api {getattr(provider, 'api_version', 1)})"
+                for provider_id, provider in sorted(providers.items())
+            )
+        )
+    except Exception as exc:
+        print(f"proveedores: error: {exc}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Punto de entrada; devuelve el código de salida."""
+    arguments = list(argv) if argv is not None else sys.argv[1:]
+    verbose = "--verbose" in arguments
+    parser = _build_parser()
+    try:
+        args = parser.parse_args(arguments)
+    except _CliArgumentError as exc:
+        print(f"argumentos inválidos: {exc}", file=sys.stderr)
+        return 2
+    except SystemExit as exc:
+        return int(exc.code or 0)
+
+    try:
+        return int(args.func(args))
+    except LinguaForgeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        if verbose:
+            traceback.print_exc()
+        return exc.exit_code
+    except Exception as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        if verbose:
+            traceback.print_exc()
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -12,6 +12,7 @@ import pytest
 
 from linguaforge.core import placeholders as ph
 from linguaforge.core.models import UnitStatus
+from linguaforge.cli import main
 from linguaforge.plugins.renpy.extractor import extract
 from linguaforge.plugins.renpy.injector import inject
 from linguaforge.plugins.renpy.sdk import run
@@ -129,6 +130,33 @@ def test_real_fixture_extract_inject_lint(
     }
     assert copy_after == copy_before
     assert hash_tree(FIXTURE / "game") == fixture_before
+
+    completed = run(sdk_path, game, ["lint"], timeout=300, env_extra=HEADLESS)
+    assert completed.returncode == 0
+
+
+@pytest.mark.sdk
+def test_real_fixture_cli_flow(
+    tmp_path: Path,
+    sdk_path: Path,
+) -> None:
+    game = tmp_path / "cli_game"
+    shutil.copytree(FIXTURE, game)
+    project = tmp_path / "cli_proyecto"
+
+    assert main(["init", str(game), "--project", str(project)]) == 0
+    assert main([
+        "extract", "--project", str(project), "--sdk", str(sdk_path)
+    ]) == 0
+    assert main([
+        "translate",
+        "--project",
+        str(project),
+        "--chain",
+        "glossary,tm,manual",
+    ]) == 0
+    assert main(["inject", "--project", str(project)]) == 0
+    assert (game / "game" / "tl" / "spanish").is_dir()
 
     completed = run(sdk_path, game, ["lint"], timeout=300, env_extra=HEADLESS)
     assert completed.returncode == 0
