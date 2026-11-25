@@ -827,3 +827,76 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - Otros formatos de archivo de traducción fuera de `tl/english` de este juego.
 - Comportamiento con cabeceras indentadas dentro de cadenas multilínea.
 - Inyección/lint y traducción completa sobre estas unidades.
+
+---
+
+## Fase 8.3 — translate sobre .rpyc ✅ (solo medición)
+
+- Lectura del SDK: `translate_list_files()` solo devuelve `.rpy`/`.rpym`/
+  `_ren.py` y excluye `.rpyc` y el contenido de `.rpa`; `write_translates()`
+  solo recorre los archivos de esa lista. `write_strings()` es independiente y
+  por eso sí genera `common.rpy`.
+- Pruebas en `/tmp/opencode`:
+  - (a) Norika sin `tl/`: 0 bloques de diálogo; 1 bloque `strings:` (316
+    `old`/`new`); solo `common.rpy`.
+  - (b) Norika con `tl/english`: idéntico; `common.rpy` byte-idéntico.
+  - (c) fixture compilado y sin `.rpy`: 0 diálogo; solo `common.rpy`.
+  - (c+) fixture con `.rpy`: 13 bloques de diálogo y 4 de cadenas.
+- Conclusión: `translate` **no** genera diálogo desde `.rpyc`; es un límite
+  del SDK, no de Norika. `tl/english` no cambia el resultado.
+- `common.rpy` con el mismo SHA-256 en las cuatro pruebas.
+- Test con `LINGUAFORGE_TEST_GAME=Norika`: **1 failed, 268 passed, 1 skipped**;
+  el fallo es `assert not (real/"game"/"tl").exists()` porque el juego ya trae
+  `tl/english` y `tl/None`. La comprobación de hash `before == after` pasó; el
+  original no se modificó.
+- Hash del juego idéntico (`f06a770a…`).
+
+### No probado
+
+- Otros SDK de Ren'Py.
+- Generación de diálogo desde `.rpyc` con parches o herramientas externas.
+- Inyección/lint y traducción completa sobre estas unidades.
+
+---
+
+## Fase 8.4 — aviso para juegos compilados, test corregido y README ✅ (cierre del MVP)
+
+- `archives.py`: nuevo `find_compiled_scripts` (`.rpyc` fuera de `tl/`) y
+  `partial_extraction_warnings` ampliado: emite si hay `.rpa` o `.rpyc` fuera
+  de `tl/` y ninguna unidad tiene origen `game/` (incluye 0 unidades). Firma
+  sin cambios; `extractor.py` intacto.
+- Texto del aviso actualizado para citar la causa real: `translate` solo lee
+  `.rpy` en claro y no procesa `.rpyc` ni `.rpa`.
+- Tests: 5 casos nuevos del aviso (texto propio) + comprobación del README en
+  `test_docs.py`; `test_real_game_is_read_only` corregido para comparar el
+  hash de `game/tl/` antes y después (válido con y sin `tl/`).
+- README: sección «Alcance de esta versión» con la declaración exacta,
+  subsección «Juegos probados» con tabla de conteos/estado y alcance de
+  plataforma limitado a Arch Linux.
+- Verificación: `pip install` y `compileall` código 0; `pytest` con
+  `LINGUAFORGE_TEST_GAME` y `RENPY_SDK` → **275 passed, 1 skipped**; sin
+  variables → **274 passed, 2 skipped**; `extract` en `prueba_norika84` → 316
+  unidades, 3 warnings (incluido el nuevo), 2.841 s; hash del juego idéntico.
+- `git diff --stat -- src`: solo `archives.py`; `core/`, `engines/`,
+  `providers/` y `extractor.py` vacíos.
+
+### Estado final del MVP
+
+- **Cerrado:** fixture propio con flujo completo `extract → translate →
+  inject → lint` y SDK real; tres juegos reales medidos y documentados; aviso
+  honesto para juegos compilados; parser, placeholders y Argos validados con
+  14 828 unidades reales de `tl/english` (0 fallos de round-trip, 0 ERROR en
+  una muestra de 600).
+- **Deudas abiertas:** `.rpa`/`.rpyc` no soportados (sin desempaquetado ni
+  descompilación); Summertime Saga falla en el SDK (`No module named 'saga'`);
+  DEEP_VAULT y Norika solo aportan cadenas del motor en el flujo normal; el
+  flujo completo con un juego comercial no se ha probado; la traducción
+  completa con Argos de Norika no se ejecutó (solo estimación); memoria máxima,
+  GUI, calidad subjetiva y otros SDK no probados; alcance Arch Linux.
+
+### No probado
+
+- El flujo completo con un juego comercial real.
+- La traducción completa con Argos de las 14 828 unidades.
+- Memoria máxima (`/usr/bin/time` no está instalado).
+- GUI y calidad subjetiva.

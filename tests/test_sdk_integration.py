@@ -174,6 +174,8 @@ def test_real_game_is_read_only(
 
     real = Path(configured)
     before = hash_tree(real)
+    tl_path = real / "game" / "tl"
+    tl_before = hash_tree(tl_path)
     started = time.perf_counter()
     workspace = tmp_path / "work"
     result = extract(
@@ -194,5 +196,6 @@ def test_real_game_is_read_only(
         inject(copy_root, result.units, workspace, {"overwrite": True})
 
     after = hash_tree(real)
+    tl_after = hash_tree(tl_path)
     assert after == before
-    assert not (real / "game" / "tl").exists()
+    assert tl_after == tl_before

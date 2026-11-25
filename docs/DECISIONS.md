@@ -26,6 +26,8 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 8 — Norika's Case](#fase-8--norikas-case)
 - [Fase 8.1 — texto real de tl/english](#fase-81--texto-real-de-tlenglish)
 - [Fase 8.2 — Parser: cabeceras indentadas y sentencias intermedias](#fase-82--parser-cabeceras-indentadas-y-sentencias-intermedias)
+- [Fase 8.3 — translate sobre .rpyc](#fase-83--translate-sobre-rpyc)
+- [Fase 8.4 — aviso para juegos compilados, test corregido y README](#fase-84--aviso-para-juegos-compilados-test-corregido-y-readme)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -1743,5 +1745,246 @@ idéntico al de la Fase 8.
    14 a 0 warnings, exactamente lo previsto.
 4. **Dato nuevo:** `pip install -e ".[dev]"` y `compileall` terminan con
    código 0; solo `tl_parser.py` cambia en `src/`.
+
+No se recomienda ni se aplica ningún otro cambio.
+
+## Fase 8.3 — translate sobre .rpyc
+
+Solo medición; no se modificó `src/` ni `tests/`. Las pruebas se hicieron sobre
+copias en `/tmp/opencode`, fuera del repo; el juego original no cambió (hash
+idéntico al de la Fase 8).
+
+### 1. Lectura del SDK (`renpy/translation/generation.py`)
+
+- `translate_command()`: si no es `--strings-only`, recorre
+  `for filename in translate_list_files(): write_translates(...)`; después
+  llama a `write_strings(...)` y `close_tl_files()`.
+- `translate_list_files()`: parte de `renpy.config.translate_files` y de
+  `renpy.loader.listdirfiles()`; descarta `dirname is None` (contenido de
+  `.rpa`) y rutas que empiezan por `tl/`; solo conserva `.rpy`, `.rpym` y
+  `_ren.py` que existan en disco. **Los `.rpyc` no entran en la lista.**
+- `write_translates(filename, …)`: calcula la salida
+  `game/tl/<idioma>/<fn>` y recorre
+  `renpy.game.script.translator.file_translates[filename]`, escribiendo un
+  bloque `translate <idioma> <id>:` por cada nodo `Translate`/`TranslateSay`
+  del idioma por defecto aún sin traducir. El filtro decide **qué archivos se
+  visitan** y, con ello, qué nodos se traducen; no es solo el nombre de salida.
+- `Translator.take_translates(nodes)`: llena `file_translates` desde el AST
+  cargado (`renpy.game.script`), con el `filename` normalizado a absoluto. El
+  cargador de Ren'Py sí carga `.rpyc` cuando no hay `.rpy`, así que los nodos
+  existen en memoria; pero si su `filename` no aparece en
+  `translate_list_files()`, `write_translates()` nunca los recorre.
+- `write_strings(…)`: es independiente de esa lista; usa
+  `scanstrings.scan(…)` y `translation_filename(…)`. Por eso un juego
+  `.rpyc`-only sí genera `common.rpy` (cadenas del motor), pero no diálogo.
+
+En resumen: la generación de diálogo está guiada por una lista de fuentes
+`.rpy`/`.rpym`/`_ren.py`; los `.rpyc` y el contenido de `.rpa` quedan fuera.
+
+### 2. Pruebas sobre copias
+
+Comando base usado en todas:
+
+```
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
+  ~/sdks/renpy-8.5.3-sdk/renpy.sh <copia> translate spanish
+```
+
+| prueba | copia | contenido | bloques diálogo | bloques `strings:` | generado |
+|---|---|---|---:|---:|---|
+| a | `norika83a` | 23 `.rpyc` + 1 `.rpy` trivial, sin `tl/` | **0** | 1 (316 `old`/`new`) | solo `common.rpy` |
+| b | `norika83b` | igual + `tl/english` y `tl/None` | **0** | 1 (316) | solo `common.rpy` |
+| c | `sample83` | fixture compilado y `.rpy` borrados (solo `.rpyc`) | **0** | 1 (316) | solo `common.rpy` |
+| c+ | `sample83_rpy` | fixture con sus `.rpy` | **13** | 4 | `common`, `options`, `screens`, `script` |
+
+Detalles:
+
+- (a) salida 0; stdout y stderr vacíos; `common.rpy` de 36 618 bytes.
+- (b) salida 0; stdout vacío; stderr solo con dos `SyntaxWarning`
+  (`invalid escape sequence '\L'`); `common.rpy` byte-idéntico a (a).
+- (c) `compile` con el SDK, borrado de los 3 `.rpy` y `translate spanish`:
+  salida 0; stdout/stderr vacíos; solo `common.rpy`.
+- (c+) control positivo: 13 bloques de diálogo en `script.rpy`, 1 bloque de
+  cadenas en cada uno de `options.rpy`, `screens.rpy` y `script.rpy`, más
+  `common.rpy` (321 `old`/`new` en total).
+
+El `common.rpy` generado tiene el mismo SHA-256 en las cuatro pruebas:
+`280123e81c2e28be220afbb42e77975b6f998d7ff05a7a366579fa8dbabaeaa0`.
+
+### 3. Conclusión
+
+**`translate` no genera diálogo desde `.rpyc`.** El control (c), que solo tiene
+`.rpyc`, tampoco lo genera; por tanto es un **límite del SDK**, no de Norika.
+El control positivo (c+), con `.rpy`, sí genera 13 bloques de diálogo, lo que
+confirma que el comando funciona y que el fixture es traducible. La causa es el
+filtro de extensiones de `translate_list_files()`; la presencia de
+`tl/english` no cambia el resultado.
+
+### 4. Test de integración con el juego real
+
+```
+LINGUAFORGE_TEST_GAME="/home/catp/Escritorio/juegos prueva/NorikasCase-1.1-pc" \
+RENPY_SDK=~/sdks/renpy-8.5.3-sdk pytest -q -ra
+```
+
+Resultado real:
+
+```
+1 failed, 268 passed, 1 skipped in 60.16s
+```
+
+- Skip: benchmark (`tests/test_tm_benchmark.py`).
+- Fallo: `test_real_game_is_read_only` en
+  `assert not (real / "game" / "tl").exists()`, porque Norika ya trae
+  `game/tl/english` y `game/tl/None`. La aserción anterior
+  (`after == before`) pasó: el extract tardó 2.74 s, produjo 316 unidades
+  (solo `common`) y el `inject` fue sobre la copia temporal. El original no se
+  modificó.
+
+### Clasificación
+
+1. **Limitación conocida del SDK (no bug del proyecto):**
+   `translate_list_files()` solo admite `.rpy`/`.rpym`/`_ren.py` y excluye
+   `.rpyc` y el contenido de `.rpa`; un juego solo-`.rpyc` no genera diálogo.
+   Reproducir: prueba (c) con el fixture compilado y sin `.rpy`.
+2. **Dato nuevo:** un juego solo-`.rpyc` sí genera las cadenas del motor
+   (316 `old`/`new` en `common.rpy`), porque `write_strings()` no depende de
+   `translate_list_files()`.
+3. **Dato nuevo:** `tl/english` no cambia nada; el `common.rpy` es
+   byte-idéntico (mismo SHA-256) con y sin `tl/english`.
+4. **Dato nuevo:** el control positivo con `.rpy` genera 13 bloques de
+   diálogo; el comando del SDK funciona y el fixture es traducible.
+5. **Bug del test / limitación conocida, gravedad baja:**
+   `test_real_game_is_read_only` asume que el juego real no tiene `game/tl/`;
+   falla con juegos que ya lo traen. Reproducir: ejecutar el test con
+   `LINGUAFORGE_TEST_GAME` apuntando a Norika; falla en la línea 198 después de
+   comprobar que el hash no cambió. No se corrige aquí.
+6. **Dato nuevo:** hash del juego
+   `f06a770a0932677faf5c5077536d2f9a052698457609a9d3e98f8a18fc2f4ba5`,
+   idéntico al de la Fase 8.
+
+No se recomienda ni se aplica ningún cambio de código.
+
+## Fase 8.4 — aviso para juegos compilados, test corregido y README
+
+Cierre del MVP. Solo se tocaron `archives.py` (en `src/`), los tests
+autorizados, `README.md` y `docs/`.
+
+### Aviso ampliado
+
+Se verificó el formato real de `origin` en `~/proyectos/prueba_norika/units.json`:
+`renpy/common/…` para cadenas del motor y `game/…` para contenido del juego.
+
+- Nuevo `find_compiled_scripts(game_dir)`: lista los `.rpyc` **fuera de `tl/`**.
+- `partial_extraction_warnings(units, game_dir)` conserva la firma y emite el
+  aviso cuando se cumplen las dos condiciones:
+  (a) hay al menos un `.rpa` o al menos un `.rpyc` fuera de `tl/`, y
+  (b) ninguna unidad extraída tiene `origin` bajo `game/` (incluye el caso sin
+  unidades).
+  Nunca falla. No aparece si alguna unidad tiene origen `game/`.
+- Texto nuevo del aviso:
+
+  > Solo se extrajeron cadenas de interfaz del motor; el comando `translate`
+  > del SDK de Ren'Py solo lee scripts `.rpy` en claro y no procesa `.rpyc`
+  > ni el contenido de `.rpa`; el desempaquetado o la descompilación quedan
+  > fuera del MVP.
+
+- `extractor.py` no necesitó cambios: ya pasaba `units` y el directorio del
+  juego copiado, y el nuevo escaneo de `.rpyc` ocurre dentro del aviso.
+
+### Tests del aviso (texto propio, SDK falso)
+
+Casos nuevos en `tests/test_renpy_extractor.py`:
+
+- solo `.rpyc` fuera de `tl/` + solo `common.rpy` → **aviso**;
+- `.rpyc` + `script.rpy` del juego → **sin aviso**;
+- `.rpyc` solo bajo `tl/` + solo `common.rpy` → **sin aviso**;
+- sin `.rpa` ni `.rpyc` + solo `common.rpy` → **sin aviso**;
+- sin unidades + `.rpyc` fuera de `tl/` → **aviso**.
+
+Los casos de `.rpa` de la Fase 7.3 siguen pasando sin cambios. La batería de
+`test_renpy_extractor.py` queda en 10 tests.
+
+### Corrección de `test_real_game_is_read_only`
+
+- Aserción sustituida: `assert not (real / "game" / "tl").exists()`.
+- Motivo: Norika ya trae `game/tl/english` y `game/tl/None`, así que fallaba
+  aunque el juego no se hubiera modificado.
+- Nueva comprobación: `tl_before = hash_tree(real / "game" / "tl")` antes del
+  extract y `tl_after = hash_tree(...)` después; se exige
+  `tl_after == tl_before`. Funciona con `tl/` presente (hash igual) y ausente
+  (`{} == {}`).
+- Se mantiene sin cambios la comprobación global `assert after == before`.
+
+### README
+
+- Nueva sección **«Alcance de esta versión»** antes de la instalación, con la
+  declaración exacta solicitada.
+- Subsección **«Juegos probados»** con tabla de conteos y estado:
+  - fixture propio (`.rpy` en claro): flujo completo
+    `extract → translate → inject → lint` con SDK real;
+  - DEEP_VAULT (`.rpa`): extracción parcial, 12 cadenas del motor;
+  - Summertime Saga (`.rpa`): el SDK falla al cargar
+    (`No module named 'saga'`);
+  - Norika's Case (`.rpyc`): extracción parcial, 316 cadenas del motor.
+- Párrafo aclaratorio: la validación con texto real cubre parser,
+  placeholders y Argos (14 828 unidades, 0 fallos de round-trip, 0 ERROR en
+  una muestra de 600); el flujo completo con un juego comercial no se ha
+  probado porque ninguno de los tres es compatible.
+- Se adaptó el resto del README: el intro habla de `.rpy` en claro, «No es»
+  añade el descompilador de `.rpyc` y el alcance de plataforma queda limitado
+  a Arch Linux.
+- `tests/test_docs.py` comprueba la declaración y la presencia de
+  «Juegos probados».
+
+### Verificación
+
+| comprobación | resultado |
+|---|---|
+| `pip install -e ".[dev]"` | código 0 |
+| `compileall -q src tests` | código 0 |
+| `pytest` con `LINGUAFORGE_TEST_GAME` y `RENPY_SDK` | **275 passed, 1 skipped** (benchmark) |
+| `pytest` sin variables | **274 passed, 2 skipped** (sdk real game + benchmark) |
+| `extract` en `~/proyectos/prueba_norika84` | 316 unidades, 3 warnings, 2.841 s, código 0 |
+| hash del juego | `f06a770a…` idéntico |
+| `git diff --stat -- src` | solo `archives.py` (23 inserciones, 5 borrados) |
+
+Warnings del extract real (3): fuente, aviso parcial nuevo y
+`SyntaxWarning` del SDK. Las 316 unidades son `string` y todas tienen origen
+`renpy/common/…`.
+
+### Cierre del MVP y deudas abiertas
+
+MVP cerrado: el fixture propio completa `extract → translate → inject → lint`
+con el SDK real; los tres juegos reales están medidos y documentados; el aviso
+declara con honestidad el límite de los juegos compilados; el parser, el
+enmascarado y Argos se validaron con 14 828 unidades reales de `tl/english`.
+
+Deudas abiertas:
+
+- Los juegos `.rpa`/`.rpyc` no están soportados: no se desempaquetan ni se
+  descompilan (fuera del MVP).
+- Summertime Saga no carga en el SDK (`No module named 'saga'`).
+- DEEP_VAULT y Norika's Case solo aportan cadenas del motor en el flujo normal.
+- El flujo completo con un juego comercial real no se ha probado porque
+  ninguno de los tres es compatible.
+- La traducción completa con Argos de las 14 828 unidades de Norika no se
+  ejecutó (solo la estimación de ~26 min).
+- Memoria máxima no medida (`/usr/bin/time` no está instalado).
+- GUI, calidad subjetiva y otros SDK no probados.
+- Alcance de plataforma: solo Arch Linux.
+
+### Clasificación
+
+1. **Bug del proyecto corregido:** el aviso no cubría `.rpyc`; Norika quedaba
+   en silencio. Ahora emite el aviso.
+2. **Bug del test corregido:** la aserción de ausencia de `game/tl/` no valía
+   para juegos que ya lo traen; ahora se compara el hash del árbol `tl/`.
+3. **Limitación conocida:** los juegos compilados no están soportados; el
+   README y el aviso lo declaran.
+4. **Dato nuevo:** el extract real de Norika produce 316 unidades y 3 warnings,
+   incluido el aviso nuevo.
+5. **Dato nuevo:** README y tests de documentación alineados; alcance Arch
+   Linux.
 
 No se recomienda ni se aplica ningún otro cambio.

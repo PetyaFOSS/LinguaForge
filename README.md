@@ -1,31 +1,52 @@
 # LinguaForge
 
 Núcleo modular de localización de videojuegos. El MVP traduce juegos de
-**Ren'Py de inglés a español**; `core/` es agnóstico de motor y todo lo
-específico de Ren'Py vive en `plugins/renpy/`. Añadir motores, formatos o
-idiomas nuevos debe hacerse con plugins, sin modificar el núcleo.
+**Ren'Py con scripts `.rpy` en claro de inglés a español**; `core/` es
+agnóstico de motor y todo lo específico de Ren'Py vive en `plugins/renpy/`.
+Añadir motores, formatos o idiomas nuevos debe hacerse con plugins, sin
+modificar el núcleo.
+
+## Alcance de esta versión
+
+LinguaForge MVP funciona con juegos Ren'Py que tengan archivos .rpy en claro. Los juegos compilados (.rpyc o .rpa) no están soportados en esta versión: el comando `translate` del SDK de Ren'Py solo lee scripts .rpy y no procesa .rpyc ni el contenido de .rpa.
+
+### Juegos probados
+
+| juego | formato | resultado | estado |
+|---|---|---|---|
+| Fixture propio (`tests/fixtures/renpy_sample_game`) | `.rpy` en claro | flujo completo `extract → translate → inject → lint` con SDK real | compatible |
+| DEEP_VAULT 0.7.7 | `.rpa` | extracción parcial: 12 cadenas del motor | no compatible |
+| Summertime Saga 21.0.0-wip.8194 | `.rpa` | el SDK falla al cargar: `No module named 'saga'` | no compatible |
+| Norika's Case 1.1 | `.rpyc` | extracción parcial: 316 cadenas del motor | no compatible |
+
+La validación con texto real cubre el parser, los placeholders y Argos: sobre
+`tl/english` de Norika's Case se procesaron 14 828 unidades con 0 fallos de
+round-trip y 0 ERROR en una muestra de 600. El flujo completo
+`extract → translate → inject` con un juego real comercial no se ha probado
+porque ninguno de los tres juegos comerciales es compatible.
 
 ## Qué es y qué no es
 
 **Es** una herramienta de línea de comandos con:
 
-- extracción de textos de un juego de Ren'Py mediante su SDK;
+- extracción de textos de un juego de Ren'Py con scripts `.rpy` en claro
+  mediante su SDK;
 - cadena enchufable glosario → TM → traducción automática → manual;
 - revisión humana en CSV/PO, memoria de traducción SQLite e inyección segura
   (con respaldo) en `game/tl/<idioma>/`;
 - proveedores offline y opcionales de red, con `--offline` para bloquear los
   segundos.
 
-**No es** una GUI, un desempaquetador de `.rpa`, un traductor universal ni un
-servicio en la nube. En este MVP solo hay un motor (Ren'Py), un par principal
-en→es y ningún proveedor cloud real integrado. Windows está soportado en el
-código, pero no se probó en una máquina Windows.
+**No es** una GUI, un desempaquetador de `.rpa`, un descompilador de `.rpyc`,
+un traductor universal ni un servicio en la nube. En este MVP solo hay un
+motor (Ren'Py), un par principal en→es y ningún proveedor cloud real
+integrado. El alcance probado es Arch Linux.
 
 ## Requisitos
 
 - Python **>=3.11,<3.14**. El mínimo es 3.11 por `tomllib`; el máximo evita
   problemas con dependencias opcionales de Argos.
-- Linux o Windows.
+- Arch Linux (alcance probado).
 - Para extraer/inyectar, el SDK de Ren'Py y un juego con `game/`.
 
 ## Instalación
@@ -35,7 +56,7 @@ Con [uv](https://docs.astral.sh/uv/) (recomendado si tu Python del sistema es
 
 ```bash
 uv venv --python 3.12 .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
+source .venv/bin/activate
 uv pip install -e ".[dev]"
 ```
 
@@ -58,6 +79,9 @@ Extras opcionales:
 - `[dev]`: pytest.
 
 ## Flujo de uso (ejecutado sobre una copia del fixture)
+
+El ejemplo usa el fixture propio, que tiene scripts `.rpy` en claro; es el
+único flujo completo verificado de extremo a extremo con el SDK real.
 
 Variables usadas en el ejemplo:
 
@@ -195,7 +219,7 @@ servidores HTTP falsos.
 
 Un plugin implementa `EnginePlugin` y se registra por entry point
 (`linguaforge.engines`) o se coloca en
-`~/.config/linguaforge/plugins/`/`%APPDATA%\linguaforge\plugins\`.
+`~/.config/linguaforge/plugins/`.
 
 <!-- plugin-example:start -->
 ```python
@@ -237,10 +261,10 @@ extractor e injector, pero la interfaz y el registro son los mismos.
 
 ## Limitaciones conocidas
 
-- Windows no se probó; el código usa `pathlib` y listas de argumentos.
+- El alcance probado es Arch Linux.
 - El juego de prueba real usa motor 8.5.2 y el SDK probado es 8.4.1; se emite
   un aviso si el SDK es más antiguo que el motor.
-- Los `.rpa` no se desempaquetan; el SDK los lee si puede.
+- Los `.rpa` no se desempaquetan y los `.rpyc` no se descompilan; el SDK no genera diálogo desde ellos (ver «Alcance de esta versión»).
 - Verifica que la fuente del juego incluya `ñ, á, é, í, ó, ú, ¿, ¡`.
 - El glosario no flexiona género/número en español; revisa esos casos a mano.
 - Ollama, Apertium y LibreTranslate no se probaron contra modelos/binarios/

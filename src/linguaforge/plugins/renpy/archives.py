@@ -8,9 +8,10 @@ from pathlib import Path
 from linguaforge.core.models import TranslationUnit
 
 PARTIAL_EXTRACTION_WARNING = (
-    "Solo se extrajeron cadenas de interfaz del motor; el contenido del juego "
-    "puede estar dentro de archivos .rpa que el SDK no pudo cargar. El "
-    "desempaquetado queda fuera del MVP."
+    "Solo se extrajeron cadenas de interfaz del motor; el comando `translate` "
+    "del SDK de Ren'Py solo lee scripts `.rpy` en claro y no procesa `.rpyc` "
+    "ni el contenido de `.rpa`; el desempaquetado o la descompilación quedan "
+    "fuera del MVP."
 )
 
 
@@ -23,6 +24,19 @@ def find_archives(game_dir: Path | str) -> list[Path]:
         candidate
         for candidate in root.rglob("*.rpa")
         if candidate.is_file()
+    )
+
+
+def find_compiled_scripts(game_dir: Path | str) -> list[Path]:
+    """Lista los `.rpyc` fuera de `tl/` de un directorio de juego."""
+    root = Path(game_dir)
+    if not root.is_dir():
+        return []
+    return sorted(
+        candidate
+        for candidate in root.rglob("*.rpyc")
+        if candidate.is_file()
+        and "tl" not in candidate.relative_to(root).parts[:-1]
     )
 
 
@@ -53,8 +67,12 @@ def partial_extraction_warnings(
     units: Sequence[TranslationUnit],
     game_dir: Path | str,
 ) -> list[str]:
-    """Avisa si hay `.rpa` y no se extrajo ninguna unidad del juego."""
-    if not units or not find_archives(game_dir):
+    """Avisa si hay juego compilado y no se extrajo nada del juego.
+
+    Se considera juego compilado si hay algún `.rpa` o algún `.rpyc` fuera de
+    `tl/`. El aviso también aparece cuando no hay unidades.
+    """
+    if not find_archives(game_dir) and not find_compiled_scripts(game_dir):
         return []
 
     origins = [

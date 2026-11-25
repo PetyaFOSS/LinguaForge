@@ -10,6 +10,13 @@ ROOT = Path(__file__).resolve().parents[1]
 README = ROOT / "README.md"
 CREDITS = ROOT / "CREDITS.md"
 
+DECLARATION = (
+    "LinguaForge MVP funciona con juegos Ren'Py que tengan archivos .rpy en "
+    "claro. Los juegos compilados (.rpyc o .rpa) no están soportados en esta "
+    "versión: el comando `translate` del SDK de Ren'Py solo lee scripts .rpy "
+    "y no procesa .rpyc ni el contenido de .rpa."
+)
+
 
 def test_plugin_example_executes(tmp_path: Path) -> None:
     text = README.read_text(encoding="utf-8")
@@ -70,3 +77,10 @@ def test_no_personal_paths_or_sentinels() -> None:
         assert "/home/" not in text
         assert "SENTINEL" not in text
         assert "AUDIT_SENTINEL" not in text
+
+
+def test_readme_declares_compiled_games_unsupported() -> None:
+    text = README.read_text(encoding="utf-8")
+    normalized = " ".join(text.split())
+    assert " ".join(DECLARATION.split()) in normalized
+    assert "Juegos probados" in text

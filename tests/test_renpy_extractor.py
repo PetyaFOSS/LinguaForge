@@ -130,3 +130,71 @@ def test_no_partial_warning_without_rpa(tmp_path: Path) -> None:
 
     assert result.units
     assert PARTIAL_EXTRACTION_WARNING not in result.warnings
+
+
+def test_partial_extraction_warning_with_rpyc_and_only_common(tmp_path: Path) -> None:
+    game = tmp_path / "juego"
+    shutil.copytree(SAMPLE, game)
+    (game / "game" / "script.rpyc").write_bytes(b"dummy")
+    sdk = _fake_sdk(tmp_path, ("common.rpy",))
+
+    result = extract(game, tmp_path / "work", {"sdk": sdk})
+
+    assert result.units
+    assert all(
+        unit.origin and unit.origin.startswith("renpy/common/")
+        for unit in result.units
+    )
+    assert PARTIAL_EXTRACTION_WARNING in result.warnings
+
+
+def test_no_partial_warning_with_rpyc_and_game_script(tmp_path: Path) -> None:
+    game = tmp_path / "juego"
+    shutil.copytree(SAMPLE, game)
+    (game / "game" / "script.rpyc").write_bytes(b"dummy")
+    sdk = _fake_sdk(tmp_path, ("common.rpy", "script.rpy"))
+
+    result = extract(game, tmp_path / "work", {"sdk": sdk})
+
+    assert any(
+        unit.origin and unit.origin.startswith("game/")
+        for unit in result.units
+    )
+    assert PARTIAL_EXTRACTION_WARNING not in result.warnings
+
+
+def test_no_partial_warning_with_rpyc_only_under_tl(tmp_path: Path) -> None:
+    game = tmp_path / "juego"
+    shutil.copytree(SAMPLE, game)
+    compiled = game / "game" / "tl" / "english" / "script.rpyc"
+    compiled.parent.mkdir(parents=True)
+    compiled.write_bytes(b"dummy")
+    sdk = _fake_sdk(tmp_path, ("common.rpy",))
+
+    result = extract(game, tmp_path / "work", {"sdk": sdk})
+
+    assert result.units
+    assert PARTIAL_EXTRACTION_WARNING not in result.warnings
+
+
+def test_no_partial_warning_without_rpa_or_rpyc(tmp_path: Path) -> None:
+    game = tmp_path / "juego"
+    shutil.copytree(SAMPLE, game)
+    sdk = _fake_sdk(tmp_path, ("common.rpy",))
+
+    result = extract(game, tmp_path / "work", {"sdk": sdk})
+
+    assert result.units
+    assert PARTIAL_EXTRACTION_WARNING not in result.warnings
+
+
+def test_partial_extraction_warning_without_units(tmp_path: Path) -> None:
+    game = tmp_path / "juego"
+    shutil.copytree(SAMPLE, game)
+    (game / "game" / "script.rpyc").write_bytes(b"dummy")
+    sdk = _fake_sdk(tmp_path, ())
+
+    result = extract(game, tmp_path / "work", {"sdk": sdk})
+
+    assert not result.units
+    assert PARTIAL_EXTRACTION_WARNING in result.warnings
