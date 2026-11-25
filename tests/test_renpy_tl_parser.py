@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,11 @@ from linguaforge.core.errors import InjectionError
 from linguaforge.plugins.renpy.tl_parser import parse, serialize
 
 GOLDEN = Path(__file__).resolve().parent / "fixtures" / "golden" / "tl_spanish"
+
+
+def _strings_id(source: str) -> str:
+    digest = hashlib.sha1(source.encode("utf-8")).hexdigest()[:10]
+    return f"strings#{digest}"
 
 
 def _dialogue(source: str, active: str = 'e ""') -> str:
@@ -158,3 +164,104 @@ def test_serialize_rejects_null_target() -> None:
     parsed.set_target(parsed.entries[0].unit_id, "\x00")
     with pytest.raises(InjectionError, match=parsed.entries[0].unit_id):
         serialize(parsed)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_ids", "expected_sources", "expected_speakers"),
+    [
+        (
+            '  translate spanish strings:\n'
+            '      old "Hello"\n'
+            '      new "Hola"\n',
+            [_strings_id("Hello")],
+            ["Hello"],
+            [None],
+        ),
+        (
+            '    # game/script.rpy:1\n'
+            '    translate spanish start_test:\n'
+            '\n'
+            '        # e "Line one"\n'
+            '        e "Línea uno"\n',
+            ["start_test#0"],
+            ["Line one"],
+            ["e"],
+        ),
+    ],
+)
+def test_indented_header_roundtrip_and_ids(
+    text: str,
+    expected_ids: list[str],
+    expected_sources: list[str],
+    expected_speakers: list[str | None],
+) -> None:
+    parsed = parse(text)
+    assert parsed.warnings == []
+    assert [entry.unit_id for entry in parsed.entries] == expected_ids
+    assert [entry.source for entry in parsed.entries] == expected_sources
+    assert [entry.speaker for entry in parsed.entries] == expected_speakers
+    rebuilt = serialize(parsed)
+    assert rebuilt == text
+    assert rebuilt.encode("utf-8") == text.encode("utf-8")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_ids", "expected_sources", "expected_speakers"),
+    [
+        (
+            "# game/script.rpy:1\n"
+            "translate spanish start_test:\n"
+            "\n"
+            '    # kaid_nvl "Hello"\n'
+            "    nvl clear\n"
+            '    kaid_nvl "Hola"\n',
+            ["start_test#0"],
+            ["Hello"],
+            ["kaid_nvl"],
+        ),
+        (
+            "# game/script.rpy:1\n"
+            "translate spanish start_test:\n"
+            "\n"
+            '    # e "Line one"\n'
+            "    $ persistent.flag = True\n"
+            '    e "Línea uno"\n',
+            ["start_test#0"],
+            ["Line one"],
+            ["e"],
+        ),
+    ],
+)
+def test_intermediate_statement_between_comment_and_active(
+    text: str,
+    expected_ids: list[str],
+    expected_sources: list[str],
+    expected_speakers: list[str | None],
+) -> None:
+    parsed = parse(text)
+    assert parsed.warnings == []
+    assert [entry.unit_id for entry in parsed.entries] == expected_ids
+    assert [entry.source for entry in parsed.entries] == expected_sources
+    assert [entry.speaker for entry in parsed.entries] == expected_speakers
+    rebuilt = serialize(parsed)
+    assert rebuilt == text
+    assert rebuilt.encode("utf-8") == text.encode("utf-8")
+
+
+def test_indented_header_with_intermediate_statement() -> None:
+    text = (
+        "  # game/script.rpy:1\n"
+        "  translate spanish start_test:\n"
+        "\n"
+        '      # e "Hello"\n'
+        "      nvl clear\n"
+        '      e "Hola"\n'
+    )
+    parsed = parse(text)
+    assert parsed.warnings == []
+    assert [entry.unit_id for entry in parsed.entries] == ["start_test#0"]
+    assert [entry.source for entry in parsed.entries] == ["Hello"]
+    assert [entry.speaker for entry in parsed.entries] == ["e"]
+    rebuilt = serialize(parsed)
+    assert rebuilt == text
+    assert rebuilt.encode("utf-8") == text.encode("utf-8")

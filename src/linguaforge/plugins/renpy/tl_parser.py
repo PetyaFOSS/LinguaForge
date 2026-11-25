@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 from linguaforge.core.errors import InjectionError
 
-_HEADER_RE = re.compile(r"^translate\s+(\S+)\s+([^:\s]+):\s*$")
+_HEADER_RE = re.compile(r"^\s*translate\s+(\S+)\s+([^:\s]+):\s*$")
 _ORIGIN_RE = re.compile(r"^\s*#\s*(\S+:\d+)\s*$")
 _STATEMENT_COMMENT_RE = re.compile(r"^\s*#\s*")
 
@@ -160,6 +160,17 @@ def _mark_range(consumed: set[int], starts: list[int], start: int, end: int) -> 
     consumed.update(range(first, last + 1))
 
 
+def _mark_line(
+    consumed: set[int],
+    starts: list[int],
+    index: int,
+    text_length: int,
+) -> None:
+    """Marca una línea completa como conservada."""
+    end = starts[index + 1] if index + 1 < len(starts) else text_length
+    _mark_range(consumed, starts, starts[index], end)
+
+
 def _speaker_from_prefix(prefix: str) -> str | None:
     words = prefix.strip().split()
     if not words or words[0] == "extend":
@@ -290,12 +301,37 @@ def parse(text: str) -> ParsedFile:
                     index = next_index
                     continue
 
+                first_active_index = next_index
                 target_literal = _find_literal(text, starts[next_index])
+                # Una sentencia intermedia sin cadena (por ejemplo
+                # `nvl clear`) puede aparecer entre el comentario y la
+                # línea activa. Se conserva intacta y se busca la
+                # siguiente línea activa que sí contenga cadena.
+                while target_literal is None:
+                    _mark_line(consumed, starts, next_index, len(text))
+                    next_index += 1
+                    while (
+                        next_index < len(starts)
+                        and starts[next_index] < block_end
+                    ):
+                        candidate = _line_content(text, starts, next_index)
+                        if (
+                            not candidate.strip()
+                            or candidate.lstrip().startswith("#")
+                        ):
+                            next_index += 1
+                            continue
+                        break
+                    if next_index >= len(starts) or starts[next_index] >= block_end:
+                        break
+                    target_literal = _find_literal(text, starts[next_index])
+
                 if target_literal is None:
                     parsed.warnings.append(
-                        f"línea {next_index + 1}: línea activa sin cadena; se conserva"
+                        f"línea {first_active_index + 1}: línea activa sin "
+                        "cadena; se conserva"
                     )
-                    index = next_index + 1
+                    index = next_index
                     continue
 
                 prefix = text[hash_offset + 1 : source_literal.start]

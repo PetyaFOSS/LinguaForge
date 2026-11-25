@@ -747,3 +747,83 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - Extracción del contenido real de `.rpa`; sigue fuera del MVP.
 - `real_stats`/Argos sobre contenido real; no hay unidades del juego.
 - Memoria máxima (`/usr/bin/time` no está instalado) y calidad subjetiva.
+
+---
+
+## Fase 8 — Norika's Case ⛔ (detenida: extracción parcial)
+
+- Reconocimiento: `detect` = `renpy 0.95`; 1 `.rpy` y 23 `.rpyc` fuera de
+  `tl/`; 0 `.rpa`; `tl/` con `english` y `None` (sin `spanish`); 3.6 GB.
+- Motor 8.3.2.24090902 (anterior al SDK 8.5.3.26051504).
+- Hash previo y posterior idénticos: 5 007 archivos, 3 767 116 564 bytes,
+  agregado `f06a770a...4ba5`.
+- `extract` con SDK 8.5.3: código 0, **316 unidades** (`string`), 2 warnings,
+  **3.063 s**, workspace 11 MB.
+- Las 316 unidades son solo `renpy/common`; **0** de `game/`. Generó solo
+  `tl/spanish/common.rpy`.
+- Causa: `renpy translate` (`translate_list_files`) solo escanea `.rpy`,
+  `.rpym` y `_ren.py`, y omite `tl/`; el juego solo trae `.rpyc`.
+- Por la regla de parada no se ejecutaron stats, round-trip, Argos, traducción
+  ni inyección.
+- No se cambió `src/` ni `tests/`.
+
+### No probado (por la parada)
+
+- Estadísticas de placeholders y round-trip sobre texto real.
+- Muestra Argos y traducción completa.
+- `inject`, lint sobre copia y carga del juego.
+- Memoria máxima y calidad subjetiva.
+
+---
+
+## Fase 8.1 — texto real de tl/english ✅ (solo medición)
+
+- `tl/english`: 18 `.rpy`, 3 650 962 bytes; 17 con BOM.
+- Estructura: 14 067 bloques de diálogo y 761 pares `old`/`new`.
+- `serialize(parse(t)) == t`: 0 fallos en 18/18; round-trip con centinela:
+  14 821 entradas, 0 solapamientos, 0 fallos; 14 warnings (12 opacos +
+  2 “línea activa sin cadena”).
+- Unidades extraídas: **14 821** (`dialogue` 14 065, `string` 756); faltan 7
+  (5 cadenas por cabecera indentada y 2 diálogos por `nvl clear`).
+- Placeholders: 8.3 % con placeholder, 0.4 % adyacentes reales (56 unidades,
+  62 tokens fusionados), 0 fallos `mask`/`unmask`; longitudes 1/50/132/437;
+  164 con `*`; 64.3 % con speaker; 47 speakers.
+- Construcciones revisadas (`{=…}`, `[var!q]`, `[var!t]`, `[a[0]]`,
+  `%(x)s`, `{#…}`, `{vspace=…}`, `{image=…}`): todas las encontradas se
+  restauran intactas; ninguna rompe el enmascarado.
+- Argos (muestra 600, semilla 42): 0 ERROR, 0 stray, 50 respaldos (todos en
+  unidades con placeholder), 63.73 s, 9.41 u/s; estimación 1 574 s (~26 min).
+- Parseo completo: 0.374 s, RSS ~31.8 MB.
+- Hash del juego idéntico al de la Fase 8 (`f06a770a…`).
+
+### No probado
+
+- Traducción completa con Argos (sin confirmación).
+- Inyección/lint sobre el juego a partir de `tl/english` (no hay proyecto con
+  estas unidades).
+- Corrección de los 7 casos no extraídos; no se toca código en esta fase.
+
+---
+
+## Fase 8.2 — Parser: cabeceras indentadas y sentencias intermedias ✅
+
+- Bug 1 corregido: `_HEADER_RE` admite indentación; un `translate …:` con
+  espacios iniciales ya se reconoce y el round-trip conserva la indentación.
+- Bug 2 corregido: si entre el comentario y la línea activa hay una sentencia
+  sin cadena (`nvl clear`, `$ …`), se conserva y se empareja el comentario con
+  la siguiente línea activa que tenga cadena; sin unidad ni warning de pérdida.
+- Tests nuevos: 2 parametrizados por bug + 1 combinado; 25 tests del parser.
+- `pytest -q -ra`: **268 passed, 2 skipped** (sdk sin env; benchmark).
+- `pip install -e ".[dev]"` y `compileall -q src tests`: código 0.
+- Verificación real en `tl/english`: 18/18 archivos, 0 fallos de round-trip,
+  **0 warnings**, **14 828 unidades** (14 067 diálogo + 761 cadenas),
+  0 solapamientos y 0 fallos de centinela; 0 fallos `mask`/`unmask`.
+- Solo cambia `tl_parser.py` en `src/`; `core/`, `engines/`, `providers/` y el
+  resto de `plugins/` intactos.
+- Hash del juego idéntico (`f06a770a…`).
+
+### No probado
+
+- Otros formatos de archivo de traducción fuera de `tl/english` de este juego.
+- Comportamiento con cabeceras indentadas dentro de cadenas multilínea.
+- Inyección/lint y traducción completa sobre estas unidades.

@@ -23,6 +23,9 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 7.1 — Diagnóstico](#fase-71--diagnóstico)
 - [Fase 7.2 — SDK nuevo](#fase-72--sdk-nuevo)
 - [Fase 7.3 — Aviso de extracción parcial](#fase-73--aviso-de-extracción-parcial)
+- [Fase 8 — Norika's Case](#fase-8--norikas-case)
+- [Fase 8.1 — texto real de tl/english](#fase-81--texto-real-de-tlenglish)
+- [Fase 8.2 — Parser: cabeceras indentadas y sentencias intermedias](#fase-82--parser-cabeceras-indentadas-y-sentencias-intermedias)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -1397,5 +1400,348 @@ No se recomienda ni se aplica ningún cambio de código.
   real del `.rpa` sigue sin extraerse con este SDK.
 - **Dato nuevo:** el formato de `origin` es una ruta POSIX relativa con
   `:línea`; la comprobación usa `game/` y `renpy/common/`.
+
+No se recomienda ni se aplica ningún otro cambio.
+
+## Fase 8 — Norika's Case
+
+Solo medición de solo lectura; no se modificó `src/` ni `tests/`. El juego
+original no cambió (hash idéntico antes/después). No se pegó texto del juego.
+
+### Reconocimiento
+
+| dato | valor |
+|---|---|
+| `linguaforge detect` | `renpy 0.95` (código 0, 0.083 s) |
+| `.rpy` en `game/` (total / sin `tl/`) | 19 / **1** (`WITHBLINK/WITHBLINK.rpy`) |
+| `.rpyc` en `game/` (total / sin `tl/`) | 41 / **23** |
+| `.rpa` en `game/` | **0** |
+| `.rpym` / `.rpymc` en `game/` | 1 / 1 (ambos en `tl/None/`) |
+| `game/tl/` | existe |
+| idiomas en `game/tl/` | `english`, `None` (no hay `spanish`) |
+| `tl/english` | 18 `.rpy` + 18 `.rpyc` |
+| `tl/None` | `common.rpym` + `common.rpymc` |
+| tamaño | 3.6 GB |
+| motor del juego | `8.3.2.24090902` (`renpy/vc_version.py`) |
+| SDK nuevo | `8.5.3.26051504` (motor del juego **anterior** al SDK) |
+| Python del juego / del SDK | 3.9 / 3.12 |
+
+No hay `.rpa`, así que no hubo cabecera ni índice que leer.
+
+Hash SHA-256 previo (manifiesto completo, solo lectura):
+
+| archivos | bytes | tiempo | agregado |
+|---:|---:|---:|---|
+| 5 007 | 3 767 116 564 | 1.97 s | `f06a770a0932677faf5c5077536d2f9a052698457609a9d3e98f8a18fc2f4ba5` |
+
+El hash posterior coincidió exactamente; el original no se tocó.
+
+### Extracción
+
+Proyecto `~/proyectos/prueba_norika`, `copy_mode` por defecto (`scripts`),
+`RENPY_SDK=~/sdks/renpy-8.5.3-sdk`.
+
+| métrica | valor |
+|---|---:|
+| código de salida | **0** |
+| unidades | **316** |
+| kind | `string=316`, `dialogue=0` |
+| warnings propios | **2** (fuente; `SyntaxWarning` del SDK `invalid escape sequence '\L'`) |
+| tiempo | **3.063 s** |
+| workspace | 11 MB |
+
+Las 316 unidades tienen origen bajo `renpy/common/` (19 archivos distintos);
+**ninguna** tiene origen bajo `game/`. El SDK generó
+`game/tl/spanish/common.rpy` (28 183 bytes) y nada más del juego.
+
+No apareció el aviso de extracción parcial de la Fase 7.3 porque ese aviso
+requiere al menos un `.rpa` y este juego no tiene ninguno (comportamiento
+esperado según la especificación de 7.3).
+
+### Causa raíz (código del SDK, no del proyecto)
+
+En `renpy/translation/generation.py`, `translate_list_files()` solo incluye
+archivos que terminan en `.rpy`, `.rpym` o `_ren.py`, y descarta las rutas que
+empiezan por `tl/`. Los `.rpyc` no se escanean para generar traducciones.
+
+- Norika solo trae `.rpyc` sueltos; su único `.rpy` fuera de `tl/` es
+  `WITHBLINK/WITHBLINK.rpy` (trivial).
+- El texto del juego está en `.rpyc` y en `tl/english/*.rpy`; estos últimos
+  quedan excluidos por estar bajo `tl/`.
+- Por eso `translate spanish` solo produce cadenas de `renpy/common`
+  (316), aunque el juego cargó sin error (`log.txt`: `Loading script took
+  2245 ms`).
+
+No se repitió con `/opt/renpy-sdk` porque el resultado no fue un fallo (código
+0), sino extracción parcial, y la regla de la fase indica detenerse aquí.
+
+### Parada
+
+Según el apartado 2, al ser una extracción solo de `renpy/common`, se detuvo
+la fase antes del apartado 3. Por tanto **no** se ejecutaron estadísticas de
+placeholders, round-trip, muestra Argos, traducción ni inyección.
+
+### Clasificación
+
+1. **Limitación conocida (SDK Ren'Py):** `renpy translate` no escanea
+   `.rpyc` ni `tl/`; un juego solo-`.rpyc` no genera diálogo traducible.
+2. **Problema del juego/SDK:** el juego distribuye el texto en `.rpyc` y en
+   `tl/english/*.rpy`, sin `.rpa` y sin fuentes `.rpy` jugables fuera de `tl/`.
+3. **Dato nuevo:** la versión no es la causa; el motor 8.3.2 es anterior al
+   SDK 8.5.3 y el script cargó correctamente (Python 3.9 → 3.12).
+4. **Limitación conocida del proyecto:** el aviso de extracción parcial de la
+   Fase 7.3 está condicionado a la presencia de `.rpa`, por lo que un juego
+   solo-`.rpyc` también queda sin aviso. Es el comportamiento especificado en
+   7.3; no se cambia aquí.
+5. **Dato nuevo:** el único warning técnico es un `SyntaxWarning` del SDK
+   (`invalid escape sequence '\L'`) al cargar el juego; no es del pipeline.
+6. **Dato nuevo:** con 316 cadenas de interfaz y 0 del juego no se pueden
+   medir placeholders ni Argos sobre texto real.
+
+No se recomienda ni se aplica ningún cambio de código.
+
+## Fase 8.1 — texto real de tl/english
+
+Solo medición; no se modificó `src/` ni `tests/`. El juego original no cambió
+(hash idéntico al de la Fase 8). No se reprodujo texto del juego.
+
+### 1. Formato
+
+`game/tl/english/`: **18 `.rpy`**, **3 650 962 bytes**. Nombres: `beach`,
+`common`, `emiroom`, `final`, `gallery`, `gameev`, `gasev`, `h6`, `h7`,
+`katiepark`, `kattennis`, `monoffice`, `options`, `photostudio`, `sci_game`,
+`screens`, `script`, `valentine` (todos `.rpy`).
+
+| archivo | bloques diálogo | bloques `strings:` | `old` | `new` | bytes |
+|---|---:|---:|---:|---:|---:|
+| `script.rpy` | 3 729 | 20 | 94 | 94 | 966 569 |
+| `common.rpy` | 0 | 1 | 312 | 312 | 30 766 |
+| `beach.rpy` | 506 | 5 | 19 | 19 | 116 227 |
+
+El formato es `translate english <label>:` para diálogo y
+`translate english strings:` con pares `old`/`new` para cadenas. `tl_parser`
+acepta el idioma `english` (no filtra por idioma), así que el formato general
+coincide. Excepción: **un** `translate english strings:` está indentado
+(`h7.rpy`) y `_HEADER_RE` lo exige en columna 0, por lo que no lo reconoce.
+
+BOM: **17 de 18** archivos tienen BOM UTF-8 (todos menos `valentine.rpy`). La
+primera línea es un comentario en todos, así que el BOM no oculta ninguna
+cabecera.
+
+### 2. Round-trip del parser
+
+| comprobación | resultado |
+|---|---|
+| archivos leídos | 18/18 |
+| `serialize(parse(t)) == t` byte a byte | **0 fallos** |
+| errores de lectura/parseo | 0 |
+| entradas con centinela | 14 821 |
+| spans solapados | 0 |
+| fallos del round-trip con centinela | **0** |
+| warnings | **14** |
+
+Los 14 warnings: **12** de “estructura no reconocida” (10 de un bloque
+`strings:` indentado: 5 `old` + 5 `new`; 2 de las líneas activas `nvl`) y
+**2** de “línea activa sin cadena” (`nvl clear`).
+
+Contabilidad de unidades: 14 067 bloques de diálogo + 761 pares `old`/`new`
+= **14 828** esperadas; extraídas **14 821**; faltan **7** (5 cadenas + 2
+diálogos) = **0.047 %**.
+
+### 3. Estadísticas de placeholders
+
+El `source` de las unidades es el comentario `# …` de los bloques de diálogo
+y el `old` de los bloques `strings:` (texto original en inglés). El `new` o
+línea activa es la traducción inglesa ya existente; no se reprodujo.
+
+| métrica | valor |
+|---|---:|
+| unidades únicas | **14 821** |
+| `dialogue` / `string` | **14 065 / 756** |
+| con placeholder | 1 237/14 821 (**8.3 %**) |
+| con adyacentes (piezas contiguas reales) | 56/14 821 (**0.4 %**) |
+| tokens fusionados por adyacencia | **62** |
+| `{etiqueta}` / `[interpolación]` / `%formato` | 1 314 / 571 / 6 |
+| `{{` / `[[` / `%%` / `\n` | 0 / 0 / 0 / 18 |
+| longitud min / mediana / p95 / max | 1 / 50 / 132 / 437 |
+| con `*` en el source | 164/14 821 (**1.1 %**) |
+| con speaker | 9 531/14 821 (**64.3 %**) |
+| speakers distintos | **47** |
+| fallos `unmask(mask(s)) == s` | **0** |
+
+Top 15 etiquetas: `size=578`, `/size=577`, `a=55`, `/a=48`, `#month=12`,
+`#month_short=12`, `#weekday=7`, `#weekday_short=7`, `<omitido>=4`,
+`image=4`, `used_mercenaries=2`, `/color=1`, `#file_time=1`, `#auto_page=1`,
+`#quick_page=1`.
+
+Top 15 interpolaciones: `viname=539`, `viname2=11`, `text=7`,
+`renpy.display.tts.last=1`, `identifier=1`, `tl.filename=1`,
+`tl.linenumber=1`, `u.version=1`, `index=1`, `count=1`, `problem=1`,
+`name=1`, `i=1`, `total=1`, `control=1`.
+
+Construcciones revisadas (unidades que las contienen / restauradas intactas):
+
+| construcción | unidades | intactas |
+|---|---:|---:|
+| `{=estilo}` | 0 | 0 |
+| `[var!q]` | 0 | 0 |
+| `[var!t]` | 1 | 1 |
+| `[a[0]]` | 0 | 0 |
+| `%(x)s` | 0 | 0 |
+| `{#comentario}` | 41 | 41 |
+| `{vspace=...}` | 0 | 0 |
+| `{image=...}` | 4 | 4 |
+
+No apareció ninguna construcción que rompa `mask`/`unmask`; las 6
+interpolaciones `%formato` son simples (`%s`/`%d`), no con nombre.
+
+### 4. Muestra con Argos
+
+Muestra en memoria desde el parser (no se tocó ningún proyecto): 1 237
+disponibles con placeholder y 13 584 sin; **600** unidades (300 + 300,
+semilla 42), 573 `dialogue` y 27 `string`.
+
+| métrica | valor |
+|---|---:|
+| ERROR | **0** |
+| `has_stray_chars` | **0** |
+| vacías | 0 |
+| respaldo por segmentos | **50** (todas del grupo con placeholder; 0/300 sin) |
+| tiempo | **63.73 s** |
+| unidades/s | **9.41** |
+| extrapolación lineal a 14 821 | **1 574.26 s** (~26.2 min, estimación) |
+
+No se tradujo el total: falta confirmación explícita.
+
+### 5. Rendimiento del parseo
+
+`parse` + `serialize` de los 18 archivos: **0.374 s**, 14 821 entradas,
+RSS máximo **31 812 KB**. No se escribió `units.json` ni se creó proyecto.
+
+### Clasificación
+
+1. **Bug del proyecto (parser), gravedad baja:** `_HEADER_RE` no admite
+   indentación; el bloque `translate english strings:` indentado de `h7.rpy`
+   no se reconoce y sus **5 pares `old`/`new`** quedan como texto opaco (no
+   se extraen). Reproducir: `parse()` sobre `h7.rpy`; 10 warnings en las
+   líneas 3402/3403/3406/3407/3410… y 5 cadenas ausentes de `entries`.
+2. **Bug del proyecto (parser), gravedad baja:** cuando una sentencia sin
+   cadena (`nvl clear`) se interpone entre el comentario `# kaid_nvl "…"` y
+   la línea activa, el parser empareja el comentario con `nvl clear` y pierde
+   la unidad. Afecta a **2 diálogos** de `script.rpy` (líneas 543–546).
+   Reproducir: `parse()` sobre `script.rpy`; 2 warnings de “línea activa sin
+   cadena” y 2 de estructura opaca.
+3. **Limitación de la métrica de scratch:** contar adyacentes con
+   `token_spans(masked)` da 0 porque `mask` fusiona placeholders contiguos;
+   la adyacencia real es 56 unidades y 62 tokens. `mask`/`unmask` restaura
+   todo intacto; no es un fallo del pipeline.
+4. **Dato nuevo:** 17/18 archivos con BOM; el round-trip byte a byte sigue
+   siendo idéntico y la primera línea es un comentario, sin cabeceras ocultas.
+5. **Dato nuevo:** el respaldo por segmentos se usó en 50/300 unidades con
+   placeholder (16.7 %) y en 0/300 sin placeholder; el respaldo no produjo
+   errores ni residuos.
+6. **Limitación conocida / problema del juego-SDK:** el texto real solo es
+   accesible desde `tl/english`; el comando `translate` del SDK no escanea
+   `tl/` ni `.rpyc`, así que `linguaforge extract` sigue viendo solo
+   `renpy/common` (Fase 8). Esta fase parseó `tl/english` directamente, fuera
+   del pipeline normal.
+7. **Dato nuevo:** el juego tiene 14 821 unidades reales; el parseo completo
+   tarda 0.374 s y usa ~31.8 MB de RSS.
+8. **Dato nuevo:** `%formato` simple = 6; `[var!t]` = 1; `{#…}` = 41;
+   `{image=…}` = 4; `{=estilo}`, `[a[0]]`, `{vspace=…}` y `[var!q]` = 0.
+   Todas las encontradas se restauran intactas.
+
+No se recomienda ni se aplica ningún cambio de código.
+
+## Fase 8.2 — Parser: cabeceras indentadas y sentencias intermedias
+
+Solo se modificó `src/linguaforge/plugins/renpy/tl_parser.py` y sus tests.
+`core/`, `engines/`, `providers/` y el resto de `plugins/` no se tocaron. Los
+tests usan texto propio; el juego original no cambió.
+
+### Bug 1 — cabecera indentada
+
+Reproducción previa con texto propio:
+
+```
+  translate spanish strings:
+      old "Hello"
+      new "Hola"
+```
+
+Antes: **0 unidades y 0 warnings** (fallo silencioso). Causa: `_HEADER_RE`
+estaba anclado a columna 0 (`^translate`).
+
+Arreglo: `_HEADER_RE` admite espacios iniciales (`^\s*translate…`). La
+indentación se conserva intacta porque solo se sustituyen spans de target.
+
+Después: 1 unidad (`strings#…`), `source` correcto, round-trip byte a byte.
+
+### Bug 2 — sentencia sin cadena entre comentario y línea activa
+
+Reproducción previa con texto propio:
+
+```
+# game/script.rpy:1
+translate spanish start_test:
+
+    # kaid_nvl "Hello"
+    nvl clear
+    kaid_nvl "Hola"
+```
+
+Antes: **0 unidades y 2 warnings** (“línea activa sin cadena” y “estructura
+no reconocida”). Causa: el comentario se emparejaba con la primera línea
+activa (`nvl clear`), que no tiene cadena, y la línea con cadena quedaba como
+texto opaco.
+
+Arreglo: si la línea activa no contiene cadena, se marca como conservada
+(consumida) y se busca la siguiente línea activa con cadena dentro del mismo
+bloque. La sentencia intermedia no genera unidad ni warning de pérdida y se
+serializa intacta.
+
+Después: 1 unidad (`start_test#0`), `source`/`speaker` correctos, 0 warnings,
+round-trip byte a byte.
+
+### Tests
+
+- Nuevo caso parametrizado por bug (2 variantes cada uno) y un caso combinado
+  (cabecera indentada + sentencia intermedia).
+- `tests/test_renpy_tl_parser.py`: 25 tests, todos en verde.
+- Los tests anteriores y el round-trip de `golden/` no se modificaron y siguen
+  pasando.
+- `pytest -q -ra`: **268 passed, 2 skipped** (`sdk` sin
+  `LINGUAFORGE_TEST_GAME`; benchmark sin `--run-benchmark`).
+
+### Verificación real (solo lectura)
+
+Sobre `game/tl/english/` de Norika's Case:
+
+| métrica | antes 8.1 | después 8.2 |
+|---|---:|---:|
+| round-trip byte a byte | 0 fallos | **0 fallos** |
+| warnings del parser | 14 | **0** |
+| unidades | 14 821 | **14 828** |
+| `dialogue` / `string` | 14 065 / 756 | **14 067 / 761** |
+| centinela: entradas / solapamientos / fallos | 14 821 / 0 / 0 | **14 828 / 0 / 0** |
+| fallos `unmask(mask(s))` | 0 | **0** |
+
+Se alcanzó exactamente el esperado: **14 828 unidades y 0 warnings**. No se
+ajustó el parser para forzarlo.
+
+Hash del juego: `f06a770a0932677faf5c5077536d2f9a052698457609a9d3e98f8a18fc2f4ba5`,
+idéntico al de la Fase 8.
+
+### Clasificación
+
+1. **Bug del proyecto corregido:** cabecera `translate …:` indentada no
+   reconocida; ahora se reconoce y conserva la indentación.
+2. **Bug del proyecto corregido:** sentencia intermedia sin cadena entre el
+   comentario y la línea activa; ahora se conserva y se empareja el comentario
+   con la línea que sí tiene cadena.
+3. **Dato nuevo:** la verificación real pasa de 14 821 a 14 828 unidades y de
+   14 a 0 warnings, exactamente lo previsto.
+4. **Dato nuevo:** `pip install -e ".[dev]"` y `compileall` terminan con
+   código 0; solo `tl_parser.py` cambia en `src/`.
 
 No se recomienda ni se aplica ningún otro cambio.
