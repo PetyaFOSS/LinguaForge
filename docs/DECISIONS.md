@@ -28,6 +28,9 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 8.2 — Parser: cabeceras indentadas y sentencias intermedias](#fase-82--parser-cabeceras-indentadas-y-sentencias-intermedias)
 - [Fase 8.3 — translate sobre .rpyc](#fase-83--translate-sobre-rpyc)
 - [Fase 8.4 — aviso para juegos compilados, test corregido y README](#fase-84--aviso-para-juegos-compilados-test-corregido-y-readme)
+- [Fase 9 — Bloom Again](#fase-9--bloom-again)
+- [Fase 9.1 — traducción completa e inyección real](#fase-91--traducción-completa-e-inyección-real)
+- [Fase 10.0 — lanzador gráfico e instalador de modelos](#fase-100--lanzador-gráfico-e-instalador-de-modelos)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -1988,3 +1991,412 @@ Deudas abiertas:
    Linux.
 
 No se recomienda ni se aplica ningún otro cambio.
+
+## Fase 9 — Bloom Again
+
+Solo medición; no se modificó `src/` ni `tests/`. El juego original no cambió
+(hash idéntico). Proyecto: `~/proyectos/prueba_bloom`.
+
+### Reconocimiento
+
+| dato | valor |
+|---|---|
+| `linguaforge detect` | `renpy 0.95` |
+| `.rpy` / `.rpyc` fuera de `tl/` | 14 / 14 |
+| `.rpa` | 0 |
+| `.rpym` / `.rpymc` | 1 / 1 (en `tl/None`) |
+| `game/tl/` | solo `None` (sin `spanish`) |
+| tamaño | 1.6 GB |
+| motor del juego | `8.3.4.24120703` |
+| SDK usado | `8.5.3.26051504` (posterior) |
+| hash previo y posterior | `4ba6c7ad80fca9c34d2305608a5ce75a5c7f6b8b3b38f31fb40e7acf173a36fd` (4 824 archivos, 1 684 768 481 bytes) |
+
+### Extracción
+
+| métrica | valor |
+|---|---:|
+| código de salida | 0 |
+| unidades | **7 025** |
+| kind | `dialogue=6 607`, `string=418` |
+| origen | `game=6 719`, `renpy=306` |
+| warnings | 1 (fuente) |
+| tiempo | **2.020 s** |
+| workspace | 4.4 MB |
+
+El SDK generó **9 archivos** `.rpy` (aiko, common, hina, kaede, miu, options,
+screens, script, senri), 990 735 bytes en total. No apareció el aviso de
+extracción parcial porque hay unidades con origen `game/`.
+
+### Estadísticas de placeholders
+
+| métrica | valor |
+|---|---:|
+| con placeholder | 929/7 025 (**13.2 %**) |
+| con adyacentes reales (sobre `source` con `mask`) | 64/7 025 (**0.9 %**), 121 grupos fusionados |
+| `{etiqueta}` / `[interpolación]` / `%formato` | 1 700 / 21 / 6 |
+| `{{` / `[[` / `%%` / `\n` | 0 / 0 / 2 / 9 |
+| longitud min / mediana / p95 / max | 1 / 48 / 135 / 307 |
+| unidades con `*` | 43/7 025 (**0.6 %**) |
+| con speaker | 5 614/7 025 (**79.9 %**) |
+| speakers distintos | **39** |
+| fallos `unmask(mask(s)) == s` | **0** |
+
+Top 15 etiquetas: `/i=519`, `i=511`, `w=381`, `size=38`, `/size=35`, `/b=23`,
+`b=17`, `#month=12`, `#month_short=12`, `a=10`, `#weekday=7`,
+`#weekday_short=7`, `/a=7`, `p=4`, `image=3`.
+
+Top 15 interpolaciones: `text=7`, `renpy.display.tts.last=1`, `identifier=1`,
+`tl.filename=1`, `tl.linenumber=1`, `u.version=1`, `index=1`, `count=1`,
+`problem=1`, `name=1`, `i=1`, `total=1`, `control=1`, `kind=1`,
+`renpy.version_only=1`.
+
+Se omitieron 107 nombres fusionados o con aspecto de diálogo.
+
+| construcción | unidades | intactas |
+|---|---:|---:|
+| `{=estilo}` | 0 | 0 |
+| `[var!q]` | 0 | 0 |
+| `[var!t]` | 1 | 1 |
+| `[a[0]]` | 0 | 0 |
+| `%(x)s` | 0 | 0 |
+| `{#comentario}` | 41 | 41 |
+| `{vspace=...}` | 0 | 0 |
+| `{image=...}` | 3 | 3 |
+
+Round-trip del parser sobre los 9 archivos generados: 990 735 bytes,
+7 025 entradas, BOM en 9/9, **0 fallos** de `serialize(parse(t)) == t` y
+**0 warnings** de estructura (0.120 s).
+
+### Traducción
+
+a) `translate --chain glossary,tm,manual --offline`: **0 targets**,
+10.740 s, RSS máximo 54 296 KB. El checkpoint guarda `units.json` + TM tras
+cada lote de 32 unidades (~220 lotes para 7 025).
+
+b) Muestra Argos (copia de `units.json` en `scratch/`, 300 + 300, semilla 42):
+553 `dialogue` y 47 `string`. **ERROR=0**, `has_stray_chars=0`, vacías=0,
+respaldo por segmentos=**22** (todas con placeholder; 0/300 sin placeholder).
+20.50 s, **29.27 unidades/s**; extrapolación lineal a 7 025:
+**240.02 s** (~4.0 min). RSS máximo de la muestra: 1 200 796 KB.
+
+c) No se ejecutó la traducción completa con Argos: la estimación es < 2 h,
+pero falta la confirmación explícita del usuario.
+
+### Inyección y lint
+
+- `inject --dry-run`: **9 archivos** (aiko, common, hina, kaede, miu, options,
+  screens, script, senri).
+- Copia temporal `/tmp/opencode/bloom_game_copy` con
+  `build_game_copy(mode="scripts")`; `inject` escribió **9 archivos**,
+  `game/tl/spanish/` existe (9 archivos) y el hash del original no cambió.
+- La inyección tuvo **0 targets**: la muestra Argos no se persistió en el
+  `units.json` del proyecto, así que se probó la publicación de archivos, no
+  el reemplazo de targets.
+- `renpy.sh <copia> lint`: **código 0**. La copia inyectada y una copia base
+  sin `tl/spanish` dan **0 errores y 2 296 mensajes de lint idénticos**
+  (2 067 de imagen); los avisos vienen
+  del modo `scripts` (sin imágenes), no de `tl/spanish`. `tl/spanish` no añade
+  errores ni avisos.
+- No se abrió la GUI.
+
+### Rendimiento y memoria
+
+| medición | valor |
+|---|---:|
+| `units.json` | 2 901 719 bytes |
+| proyecto completo | 8.2 MB |
+| extract | 2.020 s |
+| estadísticas | 0.080 s |
+| parser de los 9 archivos | 0.120 s |
+| glosario/TM/manual | 10.740 s |
+| muestra Argos | 20.50 s |
+| RSS estadísticas | 35 268 KB |
+| RSS glosario/TM (hijo) | 54 296 KB |
+| RSS muestra Argos | 1 200 796 KB |
+
+### Hallazgos clasificados
+
+1. **Dato nuevo (positivo):** primer juego real con `.rpy` en claro que extrae
+   diálogo: 6 607 `dialogue` + 418 `string`, 7 025 unidades, sin fallos.
+2. **Dato nuevo:** 13.2 % con placeholder y 0.9 % con placeholders adyacentes
+   reales (64 unidades, 121 grupos fusionados); `mask`/`unmask` restaura todo
+   intacto, incluidas `[var!t]`, `{#…}` y `{image=…}`.
+3. **Dato nuevo:** el parser real no falla en los 9 archivos generados
+   (0 warnings, BOM conservado).
+4. **Limitación conocida (métrica de scratch):** contar adyacentes con
+   `token_spans` del enmascarado subestima; la cifra correcta es 64 unidades
+   y 121 grupos. No se toca `src/`.
+5. **Limitación conocida (modo `scripts`):** `lint` da 2 296 mensajes
+   idénticos (2 067 de imagen) con y sin `tl/spanish` porque la copia no
+   incluye imágenes; no es un fallo de la inyección.
+6. **Dato nuevo:** glosario/TM/manual resolvieron 0 unidades en este juego.
+7. **Dato nuevo:** Argos no produjo errores ni residuos; 22 respaldos, todos
+   en unidades con placeholder; 29.27 unidades/s y estimación de ~4 min.
+8. **Limitación de la prueba:** al no persistir la muestra, la inyección se
+   probó con 0 targets; el reemplazo real de targets queda pendiente de una
+   traducción completa autorizada.
+9. **Dato nuevo:** el hash del original sigue idéntico; solo se modificaron
+   `docs/DECISIONS.md` y `docs/PROGRESS.md`.
+
+No se recomienda ni se aplica ningún cambio de código.
+
+## Fase 9.1 — traducción completa e inyección real
+
+Solo medición; no se modificó `src/` ni `tests/`. El juego original no cambió
+(hash idéntico). Proyecto principal: `~/proyectos/prueba_bloom`, que partía de
+7 025 unidades `pending` y 0 targets (verificado antes de empezar). La prueba
+de reanudación usó una copia en `/tmp/opencode/bloom_resume_project` con el
+`units.json` pending de la Fase 9; el proyecto principal se reservó para
+integridad, revisión e inyección.
+
+### Traducción completa
+
+Comando:
+
+```
+SDL_VIDEODRIVER=dummy RENPY_SDK=~/sdks/renpy-8.5.3-sdk \
+  linguaforge translate --project ~/proyectos/prueba_bloom \
+  --chain glossary,tm,argos,manual --offline
+```
+
+| métrica | valor |
+|---|---:|
+| unidades | 7 025 |
+| status | **mt=7 025** |
+| targets | 7 025 |
+| respaldo por segmentos | **67** |
+| errores | **0** |
+| `has_stray_chars` | **0** |
+| tiempo | **233.383 s** |
+| unidades/s | **30.10** |
+| RSS máximo | **1 302 636 KB** |
+
+### Idempotencia
+
+- Segunda pasada de la misma cadena sin `--force`: **0.082 s**, RSS 42 424 KB,
+  `units.json` con el mismo SHA-256.
+- Con un contador en `ArgosProvider.translate_batch`: **0 lotes, 0 unidades**,
+  0.028 s.
+- Tras la revisión, otra pasada `glossary,tm,manual`: 0.075 s; las 20 unidades
+  revisadas siguen intactas y el hash de `units.json` no cambia.
+
+### Reanudación
+
+- Copia con 7 025 unidades `pending`; `translate --force` interrumpido con
+  SIGINT a los **4.7 s**: el checkpoint dejó **64 mt y 6 961 pending**, con
+  7 025 ids únicos.
+- Relanzado sin `--force`: **221.5 s**, final **7 025 mt**, `ids_lost=0`,
+  `ids_extra=0` y **0** targets previos modificados (los 64 conservados).
+- El checkpoint se guarda tras cada lote de 32 unidades; la interrupción cayó
+  tras dos lotes completos.
+
+### Integridad de los targets
+
+| comprobación | resultado |
+|---|---:|
+| multiconjunto de placeholders target/source | **0 fallos** |
+| targets vacíos | **0** |
+| `*` de más en target | **0** (source 85, target 85) |
+| ratio longitud target/source: min / mediana / p95 / max | 0.231 / 1.000 / 1.311 / 7.250 |
+| `target == source` | **495** |
+| — solo placeholders | 281 |
+| — nombre propio | 25 |
+| — otros | 189 |
+| unidades con adyacentes en el source | 64 |
+
+### Revisión round-trip
+
+- `review export --format csv`: 1 031 007 bytes.
+- `review export --format po`: 1 158 421 bytes.
+- Reimport CSV sin cambios: **0 actualizadas, 7 025 sin cambios, 0 desconocidas**.
+- Reimport PO sin cambios: **0 actualizadas, 7 025 sin cambios, 0 desconocidas**.
+- 20 filas modificadas mecánicamente en `scratch/` (sufijo ` [R]`): import →
+  **20 actualizadas, 7 005 sin cambios, 0 desconocidas**.
+- Unidades: **20 reviewed, 7 005 mt**.
+- TM: **20 entradas `human`** (todas con el marcador) y **6 550 `machine`**
+  (total 6 570). La TM conserva las filas `machine` de las mismas fuentes
+  porque el índice único incluye `quality`; la búsqueda prioriza `human`. El
+  número de `machine` es 6 550, no 7 005, por la deduplicación de fuentes.
+- Nueva pasada `translate --chain glossary,tm,manual --offline`: 0.075 s; las
+  20 revisadas siguen `reviewed` y con el marcador; `units.json` con el mismo
+  SHA-256.
+
+### Inyección real sobre copia
+
+- `inject --dry-run`: **9 archivos**.
+- Copia `/tmp/opencode/bloom_game_copy_real` con
+  `build_game_copy(mode="scripts")`; `inject` escribió **9 archivos** y
+  `game/tl/spanish/` quedó con **9 `.rpy`**.
+- Re-parseo de los 9 archivos: **7 025 esperadas, 7 025 entradas**, 0 fallos de
+  decodificación, **0 missing, 0 mismatch**; los 20 marcadores `reviewed`
+  aparecen.
+- Round-trip byte a byte: **0 fallos** de identidad y **0 fallos** al
+  re-serializar los targets.
+- Hash del original: `4ba6c7ad…36fd`, idéntico.
+- `renpy.sh <copia> lint`: **código 0** en las copias inyectada, base y con
+  idioma por defecto. Las tres dan **2 296 mensajes de lint** (2 067 de
+  imagen), **0** con prefijo `error:`/`warning:` y **0** menciones a
+  `tl/spanish`; son idénticos, así que la inyección no añade avisos.
+- Con `--set-default-language` en una segunda copia: **10 `.rpy`**,
+  `zz_linguaforge_lang.rpy` existe con
+  `define config.default_language = "spanish"`, y `lint` da código 0 con los
+  mismos conteos.
+
+**Corrección de la Fase 9:** el «74 avisos» anterior era el número de líneas
+que contenían la palabra «warning» (coincidía con un nombre de imagen), no el
+total de mensajes de lint. El total real es 2 296 (2 067 de imagen); la
+comparación inyectada vs. base sigue siendo idéntica.
+
+### Prueba de arranque (descrita, no ejecutada)
+
+Comando exacto para la copia con idioma por defecto:
+
+```
+~/sdks/renpy-8.5.3-sdk/renpy.sh /tmp/opencode/bloom_game_copy_default
+```
+
+Esperado: el juego arranca en español porque `zz_linguaforge_lang.rpy` define
+`config.default_language = "spanish"`. La copia es `scripts` (sin imágenes ni
+audio), así que para una prueba visual real habría que usar una copia `full`
+e inyectar allí. No se abrió la GUI.
+
+### Rendimiento y memoria
+
+| medición | valor |
+|---|---:|
+| `units.json` final | 3 278 808 bytes |
+| `tm.sqlite` final | 2 412 544 bytes |
+| proyecto completo | 12 MB |
+| traducción completa | 233.383 s |
+| RSS traducción completa | 1 302 636 KB |
+| segunda pasada | 0.082 s / 42 424 KB |
+| reanudación | 221.5 s |
+
+### Hallazgos clasificados
+
+1. **Dato nuevo (positivo):** la traducción completa con Argos terminó:
+   7 025/7 025 `mt`, 0 errores, 0 residuos, 67 respaldos, 233.4 s y
+   30.10 unidades/s.
+2. **Dato nuevo:** la idempotencia es real: 0 llamadas a Argos, 0.082 s y
+   `units.json` sin cambios.
+3. **Dato nuevo:** la reanudación desde checkpoint funciona: 64 unidades
+   conservadas, 6 961 retomadas, 0 pérdidas y 0 duplicados.
+4. **Dato nuevo:** integridad de targets perfecta: 0 fallos de placeholders,
+   0 vacíos, 0 `*` de más; 495 `target == source`, de los cuales 281 son solo
+   placeholders y 25 nombres propios.
+5. **Dato nuevo:** revisión CSV/PO sin cambios y 20 filas revisadas; la TM
+   guarda 20 `human` y 6 550 `machine`; las revisadas no se sobrescriben.
+6. **Dato nuevo:** inyección real: 0 discrepancias, 0 fallos de round-trip y
+   `lint` sin errores; `--set-default-language` genera el archivo de idioma y
+   es aceptado.
+7. **Corrección de medición:** el «74» de la Fase 9 era parcial; el total de
+   mensajes de lint es 2 296 (2 067 de imagen). No es un bug del proyecto.
+8. **Limitación conocida:** la copia `scripts` no incluye imágenes/audio, por
+   eso `lint` emite 2 067 mensajes de imagen; una copia `full` sería necesaria
+   para una prueba visual.
+9. **Dato nuevo:** la TM mantiene filas `machine` y `human` para la misma
+   fuente porque el índice único incluye `quality`; la búsqueda prioriza
+   `human`. No es un fallo.
+10. **Limitación de la prueba:** no se ejecutó el arranque/GUI ni una prueba
+    visual con la copia `full`.
+
+No encontré bugs del proyecto. No se recomienda ni se aplica ningún cambio de
+código.
+
+## Fase 10.0 — lanzador gráfico e instalador de modelos
+
+Solo se crearon archivos nuevos bajo `scripts/`, `tests/test_scripts.py`,
+`docs/CREDITS_MODELS.md` y `scratch/`; no se modificó `src/`. La fase empezó
+detenida porque faltaba `shellcheck`; se instaló `shellcheck 0.11.0` y se
+reanudó. `zenity 4.2.2`, `python3 3.14.10` y `jq 1.8.2` estaban disponibles.
+`doctor` no lista `opus_mt`, así que la GUI muestra OPUS-MT como no disponible
+hasta la Fase 10.1.
+
+### Instalador de modelos (`scripts/install_models.sh`)
+
+- Opciones: `--model base|big|all`, `--dir`, `--yes`, `--dry-run`.
+- Modelos: `Helsinki-NLP/opus-mt-en-es` y
+  `Helsinki-NLP/opus-mt-tc-big-en-es`; licencia **CC-BY-4.0**, atribución en
+  `docs/CREDITS_MODELS.md`.
+- Antes de descargar muestra repositorio, licencia, destino, espacio libre
+  (`df`) y tamaño estimado (API de Hugging Face; `desconocido` si no hay red).
+- `--dry-run` no descarga ni escribe nada: imprime el plan, usa `/dev/null`
+  como log y no crea el directorio destino.
+- Instalación real (no ejecutada en esta fase): venv temporal creado con
+  `mktemp -d`, `trap EXIT` con borrado seguro solo bajo `$TMPDIR`/`/tmp`,
+  PyTorch desde el índice CPU si está disponible, y
+  `ctranslate2 transformers sentencepiece`. Convierte con
+  `ct2-transformers-converter --quantization int8 --copy_files source.spm
+  target.spm` y guarda solo el modelo convertido más `model_info.json`.
+- Prueba de humo con `"Hello, how are you?"`; si falla, el modelo se marca
+  como no instalado. Idempotencia mediante `model_info.json` con
+  `"smoke_test": "ok"` y `model.bin`; no se vuelve a descargar.
+- La model card del modelo big se consultó (solo metadatos) el 2026-11-25:
+  declara `source language(s): eng` y `target language(s): spa`, sin token de
+  idioma destino. El instalador, si no puede determinarlo, prueba sin token y
+  con `>>es<<`.
+- Salida `PROGRESS <0-100> <mensaje>` en stdout; log completo a archivo.
+  Errores claros para red, espacio, conversión y prueba de humo.
+
+### Lanzador gráfico (`scripts/linguaforge_gui.sh`)
+
+- Pantallas zenity: bienvenida/chequeos, carpeta del juego, carpeta del SDK
+  (recordada en `~/.config/linguaforge/launcher.conf`), idioma, motor,
+  resumen/confirmación y progreso.
+- Tabla de idiomas en `scripts/lib/langs.sh`: solo **en→es** → `spanish`.
+- Motor: radiolist con Argos disponible y OPUS-MT base/big marcados como
+  «no disponible (requiere Fase 10.1)». Zenity no permite filas deshabilitadas;
+  se muestran con el motivo y, si se seleccionan, la GUI muestra el error y
+  vuelve a preguntar.
+- El juego original nunca se modifica: se crea una copia jugable (`cp -a`),
+  se muestra su tamaño con `du` y se confirma antes de copiar. El proyecto se
+  crea contra la copia.
+- Etapas 1–5 (detectar/iniciar, extraer, traducir, inyectar, verificar) con
+  `zenity --progress` en el centro. En traducción se lee `units.json` cada
+  segundo con `python3 -I`, se muestra «Traducidas X de Y · quedan ~mm:ss» y
+  una ETA de media móvil de 5 muestras.
+- Cancelar mata el grupo de procesos (`setsid` + `kill -TERM -- -PID`), avisa
+  de que el progreso se guardó y se puede reanudar. La reanudación detecta
+  `units.json` existente, omite copia/init/extract y no retraduce.
+- Errores: tabla 0–6 (`0` éxito, `1` general, `2` uso, `3` SDK, `4` motor,
+  `5` proveedor, `6` placeholders/inyección), últimas 15 líneas del log
+  saneadas (sin tracebacks ni secretos) y ruta del log en `<proyecto>/logs/`.
+- Resultado: crea `jugar_es.sh` en la copia, que hace
+  `export RENPY_LANGUAGE=spanish` y ejecuta el `.sh` ejecutable detectado, sin
+  editar el lanzador original. Se usa `RENPY_LANGUAGE` porque en Ren'Py 8.5.3
+  `_set_preferences` del `persistent` impide que `config.default_language` se
+  aplique. Pregunta «¿Abrir el juego ahora?» y no abre nada sin confirmación.
+- Modo `--headless` con `LF_GAME`, `LF_SDK`, `LF_ENGINE`, `LF_TARGET`
+  (opcionales `LF_PROJECT`, `LF_COPY`, `LF_CLI`).
+- `set -Eeuo pipefail`, comillas, sin `eval`, sin `sudo`, validación de rutas
+  antes de copiar/borrar y `trap` de limpieza.
+
+### Pruebas
+
+- `bash -n` y `shellcheck -x` limpios en los tres scripts.
+- `tests/test_scripts.py`: 11 tests (sintaxis, shellcheck, `install_models.sh
+  --dry-run` sin red, flujo headless con SDK falso, cancelación/reanudación,
+  zenity falso y flujo con SDK real marcado `@pytest.mark.sdk`).
+- Flujo headless con el fixture: 334 unidades, todas `mt`, `jugar_es.sh` con
+  `RENPY_LANGUAGE=spanish`; cancelación a 64 traducidas y reanudación sin
+  sobrescribir esas 64; hash del juego original intacto.
+- `pytest -q -ra`: **285 passed, 2 skipped** (sdk del juego real sin
+  `LINGUAFORGE_TEST_GAME` y benchmark).
+- `install_models.sh --dry-run --model all`: código 0, plan con ambos
+  repositorios, CC-BY-4.0, espacio libre y tamaño `desconocido` sin red; no
+  crea directorio ni log.
+
+### Clasificación
+
+1. **Decisión de diseño:** zenity para la GUI; shellcheck como puerta de
+   calidad; venv temporal para instalar modelos; wrapper `jugar_es.sh` con
+   `RENPY_LANGUAGE` para evitar el bloqueo de `_set_preferences`.
+2. **Dato nuevo:** `doctor` no lista `opus_mt`; OPUS-MT queda no disponible
+   hasta 10.1, pero el instalador de modelos funciona.
+3. **Dato nuevo:** la model card del big no pide token de idioma destino.
+4. **Limitación de la prueba:** GUI real, descarga real de modelos y modelo
+   tc-big no ejecutados; se marcan como no probados.
+5. **Bug corregido durante la fase:** `lf_lang_tags` omitía el campo de idioma
+   Ren'Py; el label de la lista quedaba vacío. Se corrigió antes de los tests.
+
+No se recomienda ni se aplica ningún otro cambio de código.

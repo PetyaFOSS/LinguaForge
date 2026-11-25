@@ -900,3 +900,143 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - La traducción completa con Argos de las 14 828 unidades.
 - Memoria máxima (`/usr/bin/time` no está instalado).
 - GUI y calidad subjetiva.
+
+---
+
+## Fase 9 — Bloom Again ✅ (solo medición)
+
+- Reconocimiento: 14 `.rpy` y 14 `.rpyc` fuera de `tl/`, 0 `.rpa`,
+  `tl/` solo con `None`, 1.6 GB; motor 8.3.4.24120703 y SDK 8.5.3.26051504.
+- Hash previo y posterior:
+  `4ba6c7ad80fca9c34d2305608a5ce75a5c7f6b8b3b38f31fb40e7acf173a36fd`
+  (4 824 archivos, 1 684 768 481 bytes), idéntico.
+- `extract`: 7 025 unidades (`dialogue=6 607`, `string=418`), 1 warning de
+  fuente, 2.020 s, workspace 4.4 MB; 9 archivos generados.
+- Placeholders: 13.2 % con placeholder; 0.9 % con adyacentes reales
+  (64 unidades, 121 grupos); 1 700 etiquetas, 21 interpolaciones, 6 `%`;
+  longitudes 1/48/135/307; 43 con `*`; 5 614 con speaker (39 distintos);
+  `mask`/`unmask` sin fallos. Construcciones revisadas: todas intactas.
+- Parser: 9 archivos, 0 fallos de round-trip, 0 warnings, BOM 9/9.
+- `translate --chain glossary,tm,manual --offline`: 0 targets, 10.740 s.
+- Muestra Argos (300 + 300, semilla 42): 0 ERROR, 0 stray, 22 respaldos (todos
+  con placeholder), 20.50 s, 29.27 u/s, estimación 240.02 s (~4 min). No se
+  ejecutó la traducción completa.
+- Inyección: `--dry-run` 9 archivos; copia temporal con
+  `build_game_copy(mode="scripts")` + `inject` → 9 archivos y `tl/spanish/`
+  con 9 archivos; hash del original intacto.
+- `lint`: código 0; 0 errores y 2 296 mensajes idénticos (2 067 de imagen)
+  con y sin `tl/spanish` (modo `scripts` sin imágenes); `tl/spanish` no
+  añade avisos.
+- Memoria: RSS 35 268 KB (estadísticas), 54 296 KB (glosario/TM),
+  1 200 796 KB (muestra Argos).
+- Solo se modificaron `docs/DECISIONS.md` y `docs/PROGRESS.md`.
+
+### No probado
+
+- Traducción completa con Argos (falta confirmación explícita).
+- Inyección con targets reales (la muestra no se persistió).
+- Prueba de arranque/GUI y calidad subjetiva.
+- Otros SDK.
+
+---
+
+## Fase 9.1 — traducción completa e inyección real ✅
+
+- El proyecto partía de 7 025 unidades `pending` y 0 targets.
+- Traducción completa `glossary,tm,argos,manual --offline`: **7 025 mt**, 67
+  respaldos por segmentos, 0 errores, 0 residuos; **233.383 s**, 30.10 u/s,
+  RSS máximo 1 302 636 KB.
+- Idempotencia: segunda pasada 0.082 s, 0 lotes/0 unidades de Argos y
+  `units.json` con el mismo hash.
+- Reanudación: copia con `pending`; `--force` interrumpido a los 4.7 s dejó
+  64 mt/6 961 pending; el relanzamiento tardó 221.5 s y terminó con 7 025 mt,
+  0 ids perdidos, 0 extra y 0 targets previos modificados.
+- Integridad: 0 fallos de multiconjunto de placeholders, 0 targets vacíos,
+  0 `*` de más; ratio 0.231/1.000/1.311/7.250; 495 `target == source`
+  (281 solo placeholders, 25 nombres propios, 189 otros).
+- Revisión: CSV/PO reimportados sin cambios (0/7 025/0); 20 filas modificadas
+  → 20 actualizadas, 20 `reviewed`; TM con 20 `human` y 6 550 `machine`; una
+  nueva pasada no sobrescribe las revisadas.
+- Inyección real en copia: 9 archivos; 7 025 esperadas/7 025 entradas, 0
+  missing, 0 mismatch, 0 fallos de round-trip; 20 marcadores `reviewed`
+  presentes; hash del original intacto.
+- `lint`: código 0 en las copias inyectada, base y con idioma por defecto;
+  2 296 mensajes (2 067 de imagen), 0 prefijos `error:`/`warning:` y 0
+  menciones a `tl/spanish`; idénticos.
+- `--set-default-language`: 10 `.rpy`, `zz_linguaforge_lang.rpy` con
+  `define config.default_language = "spanish"`, aceptado por `lint`.
+- Corrección de la Fase 9: el «74 avisos» era parcial; el total real es 2 296
+  mensajes (2 067 de imagen).
+- Tamaños finales: `units.json` 3 278 808 bytes, `tm.sqlite` 2 412 544 bytes,
+  proyecto 12 MB.
+- Solo se modificaron `docs/DECISIONS.md` y `docs/PROGRESS.md`.
+
+### No probado
+
+- Arranque/GUI con una copia `full` (solo se describió el comando).
+- Calidad subjetiva de la traducción.
+- Otros SDK.
+
+---
+
+## Fase 9.2 — inyección en copia jugable ✅
+
+- Copia `~/proyectos/bloom_jugable` verificada: `game/` existe, **sin**
+  `game/tl/spanish/` y con lanzador `BloomAgain.sh` (ejecutable).
+- Hash del original antes y después:
+  `4ba6c7ad80fca9c34d2305608a5ce75a5c7f6b8b3b38f31fb40e7acf173a36fd`
+  (4 824 archivos, 1 684 768 481 bytes), **idéntico**.
+- Inyección directa con el plugin desde `scratch/` (sin `linguaforge inject`),
+  usando las unidades y el workspace del proyecto, con
+  `set_default_language=True`:
+  - `dry_run=True` reportó **10 archivos** (9 generados +
+    `zz_linguaforge_lang.rpy`).
+  - Inyección real: **10 archivos**, sin backup; `game/tl/spanish/` con
+    **10 `.rpy`**.
+- Re-parseo de los 10 archivos: **7 025 entradas**, 0 fallos de
+  decodificación, **0 missing**, **0 mismatch** frente a `units.json`;
+  los 20 marcadores `reviewed` presentes; round-trip de identidad y de
+  targets con **0 fallos**.
+- `zz_linguaforge_lang.rpy` existe y contiene
+  `define config.default_language = "spanish"`.
+- `renpy.sh ~/proyectos/bloom_jugable lint` con SDK 8.5.3: **código 0**;
+  **43 mensajes** de lint, **0 de imagen**, **0** con prefijo
+  `error:`/`warning:`, **0** menciones a `tl/spanish`.
+- Lanzador: **`BloomAgain.sh`**. Comando:
+  `cd ~/proyectos/bloom_jugable && ./BloomAgain.sh`.
+- No se abrió la GUI. Solo se modificó `docs/PROGRESS.md` en esta fase.
+
+### No probado
+
+- Arranque visual/GUI y calidad subjetiva.
+
+---
+
+## Fase 10.0 — lanzador gráfico e instalador de modelos ✅
+
+- Archivos nuevos: `scripts/install_models.sh`, `scripts/linguaforge_gui.sh`,
+  `scripts/lib/langs.sh`, `tests/test_scripts.py`, `docs/CREDITS_MODELS.md`.
+- Dependencias: `zenity 4.2.2`, `python3 3.14.10`, `jq 1.8.2` y
+  `shellcheck 0.11.0`. `doctor` no lista `opus_mt`; OPUS-MT queda como
+  «no disponible (requiere Fase 10.1)».
+- `install_models.sh --dry-run --model all`: código 0, plan con ambos
+  repositorios, licencia CC-BY-4.0, espacio libre y tamaño `desconocido` sin
+  red; no crea directorio ni log. La descarga real no se ejecutó.
+- Flujo `--headless` con SDK falso sobre el fixture: **334 unidades `mt`**,
+  `jugar_es.sh` con `RENPY_LANGUAGE=spanish` y `exec ./game.sh`; progreso
+  monótono; hash del juego original intacto.
+- Cancelación + reanudación: SIGINT dejó **64 mt / 270 pending**; la
+  reanudación terminó las 334 sin modificar los targets previos.
+- Flujo interactivo con zenity falso: selecciona juego/SDK/idioma/motor,
+  muestra el resumen y cancela sin crear la copia.
+- `bash -n` y `shellcheck -x`: **0 errores**.
+- `pytest -q -ra`: **285 passed, 2 skipped** (sdk del juego real sin
+  `LINGUAFORGE_TEST_GAME` y benchmark).
+- No se modificó `src/`; `git diff --stat -- src` vacío.
+
+### No probado
+
+- GUI real con zenity en pantalla.
+- Descarga real de modelos OPUS-MT y prueba de humo real.
+- Modelo `opus-mt-tc-big-en-es` descargado.
+- Plataformas fuera de Arch Linux.
