@@ -31,6 +31,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 9 — Bloom Again](#fase-9--bloom-again)
 - [Fase 9.1 — traducción completa e inyección real](#fase-91--traducción-completa-e-inyección-real)
 - [Fase 10.0 — lanzador gráfico e instalador de modelos](#fase-100--lanzador-gráfico-e-instalador-de-modelos)
+- [Fase 10.0b — UX de selección de carpetas](#fase-100b--ux-de-selección-de-carpetas)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -2400,3 +2401,37 @@ hasta la Fase 10.1.
    Ren'Py; el label de la lista quedaba vacío. Se corrigió antes de los tests.
 
 No se recomienda ni se aplica ningún otro cambio de código.
+
+## Fase 10.0b — UX de selección de carpetas
+
+- **Comprobación de zenity:** `zenity --file-selection --directory --title='PRUEBA'`
+  se abrió con `DISPLAY=:0`; el `timeout 3` la cerró con código 124, así que no
+  se pudo verificar visualmente si el título aparece. `zenity
+  --help-file-selection` no lista `--title` en su sección (es una opción
+  general); por eso la GUI no depende del título.
+- **Instrucciones siempre visibles:** antes de cada selector se muestra un
+  `zenity --info` con texto grande y concreto y se imprime la misma
+  instrucción en la terminal. Paso 1: bienvenida/chequeo. Paso 2: carpeta del
+  juego (la que contiene `game/`). Paso 3: carpeta del SDK (la que contiene
+  `renpy.sh`).
+- **Carpeta inicial:** última ruta válida recordada, o `$HOME/proyectos` si
+  existe, o `$HOME`. El selector usa `--filename` con esa ruta.
+- **Alternativa manual:** en cada paso se ofrece «Escribir la ruta a mano»
+  (`zenity --entry`) además de abrir el selector.
+- **Confirmación:** tras elegir se muestra la ruta y lo detectado
+  (`Motor: renpy ✔` o `SDK: renpy.sh ✔`). Zenity 4.2.2 no soporta
+  `--ok-label`/`--cancel-label`; se usa una lista de dos filas con las
+  etiquetas «Continuar» y «Elegir otra» como aproximación más cercana.
+- **Autocorrección:** si la ruta está dentro de `game/` (por ejemplo
+  `.../game/tl/None`), se propone la carpeta que contiene `game/` y se pide
+  confirmación; nunca se aplica sin preguntar.
+- **Errores no fatales:** una ruta inválida muestra el motivo y vuelve al paso,
+  con un máximo de 3 intentos. Si `launcher.conf` recuerda un SDK sin
+  `renpy.sh`, se descarta, se avisa y se vuelve a preguntar. El conf guarda
+  `GAME=` y `SDK=`.
+- **Test con zenity falso:** elegir `.../game/tl/None` propone la carpeta
+  contenedora; elegir la misma carpeta para juego y SDK muestra el error y
+  reintenta; `SDK=/home/catp/proyectos/bloom_jugable` se descarta; el hash del
+  juego original queda intacto y no se crea copia.
+- `pytest -q -ra`: **285 passed, 2 skipped**; `shellcheck` 0;
+  `git diff --stat -- src` vacío.

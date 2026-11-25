@@ -45,6 +45,8 @@ LAST_PCT=0
 LOG_FILE=""
 GAME=""
 SDK=""
+LAST_GAME=""
+LAST_SDK=""
 CLI=""
 ENGINE=""
 TARGET=""
@@ -231,17 +233,179 @@ ui_question() {
   zenity --question --title="LinguaForge" --text="$1" --width=560
 }
 
-ui_dir() {
-  local title="$1" default="${2:-}"
-  if ((HEADLESS)); then
-    printf '%s\n' "$default"
+escape_markup() {
+  printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'
+}
+
+default_dir() {
+  local candidate="${1:-}"
+  if [[ -n "$candidate" && -d "$candidate" ]]; then
+    printf '%s\n' "$candidate"
+  elif [[ -d "$HOME/proyectos" ]]; then
+    printf '%s\n' "$HOME/proyectos"
+  else
+    printf '%s\n' "$HOME"
+  fi
+}
+
+show_step() {
+  local step="$1" text="$2" body
+  printf 'Paso %s de 7. %s\n' "$step" "$text" >&2
+  if (( ! HEADLESS )); then
+    body=$(printf "<span size='x-large'>Paso %s de 7</span>\n\n%s" "$step" "$text")
+    zenity --info --title="LinguaForge · Paso $step de 7" --text="$body" --width=720
+  fi
+}
+
+ui_choice() {
+  local title="$1" text="$2"
+  shift 2
+  zenity --list --title="$title" --text="$text" --column="Acción" "$@" \
+    --width=720 --height=260 --print-column=1
+}
+
+choose_folder() {
+  local step="$1" kind="$2" default="$3"
+  local instruction title selected method method_text entry_text
+  if [[ "$kind" == "game" ]]; then
+    instruction="En la ventana que se abrirá, elige la CARPETA DEL JUEGO: la que contiene la carpeta 'game'. Haz clic una vez sobre ella (sin entrar) y pulsa Seleccionar."
+    title="Carpeta del juego"
+  else
+    instruction="En la ventana que se abrirá, elige la CARPETA DEL SDK: la que contiene el archivo renpy.sh. Haz clic una vez sobre ella (sin entrar) y pulsa Seleccionar."
+    title="Carpeta del SDK de Ren'Py"
+  fi
+  show_step "$step" "$instruction"
+  method_text=$(printf '¿Cómo quieres indicar la carpeta?\n\n%s' "$instruction")
+  method=$(ui_choice "Paso $step de 7: Método" "$method_text" \
+    "Abrir selector" "Escribir la ruta a mano") || return 1
+  case "$method" in
+    "Escribir la ruta a mano")
+      entry_text=$(printf '%s\n\nEscribe la ruta completa:' "$instruction")
+      selected=$(zenity --entry --title="Paso $step de 7: $title" \
+        --text="$entry_text" --entry-text="$default" --width=720) || return 1
+      ;;
+    *)
+      selected=$(zenity --file-selection --directory \
+        --title="Paso $step de 7: $title" \
+        --filename="$default/" --width=900) || return 1
+      ;;
+  esac
+  printf '%s\n' "$selected"
+}
+
+game_root_for() {
+  local path="$1" candidate
+  candidate="$path"
+  while [[ "$candidate" != "/" && "$candidate" != "." ]]; do
+    if [[ -d "$candidate/game" ]]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+    candidate=$(dirname "$candidate")
+  done
+  if [[ -d "/game" ]]; then
+    printf '/\n'
     return 0
   fi
-  if [[ -n "$default" ]]; then
-    zenity --file-selection --directory --title="$title" --filename="$default/"
-  else
-    zenity --file-selection --directory --title="$title"
+  return 1
+}
+
+select_game() {
+  local attempts=0 choice root engine_name detected text folder answer
+  if [[ -n "$LAST_GAME" && ! -d "$LAST_GAME/game" ]]; then
+    say "La ruta recordada del juego no contiene game/; se descarta: $LAST_GAME"
+    LAST_GAME=""
   fi
+  while ((attempts < 3)); do
+    choice=$(choose_folder 2 "game" "$(default_dir "$LAST_GAME")") || exit 0
+    choice="${choice%/}"
+    if [[ -z "$choice" ]]; then
+      attempts=$((attempts + 1))
+      continue
+    fi
+    root=$(game_root_for "$choice") || root=""
+    if [[ -n "$root" && "$root" != "$choice" ]]; then
+      text=$(printf 'La ruta elegida está dentro de una carpeta game/:\n%s\n\n¿Usar la carpeta que contiene game/?\n%s' "$choice" "$root")
+      answer=$(ui_choice "Corregir carpeta" "$text" \
+        "Usar la carpeta contenedora" "Elegir otra") || exit 0
+      if [[ "$answer" == "Usar la carpeta contenedora" ]]; then
+        choice="$root"
+      else
+        attempts=$((attempts + 1))
+        continue
+      fi
+    fi
+    if [[ ! -d "$choice/game" ]]; then
+      text=$(printf 'La carpeta elegida no contiene una carpeta game/:\n%s\n\nElige la carpeta que contiene game/.' "$choice")
+      zenity --error --title="Carpeta del juego no válida" --text="$text" \
+        --no-markup --width=720 || true
+      attempts=$((attempts + 1))
+      continue
+    fi
+    detected=$("$CLI" detect "$choice" 2>/dev/null) || detected=""
+    if [[ "$detected" != renpy* ]]; then
+      text=$(printf "No se reconoció Ren'Py en:\n%s\n\nElige otra carpeta." "$choice")
+      zenity --error --title="Motor no reconocido" --text="$text" \
+        --no-markup --width=720 || true
+      attempts=$((attempts + 1))
+      continue
+    fi
+    engine_name="${detected%% *}"
+    folder="$choice"
+    text=$(printf 'Carpeta del juego:\n%s\n\nMotor: %s ✔' "$folder" "$engine_name")
+    answer=$(ui_choice "Confirmar carpeta del juego" "$text" \
+      "Continuar" "Elegir otra") || exit 0
+    if [[ "$answer" == "Continuar" ]]; then
+      GAME="$folder"
+      LAST_GAME="$folder"
+      save_conf
+      return 0
+    fi
+    attempts=$((attempts + 1))
+  done
+  die 4 "no se eligió una carpeta de juego válida tras 3 intentos"
+}
+
+select_sdk() {
+  local attempts=0 choice folder text answer
+  if [[ -n "$LAST_SDK" && ! -x "$LAST_SDK/renpy.sh" ]]; then
+    say "La ruta recordada del SDK no contiene renpy.sh; se descarta: $LAST_SDK"
+    LAST_SDK=""
+    save_conf
+  fi
+  while ((attempts < 3)); do
+    choice=$(choose_folder 3 "sdk" "$(default_dir "$LAST_SDK")") || exit 0
+    choice="${choice%/}"
+    if [[ -z "$choice" ]]; then
+      attempts=$((attempts + 1))
+      continue
+    fi
+    if [[ "$choice" == "$GAME" ]]; then
+      text=$(printf 'La carpeta del SDK no puede ser la misma que la carpeta del juego:\n%s\n\nElige la carpeta que contiene renpy.sh.' "$choice")
+      zenity --error --title="Carpetas iguales" --text="$text" \
+        --no-markup --width=720 || true
+      attempts=$((attempts + 1))
+      continue
+    fi
+    if [[ ! -x "$choice/renpy.sh" ]]; then
+      text=$(printf 'La carpeta elegida no contiene un archivo renpy.sh ejecutable:\n%s\n\nElige la carpeta que contiene renpy.sh.' "$choice")
+      zenity --error --title="SDK no válido" --text="$text" \
+        --no-markup --width=720 || true
+      attempts=$((attempts + 1))
+      continue
+    fi
+    folder="$choice"
+    text=$(printf 'Carpeta del SDK:\n%s\n\nSDK: renpy.sh ✔' "$folder")
+    answer=$(ui_choice "Confirmar SDK" "$text" "Continuar" "Elegir otra") || exit 0
+    if [[ "$answer" == "Continuar" ]]; then
+      SDK="$folder"
+      LAST_SDK="$folder"
+      save_conf
+      return 0
+    fi
+    attempts=$((attempts + 1))
+  done
+  die 3 "no se eligió un SDK válido tras 3 intentos"
 }
 
 check_deps() {
@@ -285,15 +449,17 @@ find_cli() {
 }
 
 load_conf() {
+  LAST_GAME=""
   LAST_SDK=""
   if [[ -f "$CONF" ]]; then
+    LAST_GAME=$(sed -n 's/^GAME=//p' "$CONF" | head -n 1)
     LAST_SDK=$(sed -n 's/^SDK=//p' "$CONF" | head -n 1)
   fi
 }
 
 save_conf() {
   mkdir -p "$CONF_DIR"
-  printf 'SDK=%s\n' "$1" >"$CONF"
+  printf 'GAME=%s\nSDK=%s\n' "${GAME:-}" "${SDK:-}" >"$CONF"
 }
 
 engine_available() {
@@ -520,24 +686,36 @@ main() {
     SDK="${LF_SDK:-}"
     [[ -n "$GAME" ]] || die 2 "LF_GAME no está definido"
     [[ -n "$SDK" ]] || die 2 "LF_SDK no está definido"
+    GAME="${GAME%/}"
+    SDK="${SDK%/}"
+    [[ -d "$GAME/game" ]] || die 4 "no se encontró game/ en $GAME"
+    [[ -x "$SDK/renpy.sh" ]] || die 3 "no se encontró renpy.sh en $SDK"
+    [[ "$GAME" != "$SDK" ]] || die 3 "la carpeta del SDK no puede ser la del juego"
+    local detected
+    if ! detected=$("$CLI" detect "$GAME" 2>/dev/null); then
+      die 4 "no se pudo detectar el motor del juego"
+    fi
+    case "$detected" in
+      renpy*) ;;
+      *) die 4 "motor no reconocido: $detected" ;;
+    esac
   else
-    GAME=$(ui_dir "Carpeta del juego" "${LF_GAME:-}") || exit 0
-    SDK=$(ui_dir "Carpeta del SDK de Ren'Py" "${LAST_SDK:-}") || exit 0
-    save_conf "$SDK"
+    local argos_status opus_status models
+    if engine_available argos; then
+      argos_status="disponible"
+    else
+      argos_status="no disponible"
+    fi
+    if engine_available opus_base; then
+      opus_status="disponible"
+    else
+      opus_status="no disponible (requiere Fase 10.1)"
+    fi
+    models=$(printf 'Argos en→es: %s\nOPUS-MT: %s' "$argos_status" "$opus_status")
+    show_step 1 "$(printf 'Comprobación previa de zenity, CLI, SDK y modelos instalados.\n%s' "$models")"
+    select_game
+    select_sdk
   fi
-  GAME="${GAME%/}"
-  SDK="${SDK%/}"
-  [[ -d "$GAME/game" ]] || die 4 "no se encontró game/ en $GAME"
-  [[ -x "$SDK/renpy.sh" ]] || die 3 "no se encontró renpy.sh en $SDK"
-
-  local detected
-  if ! detected=$("$CLI" detect "$GAME" 2>/dev/null); then
-    die 4 "no se pudo detectar el motor del juego"
-  fi
-  case "$detected" in
-    renpy*) ;;
-    *) die 4 "motor no reconocido: $detected" ;;
-  esac
 
   choose_language
   choose_engine

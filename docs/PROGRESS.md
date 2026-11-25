@@ -1040,3 +1040,24 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - Descarga real de modelos OPUS-MT y prueba de humo real.
 - Modelo `opus-mt-tc-big-en-es` descargado.
 - Plataformas fuera de Arch Linux.
+
+---
+
+## Fase 10.0b — UX de selección de carpetas ✅
+
+- Instrucciones previas en `zenity --info` y en terminal para juego y SDK.
+- Carpeta inicial: última válida, `$HOME/proyectos` o `$HOME`.
+- Alternativa «Escribir la ruta a mano» y confirmación con detección.
+- Autocorrección de rutas dentro de `game/` con confirmación.
+- Errores no fatales con reintento (máx. 3); `launcher.conf` inválido se
+  descarta y se vuelve a preguntar; el conf guarda `GAME=` y `SDK=`.
+- Test zenity falso: `.../game/tl/None` → autocorrección; misma carpeta
+  juego/SDK → error y reintento; SDK recordado inválido descartado; sin copia;
+  hash del original intacto.
+- `pytest -q -ra`: **285 passed, 2 skipped**; `shellcheck` 0; `src` sin
+  cambios.
+
+### No probado
+
+- Título visual real del selector de zenity (se abrió y se cerró por timeout).
+- GUI real completa en pantalla.

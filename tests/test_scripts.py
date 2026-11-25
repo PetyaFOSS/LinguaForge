@@ -248,9 +248,19 @@ def test_cancel_and_resume(tmp_path: Path) -> None:
     assert (tmp_path / "copy" / "jugar_es.sh").is_file()
 
 
-def test_fake_zenity_cancel_at_summary(tmp_path: Path) -> None:
+def test_fake_zenity_folder_validation(tmp_path: Path) -> None:
     game = prepare_game(tmp_path)
     sdk = fake_sdk(tmp_path)
+    (game / "game" / "tl" / "None").mkdir(parents=True, exist_ok=True)
+
+    bad_sdk = Path("/home/catp/proyectos/bloom_jugable")
+    if not bad_sdk.is_dir() or (bad_sdk / "renpy.sh").is_file():
+        bad_sdk = tmp_path / "bad_sdk"
+        bad_sdk.mkdir()
+    config_dir = tmp_path / "config" / "linguaforge"
+    config_dir.mkdir(parents=True)
+    (config_dir / "launcher.conf").write_text(f"SDK={bad_sdk}\n", encoding="utf-8")
+
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     zenity = bin_dir / "zenity"
@@ -258,15 +268,23 @@ def test_fake_zenity_cancel_at_summary(tmp_path: Path) -> None:
         "#!/bin/sh\n"
         'printf \'%s\\n\' "$*" >> "$FAKE_ZENITY_LOG"\n'
         "case \"$*\" in\n"
-        '  *"--file-selection"*"--directory"*)\n'
+        '  *"--file-selection"*)\n'
         "    case \"$*\" in\n"
-        '      *"Carpeta del juego"*) printf \'%s\\n\' "$FAKE_GAME" ;;\n'
-        '      *"Carpeta del SDK"*) printf \'%s\\n\' "$FAKE_SDK" ;;\n'
+        '      *"Carpeta del juego"*) printf \'%s\\n\' "$FAKE_GAME_BAD" ;;\n'
+        '      *"Carpeta del SDK"*)\n'
+        '        n=$(cat "$FAKE_SDK_COUNT" 2>/dev/null || echo 0)\n'
+        "        n=$((n + 1))\n"
+        '        printf \'%s\\n\' "$n" > "$FAKE_SDK_COUNT"\n'
+        '        if [ "$n" -eq 1 ]; then printf \'%s\\n\' "$FAKE_GAME"; else printf \'%s\\n\' "$FAKE_SDK"; fi\n'
+        "        ;;\n"
         "      *) exit 1 ;;\n"
         "    esac\n"
         "    ;;\n"
         '  *"--list"*"--radiolist"*) printf \'%s\\n\' "argos" ;;\n'
         '  *"--list"*"Idioma"*) printf \'%s\\n\' "Inglés → Español" ;;\n'
+        '  *"--list"*"Método"*) printf \'%s\\n\' "Abrir selector" ;;\n'
+        '  *"--list"*"Corregir carpeta"*) printf \'%s\\n\' "Usar la carpeta contenedora" ;;\n'
+        '  *"--list"*"Confirmar"*) printf \'%s\\n\' "Continuar" ;;\n'
         '  *"--question"*) exit 1 ;;\n'
         "  *) exit 0 ;;\n"
         "esac\n",
@@ -278,12 +296,12 @@ def test_fake_zenity_cancel_at_summary(tmp_path: Path) -> None:
         **os.environ,
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "XDG_CONFIG_HOME": str(tmp_path / "config"),
-        "LF_GAME": str(game),
-        "LF_SDK": str(sdk),
-        "LF_COPY": str(tmp_path / "copy"),
         "LF_PROJECT": str(tmp_path / "project"),
+        "LF_COPY": str(tmp_path / "copy"),
         "FAKE_GAME": str(game),
+        "FAKE_GAME_BAD": str(game / "game" / "tl" / "None"),
         "FAKE_SDK": str(sdk),
+        "FAKE_SDK_COUNT": str(tmp_path / "sdk_count"),
         "FAKE_ZENITY_LOG": str(log),
     }
     before = tree_hash(game)
@@ -299,10 +317,23 @@ def test_fake_zenity_cancel_at_summary(tmp_path: Path) -> None:
     assert tree_hash(game) == before
     assert not (tmp_path / "copy").exists()
     text = log.read_text(encoding="utf-8")
-    assert "--file-selection" in text
-    assert "--radiolist" in text
-    assert "--question" in text
-    assert "no disponible (requiere Fase 10.1)" in text
+    assert "Paso 2 de 7" in text
+    assert "Paso 3 de 7" in text
+    assert "CARPETA DEL JUEGO" in text
+    assert "CARPETA DEL SDK" in text
+    assert "dentro de una carpeta game" in text
+    assert "no puede ser la misma" in text
+    assert "Confirmar carpeta del juego" in text
+    assert "Confirmar SDK" in text
+    default_dir = Path.home() / "proyectos"
+    if not default_dir.is_dir():
+        default_dir = Path.home()
+    assert f"--filename={default_dir}/" in text
+    conf = (config_dir / "launcher.conf").read_text(encoding="utf-8")
+    assert f"GAME={game}" in conf
+    assert f"SDK={sdk}" in conf
+    assert str(bad_sdk) not in conf
+    assert "se descarta" in completed.stderr
 
 
 @pytest.mark.sdk
