@@ -600,3 +600,46 @@ FAILED tests/test_chain_offline.py::test_argos_through_chain_keeps_placeholders
 
 - **Fase 6**: README completo y documentación final.
 - Fin de la Fase 5.
+
+---
+
+## Fase 6 — Documentación y cierre del MVP ✅
+
+### Hecho
+
+- README completo: alcance, instalación, flujo real de seis comandos con
+  salidas, tabla de proveedores, rendimiento, tests omitidos, seguridad,
+  ejemplo de plugin ejecutable y limitaciones.
+- `CREDITS.md` con la referencia MIT/commit y terceros (Argos, Stanza,
+  Ren'Py SDK, Apertium, Ollama, LibreTranslate, cloud stub).
+- `docs/DECISIONS.md` con índice y tabla final de desviaciones.
+- `tests/test_docs.py`: ejemplo de plugin, comandos del CLI, licencia/commit y
+  ausencia de rutas personales/claves.
+- Apertium: `*` residual solo es error si supera el número de asteriscos del
+  source; `*sigh*` se conserva.
+
+### Resultado final
+
+```
+261 passed, 1 skipped in 60.51s
+```
+
+- 1 omitido: benchmark.
+- `pip install -e ".[dev]"` y `compileall -q src tests`: OK.
+- `doctor`: proveedores `apertium`, `argos`, `cloud`, `glossary`,
+  `libretranslate`, `manual`, `ollama`, `tm`, todos api 1.
+- Flujo real de seis comandos sobre una copia del fixture: 334 unidades,
+  334 con target, review export/import y 4 archivos inyectados.
+
+### Deudas abiertas
+
+- Windows no probado.
+- Apertium real no instalado; LibreTranslate sin servidor real; Ollama sin
+  modelos; cloud es un stub.
+- `.rpa` no se desempaqueta.
+- El peor caso TM S2 con tope sigue por encima de 50 ms.
+- No hay GUI ni otros motores/idiomas.
+
+### Estado
+
+MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.

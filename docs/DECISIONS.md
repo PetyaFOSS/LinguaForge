@@ -3,6 +3,24 @@
 Registro de decisiones tomadas durante el proyecto, incluidas las que se
 apartan del prompt y las verificaciones hechas contra herramientas reales.
 
+## Índice
+
+- [Fase 0](#2026-11-24--fase-0)
+- [Fase 1](#2026-11-24--fase-1)
+- [Fase 2](#2026-11-24--fase-2)
+- [Fase 2.1 — experimento de tokens](#fase-21--experimento-de-tokens)
+- [Fase 2.2 — Stanza y red](#fase-22--stanza-y-red)
+- [Fase 3 — SDK real y plugin Ren'Py](#fase-3--sdk-real-y-plugin-renpy)
+- [Fase 4 — CLI, pipeline y benchmark](#fase-4--cli-pipeline-y-benchmark)
+- [Fase 4.1 — Optimización de la TM fuzzy](#fase-41--optimización-de-la-tm-fuzzy)
+- [Fase 4.2 — TM con distribuciones realistas](#fase-42--tm-con-distribuciones-realistas)
+- [Fase 4.3 — Tope de candidatos fuzzy](#fase-43--tope-de-candidatos-fuzzy-y-benchmark-realista)
+- [Fase 5a — Proveedor Ollama](#fase-5a--proveedor-ollama)
+- [Fase 5b — Apertium y LibreTranslate](#fase-5b--proveedores-apertium-y-libretranslate)
+- [Fase 5c — Cloud y cierre de Fase 5](#fase-5c--proveedor-cloud-y-cierre-de-la-fase-5)
+- [Fase 6 — Documentación y cierre](#fase-6--documentación-y-cierre-del-mvp)
+- [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
+
 ## 2026-11-24 — Fase 0
 
 ### Python mínimo 3.11 por `tomllib`
@@ -1073,3 +1091,41 @@ apariciones de la clave: 0
 - No se probó Apertium real, LibreTranslate real ni calidad de traducción.
 - Windows y cargas reales no probados.
 
+
+## Fase 6 — Documentación y cierre del MVP
+
+- README reescrito con qué es/no es, instalación, flujo real de seis comandos,
+  tabla de proveedores, rendimiento de Argos/TM, activación de tests
+  omitidos, seguridad, ejemplo ejecutable de plugin y limitaciones.
+- `tests/test_docs.py` comprueba el ejemplo de plugin, los subcomandos del
+  CLI, la licencia/commit de referencia en CREDITS y la ausencia de rutas
+  personales/claves.
+- CREDITS ampliado con Stanza, Ren'Py SDK, Ollama y LibreTranslate; se indica
+  explícitamente "inspiración de diseño, sin código copiado" para la
+  referencia MIT.
+- Apertium: un `*` residual solo es error si hay más asteriscos que en el
+  source; `*sigh*` se conserva y una marca añadida se rechaza.
+- No se añadieron funcionalidades.
+- Resultado final: **261 passed, 1 skipped** (benchmark); `pip install -e` y
+  `compileall` OK.
+
+### Tabla final de desviaciones respecto al prompt maestro
+
+| Área | Desviación | Justificación |
+|---|---|---|
+| Tests Fase 0 | Se añadió `tests/test_models.py`, no listado en la estructura. | La sección 14 exige una prueba trivial de instanciación. |
+| Raíz del proyecto | Se trabajó directamente en el cwd, no en una subcarpeta `linguaforge/`. | Decisión indicada por el usuario; el paquete sigue en `src/linguaforge/`. |
+| Empaquetado | `hatchling` + `artifacts` para el CSV semilla. | El backend no estaba fijado; se verificó que el wheel incluye el glosario. |
+| Unicode en golden | Se conserva el BOM UTF-8 que emite el SDK. | Es necesario para el round-trip byte a byte de los archivos reales. |
+| Parser | `speaker` de `extend`/narrador es `None`; los atributos de imagen usan el primer identificador. | Es la interpretación práctica del comentario generado por el SDK. |
+| TM | Se añadieron `length`, índice y `fuzzy_max_candidates`; el índice único no cambia. | Rendimiento medido en Fases 4.1–4.3, con equivalencia contra la referencia. |
+| Benchmark TM | El benchmark legado usa consultas no relacionadas del mismo vocabulario; el perfil S3 usa otra mezcla. | Se reportan ambos números sin cambiar el benchmark para ocultar el peor caso. |
+| Apertium | Se pasa `-u` y un `*` residual se convierte en error. | Evita que marcas de palabras desconocidas lleguen al target. |
+| Apertium | No se probó el binario real. | No está instalado; se usó un ejecutable falso y la documentación oficial. |
+| LibreTranslate | No se probó un servidor real. | No hay servidor local; se usó HTTP falso y la API oficial. |
+| Ollama | No se probó un modelo real. | El servidor respondió sin modelos; no se descargó ninguno. |
+| Cloud | Es un stub con contrato propio, no un servicio real. | El prompt pide una plantilla genérica sin integrar un servicio concreto. |
+| Registro de proveedores | Se añaden imports al mapa de `pipeline.py`. | Permite `--chain <id>` sin depender de que el entry point se haya reinstalado. |
+| CLI review | `review export` escribe a stdout. | La especificación no fija un archivo de destino; permite redirección shell. |
+| Entorno | Sistema con Python 3.14; venv de pruebas con 3.12. | `requires-python` es `>=3.11,<3.14`; 3.14 queda fuera. |
+| Windows | No probado. | No hay máquina Windows disponible; el código usa `pathlib` y listas de argumentos. |

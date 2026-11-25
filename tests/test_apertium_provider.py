@@ -99,6 +99,11 @@ def test_translation_and_rejects_star(tmp_path: Path, monkeypatch) -> None:
     assert result[0].status is UnitStatus.MT
     assert result[0].final is True
 
+    source_star = TranslationUnit("u2", "*sigh*")
+    result = provider.translate_batch([source_star], "en", "es")
+    assert result[0].text == "ES:*sigh*"
+    assert result[0].error is None
+
     monkeypatch.setenv("FAKE_APERTIUM", "star")
     result = provider.translate_batch([TranslationUnit("u1", "Hello")], "en", "es")
     assert result[0].text is None

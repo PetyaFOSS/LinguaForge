@@ -172,13 +172,13 @@ class ApertiumProvider(TranslationProvider):
                 continue
 
             text = completed.stdout.strip()
-            if "*" in text:
+            if text.count("*") > unit.source.count("*"):
                 results.append(
                     ProviderResult(
                         unit.id,
                         None,
                         0.0,
-                        error="Apertium devolvió el marcador * de desconocida",
+                        error="Apertium añadió el marcador * de desconocida",
                     )
                 )
                 continue
