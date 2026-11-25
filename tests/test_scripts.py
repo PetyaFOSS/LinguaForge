@@ -325,6 +325,8 @@ def test_fake_zenity_folder_validation(tmp_path: Path) -> None:
     assert "no puede ser la misma" in text
     assert "Confirmar carpeta del juego" in text
     assert "Confirmar SDK" in text
+    radiolist_line = next(line for line in text.splitlines() if "--radiolist" in line)
+    assert "--print-column=2" in radiolist_line
     default_dir = Path.home() / "proyectos"
     if not default_dir.is_dir():
         default_dir = Path.home()

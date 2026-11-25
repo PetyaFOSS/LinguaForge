@@ -518,13 +518,17 @@ choose_engine() {
   rows+=(FALSE "opus_big" "OPUS-MT big — no disponible (requiere Fase 10.1)")
   while ((attempts < 3)); do
     choice=$(zenity --list --radiolist --title="Motor" \
-      --column="Sel" --column="Motor" --column="Estado" --print-column=1 \
+      --column="Sel" --column="Motor" --column="Estado" --print-column=2 \
       "${rows[@]}" --width=660) || exit 0
     if engine_available "$choice"; then
       ENGINE=$choice
       return 0
     fi
-    ui_error "Motor no disponible: $choice. Los OPUS-MT requieren la Fase 10.1."
+    if [[ "$choice" == "TRUE" || "$choice" == "FALSE" || -z "$choice" ]]; then
+      ui_error "No se pudo leer el motor seleccionado. Inténtalo de nuevo."
+    else
+      ui_error "Motor no disponible: $choice. Los OPUS-MT requieren la Fase 10.1."
+    fi
     attempts=$((attempts + 1))
   done
   die 5 "no se seleccionó un motor disponible"

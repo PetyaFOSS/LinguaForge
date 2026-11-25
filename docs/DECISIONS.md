@@ -32,6 +32,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 9.1 — traducción completa e inyección real](#fase-91--traducción-completa-e-inyección-real)
 - [Fase 10.0 — lanzador gráfico e instalador de modelos](#fase-100--lanzador-gráfico-e-instalador-de-modelos)
 - [Fase 10.0b — UX de selección de carpetas](#fase-100b--ux-de-selección-de-carpetas)
+- [Fase 10.0c — Corrección del motor en zenity](#fase-100c--corrección-del-motor-en-zenity)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -2435,3 +2436,18 @@ No se recomienda ni se aplica ningún otro cambio de código.
   juego original queda intacto y no se crea copia.
 - `pytest -q -ra`: **285 passed, 2 skipped**; `shellcheck` 0;
   `git diff --stat -- src` vacío.
+
+## Fase 10.0c — Corrección del motor en zenity
+
+Evidencia real de la GUI (capturas del usuario): con `argos` seleccionado en el
+radiolist, zenity 4.2.2 devolvió `TRUE` y la GUI mostró
+«Motor no disponible: TRUE».
+
+- Causa: en un `--radiolist`, `--print-column=1` imprime la columna de
+  selección (radio), no la primera columna de texto.
+- Corrección: el radiolist usa **`--print-column=2`** (columna «Motor»). Si el
+  valor recibido es `TRUE`, `FALSE` o vacío, se muestra un error específico y
+  se reintenta; ya no se confunde con un motor OPUS-MT.
+- El test con zenity falso comprueba que la línea del `--radiolist` usa
+  `--print-column=2`.
+- `pytest -q -ra`: **285 passed, 2 skipped**; `shellcheck` 0.

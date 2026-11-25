@@ -1061,3 +1061,14 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 
 - Título visual real del selector de zenity (se abrió y se cerró por timeout).
 - GUI real completa en pantalla.
+
+---
+
+## Fase 10.0c — Corrección del motor en zenity ✅
+
+- La GUI real devolvía `TRUE` en el radiolist porque `--print-column=1` lee la
+  columna de selección. Corregido a `--print-column=2` (Motor).
+- Añadido error específico para `TRUE`/`FALSE`/vacío y reintento.
+- Test zenity falso verifica `--print-column=2` en la línea del radiolist.
+- `pytest -q -ra`: **285 passed, 2 skipped**; `shellcheck` 0.
+- `src` sin cambios.
