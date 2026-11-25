@@ -944,3 +944,71 @@ S2 20000 clase a tope 2000: media=463.46 ms, p95=1221.62 ms, n=100
 - **No probado:** un modelo Ollama real, calidad de traducción, GPU, ni
   respuestas de un servidor con modelos. Tampoco Windows.
 
+## Fase 5b — Proveedores Apertium y LibreTranslate
+
+### Verificación
+
+- Apertium **no está instalado** en este entorno: `which apertium` falla y
+  `apertium -l` no existe. No se instaló nada del sistema.
+- Interfaz documentada desde el manpage oficial de Debian
+  `apertium 3.9.12-2+b2`
+  (`https://manpages.debian.org/unstable/apertium/apertium.1.en.html`,
+  actualizado 2026-06-28): `apertium [opciones] par`, `-l` lista direcciones,
+  stdin/stdout por defecto y `-u` desactiva el marcado de desconocidas con
+  `*`. Se usa sin `-u` precisamente para detectar `*`.
+- LibreTranslate no tiene servidor local en esta máquina. El formato se tomó
+  de la API Reference oficial
+  `https://docs.libretranslate.com/api/operations/translate/`, consultada el
+  2026-11-24 (la página no muestra número de versión explícito): formulario
+  `q`, `source`, `target`, `format`, `api_key`; respuesta `translatedText`.
+- **No se probó contra el binario real de Apertium ni contra un servidor
+  LibreTranslate real.** Solo contra dobles locales.
+
+### Implementación
+
+- `providers/apertium_provider.py`: `id="apertium"`, sin red ni GPU; tabla
+  ISO 639-1→639-3; `is_available()` comprueba `apertium` y el modo
+  `eng-spa`/equivalente en `apertium -l`; un `subprocess.run` por unidad con
+  lista de argumentos, `shell=False`, stdin/stdout y timeout. `*` baja la
+  confianza a 0.3; confianza normal 0.45; errores y timeout por unidad.
+- `providers/libretranslate_provider.py`: `id="libretranslate"`, red;
+  `host` solo http/https; `api_key_env` guarda el **nombre** de la variable y
+  la clave se lee en cada petición; nunca se registra ni se guarda. `/languages`
+  con timeout de 3 s, `POST /translate` por unidad con `format=text`;
+  respuestas inválidas/HTTP 500/timeout son errores por unidad.
+- Ambos registrados en el mapa integrado de `pipeline.py`; entry points en
+  `pyproject.toml`; extras `apertium=[]` y `libretranslate=[]` sin
+  dependencias.
+- La cadena conserva placeholders y usa el respaldo por segmentos si el
+  proveedor los destruye; probado con ambos dobles.
+
+### Limpieza de tests
+
+Aserciones de `tests/test_plugin_loader.py` ajustadas para que añadir
+proveedores no las rompa:
+
+- `test_discover_and_select_engine`: igualdad de conjunto de motores →
+  pertenencia (`{"demo", "other"} <= ids`).
+- `test_discover_provider_classes`: lista exacta → pertenencia y búsqueda
+  explícita de `demo_provider`.
+- Nuevo test `test_discovered_plugin_ids_are_unique`: ids de motores y
+  proveedores sin duplicados.
+
+No se cambió ningún test de fases anteriores salvo esta limpieza.
+
+### Resultado
+
+- `pytest -q -ra`: **245 passed, 1 skipped** (benchmark).
+- `doctor`:
+  `proveedores: apertium(api 1), argos(api 1), glossary(api 1),
+  libretranslate(api 1), manual(api 1), ollama(api 1), tm(api 1)`.
+- `src/` solo añade los dos providers y registra ambos en
+  `core/pipeline.py`; `engines/`, `plugins/` y `providers/base.py` intactos.
+- `pip install -e ".[dev]"` y `compileall -q src tests`: OK.
+
+### Límites
+
+- Apertium real no instalado; no se probaron pares/modos reales.
+- LibreTranslate real no disponible; no se probó calidad ni API keys reales.
+- Windows, GPU y cargas reales no probados.
+

@@ -130,3 +130,13 @@ def test_broken_local_plugin_is_reported_and_ignored(tmp_path: Path) -> None:
     engines = discover_engine_plugins(tmp_path, warn=warnings.append)
     assert all(engine.id != "broken" for engine in engines)
     assert any("broken.py" in warning for warning in warnings)
+
+
+def test_discovered_plugin_ids_are_unique() -> None:
+    engines = discover_engine_plugins()
+    engine_ids = [engine.id for engine in engines]
+    assert len(engine_ids) == len(set(engine_ids))
+
+    providers = discover_provider_classes()
+    provider_ids = [provider.id for provider in providers]
+    assert len(provider_ids) == len(set(provider_ids))

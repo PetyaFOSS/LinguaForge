@@ -24,9 +24,11 @@ from linguaforge.core.plugin_loader import (
 from linguaforge.core.project import Project
 from linguaforge.core.provider_chain import ProviderChain
 from linguaforge.engines.base import EnginePlugin
+from linguaforge.providers.apertium_provider import ApertiumProvider
 from linguaforge.providers.argos_provider import ArgosProvider
 from linguaforge.providers.base import TranslationProvider
 from linguaforge.providers.glossary_provider import GlossaryProvider
+from linguaforge.providers.libretranslate_provider import LibreTranslateProvider
 from linguaforge.providers.manual_provider import ImportReport, ManualProvider
 from linguaforge.providers.ollama_provider import OllamaProvider
 from linguaforge.providers.tm_provider import TMProvider
@@ -97,6 +99,8 @@ def _provider_classes() -> dict[str, type[TranslationProvider]]:
         "glossary": GlossaryProvider,
         "tm": TMProvider,
         "argos": ArgosProvider,
+        "apertium": ApertiumProvider,
+        "libretranslate": LibreTranslateProvider,
         "ollama": OllamaProvider,
         "manual": ManualProvider,
     }

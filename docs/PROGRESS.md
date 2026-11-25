@@ -511,3 +511,50 @@ FAILED tests/test_chain_offline.py::test_argos_through_chain_keeps_placeholders
 
 - **Fase 5b**: siguientes proveedores/acciones de la Fase 5.
 - **Fase 6**: README completo y documentación final.
+
+---
+
+## Fase 5b — Apertium y LibreTranslate ✅
+
+### Hecho
+
+- `providers/apertium_provider.py`: detección de binario/modo, tabla
+  ISO 639-1→639-3, subprocess por unidad con stdin/stdout, `*` baja confianza
+  a 0.3, errores y timeout por unidad.
+- `providers/libretranslate_provider.py`: host http/https, `api_key_env` como
+  nombre de variable, clave leída en cada petición y nunca registrada;
+  `/languages` y `POST /translate` con `format=text`, errores por unidad.
+- Registro en `pipeline.py`, entry points y extras sin dependencias.
+- Tests con binario Apertium falso y servidor HTTP LibreTranslate local;
+  placeholders y respaldo por segmentos en ambos.
+- `test_plugin_loader.py` limpiado para comprobar pertenencia y unicidad.
+
+### Verificación
+
+- Apertium no instalado; interfaz tomada de manpage Debian
+  `apertium 3.9.12-2+b2` (actualizado 2026-06-28).
+- LibreTranslate sin servidor local; formato de la API Reference oficial,
+  consultada 2026-11-24.
+
+### Resultado real
+
+```
+245 passed, 1 skipped in 56.68s
+```
+
+- 1 omitido: benchmark.
+- `doctor`: `apertium`, `argos`, `glossary`, `libretranslate`, `manual`,
+  `ollama` y `tm`, todos api 1.
+- `src/` solo añade los dos providers y el registro en `pipeline.py`;
+  `engines/`, `plugins/` y `providers/base.py` intactos.
+
+### Lo que no se probó
+
+- Apertium real y sus pares/modos; no está instalado.
+- LibreTranslate real, calidad y API keys reales.
+- Windows, GPU y cargas reales.
+
+### Pendiente
+
+- **Fase 5c**: siguiente parte de la Fase 5.
+- **Fase 6**: README completo y documentación final.

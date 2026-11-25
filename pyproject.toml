@@ -30,6 +30,8 @@ dependencies = []
 argos = ["argostranslate"]
 # Apertium es un CLI externo; no requiere dependencias Python.
 apertium = []
+# LibreTranslate usa urllib de la biblioteca estándar.
+libretranslate = []
 # Ollama y las APIs en la nube usan urllib de la biblioteca estándar.
 ollama = []
 cloud = []
@@ -40,6 +42,8 @@ renpy = "linguaforge.plugins.renpy:RenpyPlugin"
 
 [project.entry-points."linguaforge.providers"]
 ollama = "linguaforge.providers.ollama_provider:OllamaProvider"
+apertium = "linguaforge.providers.apertium_provider:ApertiumProvider"
+libretranslate = "linguaforge.providers.libretranslate_provider:LibreTranslateProvider"
 
 [project.scripts]
 linguaforge = "linguaforge.cli:main"
