@@ -63,6 +63,7 @@ def _config_text(
         "[chain]",
         'order = ["glossary", "tm", "argos", "manual"]',
         "fuzzy_threshold = 0.85",
+        "fuzzy_max_candidates = 2000",
         "batch_size = 32",
         "max_workers = 1",
         "",
@@ -175,6 +176,9 @@ class Project:
                 self.tm_path,
                 self.config.project.source_lang,
                 self.config.project.target_lang,
+            )
+            self._tm.default_max_candidates = (
+                self.config.chain.fuzzy_max_candidates
             )
         return self._tm
 

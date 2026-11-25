@@ -416,3 +416,50 @@ FAILED tests/test_chain_offline.py::test_argos_through_chain_keeps_placeholders
 
 - **Fase 5**: Apertium, Ollama, LibreTranslate, cloud.
 - **Fase 6**: README completo y documentación final.
+
+---
+
+## Fase 4.3 — Tope de candidatos fuzzy y benchmark realista ✅
+
+### Hecho
+
+- `chain.fuzzy_max_candidates` (entero >= 0, por defecto 2000; 0 = sin tope)
+  validado en `config.py` con la ruta de la clave.
+- `TranslationMemory.lookup_fuzzy(..., max_candidates=None)` selecciona los
+  candidatos de longitud más cercana con desempate determinista por
+  `source_norm`; registra DEBUG con los descartados.
+- `Project.create` persiste el valor y `Project.tm` lo aplica a la instancia
+  de TM; `TMProvider` lo hereda sin cambios en providers/pipeline.
+- Benchmark `test_tm_benchmark.py` reescrito con S3 realista (20 000 entradas,
+  100 consultas a/b/c), con y sin tope.
+- Tests de tope, determinismo, longitud exacta, cap 0, log y validación de
+  config.
+- Medición adversa en `scratch/worst_case_cap.py`.
+
+### Resultado real
+
+```
+216 passed, 1 skipped in 45.32s
+```
+
+- 1 omitido: benchmark, que solo corre con `--run-benchmark`.
+- Benchmark S3 con tope 2000: **0.976 s, 9.76 ms/consulta**.
+- Benchmark S3 sin tope: **1.704 s, 17.04 ms/consulta**.
+- Peor caso S2/20 000/clase a con tope 2000: **463.46 ms de media, p95
+  1221.62 ms** (n=100).
+- Los tests `sdk` y `argos` se ejecutaron.
+- `git diff --stat -- src`: solo `translation_memory.py`, `config.py` y
+  `project.py`; `engines/`, `providers/` y `plugins/` vacíos.
+
+### Lo que no se probó
+
+- Windows.
+- Otras distribuciones y tamaños fuera de la matriz 4.2.
+- El peor caso adverso sigue por encima de 50 ms incluso con el tope; se
+  reporta y no se optimiza más en esta fase.
+- No se modificó `pipeline.py` porque no fue necesario para el cableado.
+
+### Pendiente
+
+- **Fase 5**: Apertium, Ollama, LibreTranslate, cloud.
+- **Fase 6**: README completo y documentación final.

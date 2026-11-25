@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 import math
 import sqlite3
 import xml.etree.ElementTree as ET
@@ -13,6 +14,8 @@ from difflib import SequenceMatcher
 from pathlib import Path
 
 from linguaforge.core.errors import TranslationMemoryError
+
+logger = logging.getLogger(__name__)
 
 _QUALITIES = frozenset({"human", "machine"})
 _XML_LANG = "{http://www.w3.org/XML/1998/namespace}lang"
@@ -91,6 +94,7 @@ class TranslationMemory:
         self.db_path = Path(db_path)
         self.default_src_lang = src_lang
         self.default_tgt_lang = tgt_lang
+        self.default_max_candidates: int | None = None
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
 
         # check_same_thread=True (por defecto) impide escrituras desde hilos
@@ -170,27 +174,65 @@ class TranslationMemory:
         threshold: float = 0.85,
         src_lang: str | None = None,
         tgt_lang: str | None = None,
+        max_candidates: int | None = None,
     ) -> list[tuple[TMEntry, float]]:
         """Busca coincidencias difusas por encima de `threshold`.
 
         Antes de `SequenceMatcher` se prefiltra por longitud (±30 %) en SQL.
-        Devuelve pares `(entry, similitud)` ordenados de mayor a menor.
+        Si `max_candidates` es mayor que 0 y hay más candidatos, se evalúan
+        los de longitud más cercana al texto (desempate por `source_norm`).
+        ``max_candidates=0`` desactiva el tope.
         """
         if not 0.0 <= threshold <= 1.0:
             raise TranslationMemoryError("el umbral difuso debe estar entre 0 y 1")
+        if max_candidates is None:
+            max_candidates = self.default_max_candidates
+        if max_candidates is not None and max_candidates < 0:
+            raise TranslationMemoryError(
+                "max_candidates debe ser un entero >= 0"
+            )
         source_lang, target_lang = self._langs(src_lang, tgt_lang)
         normalized = _normalize(text)
         minimum = int(len(normalized) * 0.7)
         maximum = math.ceil(len(normalized) * 1.3)
 
-        rows = self._require_conn().execute(
-            """
-            SELECT * FROM entries
-            WHERE src_lang = ? AND tgt_lang = ?
-              AND length BETWEEN ? AND ?
-            """,
-            (source_lang, target_lang, minimum, maximum),
-        ).fetchall()
+        where = (
+            "src_lang = ? AND tgt_lang = ? "
+            "AND length BETWEEN ? AND ?"
+        )
+        parameters = (source_lang, target_lang, minimum, maximum)
+        rows: list[sqlite3.Row]
+        if max_candidates is not None and max_candidates > 0:
+            count_row = self._require_conn().execute(
+                f"SELECT COUNT(*) FROM entries WHERE {where}",
+                parameters,
+            ).fetchone()
+            count = int(count_row[0]) if count_row is not None else 0
+            if count > max_candidates:
+                logger.debug(
+                    "TM fuzzy: %d candidatos descartados por tope %d",
+                    count - max_candidates,
+                    max_candidates,
+                )
+                rows = self._require_conn().execute(
+                    f"""
+                    SELECT * FROM entries
+                    WHERE {where}
+                    ORDER BY ABS(length - ?), source_norm, quality
+                    LIMIT ?
+                    """,
+                    (*parameters, len(normalized), max_candidates),
+                ).fetchall()
+            else:
+                rows = self._require_conn().execute(
+                    f"SELECT * FROM entries WHERE {where}",
+                    parameters,
+                ).fetchall()
+        else:
+            rows = self._require_conn().execute(
+                f"SELECT * FROM entries WHERE {where}",
+                parameters,
+            ).fetchall()
 
         best: dict[str, tuple[TMEntry, float]] = {}
         matcher = SequenceMatcher(None)

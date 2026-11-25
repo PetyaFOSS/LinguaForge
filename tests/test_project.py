@@ -24,6 +24,7 @@ def test_create_and_load(tmp_path: Path, sample_game: Path) -> None:
         assert project.load_units() == []
         assert project.config.project.game_path == str(sample_game)
         assert project.tm is project.tm
+        assert project.tm.default_max_candidates == 2000
     finally:
         project.close()
 

@@ -35,6 +35,7 @@ class ChainSection:
 
     order: list[str] = field(default_factory=lambda: list(DEFAULT_CHAIN_ORDER))
     fuzzy_threshold: float = DEFAULT_FUZZY_THRESHOLD
+    fuzzy_max_candidates: int = 2000
     batch_size: int = DEFAULT_BATCH_SIZE
     max_workers: int = DEFAULT_MAX_WORKERS
 
@@ -170,6 +171,13 @@ def _parse_chain(data: dict[str, Any]) -> ChainSection:
             "fuzzy_threshold",
             DEFAULT_FUZZY_THRESHOLD,
             path="chain.fuzzy_threshold",
+        ),
+        fuzzy_max_candidates=_get_int(
+            table,
+            "fuzzy_max_candidates",
+            2000,
+            0,
+            path="chain.fuzzy_max_candidates",
         ),
         batch_size=_get_int(
             table,

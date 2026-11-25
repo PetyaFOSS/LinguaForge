@@ -750,7 +750,136 @@ Candidatos por consulta: media **18 122.1**, mínimo **2 185**, máximo
 - `pytest -q -ra`: **207 passed, 1 skipped** (benchmark) en 46.44 s.
 - `pytest --run-benchmark -s tests/test_tm_benchmark.py`: 1 passed en
   137.83 s.
+## Fase 4.2 — TM con distribuciones realistas
 
+Medición en `scratch/tm_corpora.py` y `scratch/bench_tm_matrix.py`; no se
+modificó `src/` ni `tests/`.
 
+- S1: mismo generador del benchmark actual (vocabulario reducido, 20 palabras).
+- S2: 5 000 palabras sintéticas con frecuencia Zipf, frases de 4–30 palabras.
+- S3: novela visual con ~780 palabras, 99 nombres y 133 objetos, plantillas
+  de diálogo, 10 % de frases largas y 10 % de interjecciones.
+- Consultas: (a) variación leve, (b) 20–30 % de palabras cambiadas,
+  (c) frase sin relación. 100 consultas por celda.
+- Solo una celda se redujo a 20 consultas: S2, tamaño 50 000, clase (a),
+  porque la estimación superaba 5 minutos. Está marcada en la tabla.
 
+```csv
+corpus,size,class,n,mean_ms,p95_ms,cand_len,cand_ratio,reduced
+S1,1000,a,100,13.72,47.90,356.5,49.2,no
+S1,1000,b,100,14.13,51.15,350.2,46.8,no
+S1,1000,c,100,2.46,4.43,337.5,0.0,no
+S1,5000,a,100,69.10,236.26,1839.3,218.9,no
+S1,5000,b,100,59.11,196.52,1821.6,209.5,no
+S1,5000,c,100,12.12,21.91,1688.0,0.0,no
+S1,20000,a,100,205.31,840.96,6779.2,648.1,no
+S1,20000,b,100,219.55,771.56,7240.5,683.0,no
+S1,20000,c,100,53.04,95.62,6793.7,0.0,no
+S1,50000,a,100,486.37,1864.21,17485.3,1439.7,no
+S1,50000,b,100,499.34,1673.78,17893.1,1603.2,no
+S1,50000,c,100,135.17,241.61,17016.6,0.1,no
+S2,1000,a,100,59.99,162.46,359.0,170.8,no
+S2,1000,b,100,36.07,130.68,337.4,115.8,no
+S2,1000,c,100,1.99,3.69,325.4,0.0,no
+S2,5000,a,100,276.90,796.41,1785.3,855.6,no
+S2,5000,b,100,246.32,773.89,1806.2,691.7,no
+S2,5000,c,100,10.36,19.05,1644.8,0.0,no
+S2,20000,a,100,1346.67,3515.53,6713.6,3419.9,no
+S2,20000,b,100,948.62,3104.00,6686.4,2546.8,no
+S2,20000,c,100,45.93,80.38,6615.4,0.0,no
+S2,50000,a,20,3195.19,8660.53,17784.8,9318.0,si
+S2,50000,b,100,2315.40,7323.40,18034.0,6605.4,no
+S2,50000,c,100,116.06,204.57,16589.4,0.0,no
+S3,1000,a,100,1.93,2.69,569.9,9.0,no
+S3,1000,b,100,1.74,2.39,559.5,4.6,no
+S3,1000,c,100,1.43,2.05,512.2,1.4,no
+S3,5000,a,100,8.13,13.90,2294.0,32.6,no
+S3,5000,b,100,7.33,10.36,2295.2,13.7,no
+S3,5000,c,100,5.85,8.57,2011.0,4.0,no
+S3,20000,a,100,23.99,39.91,6623.6,97.0,no
+S3,20000,b,100,21.20,29.57,6367.7,38.1,no
+S3,20000,c,100,17.11,25.22,5897.6,11.4,no
+S3,50000,a,100,55.93,121.39,13660.1,219.6,no
+S3,50000,b,100,49.24,59.17,13795.0,66.5,no
+S3,50000,c,100,38.62,56.65,11874.9,21.6,no
+```
+
+### Estimación de uso
+
+Media de las clases (b) y (c), suponiendo 50 % de cada una:
+
+| corpus | TM | unidades PENDING | media b/c | tiempo total |
+|---|---:|---:|---:|---:|
+| S1 | 1 000 | 5 000 | 8.29 ms | 41.5 s |
+| S1 | 5 000 | 20 000 | 35.62 ms | 712.3 s |
+| S1 | 20 000 | 50 000 | 136.30 ms | 6 814.8 s |
+| S2 | 1 000 | 5 000 | 19.03 ms | 95.2 s |
+| S2 | 5 000 | 20 000 | 128.34 ms | 2 566.8 s |
+| S2 | 20 000 | 50 000 | 497.27 ms | 24 863.8 s |
+| S3 | 1 000 | 5 000 | 1.58 ms | 7.9 s |
+| S3 | 5 000 | 20 000 | 6.59 ms | 131.8 s |
+| S3 | 20 000 | 50 000 | 19.16 ms | 957.8 s |
+
+En S3, con consultas (b)/(c) mayoritarias, la media no supera 50 ms/consulta
+en ninguno de los tamaños probados: 1.58 ms (1 000), 6.59 ms (5 000),
+19.16 ms (20 000) y 43.93 ms (50 000). La clase (a) de S3 sí supera 50 ms
+solo en 50 000 (55.93 ms).
+
+## Fase 4.3 — Tope de candidatos fuzzy y benchmark realista
+
+### Parámetro y semántica
+
+- `chain.fuzzy_max_candidates`: entero >= 0, por defecto **2000**; `0`
+  desactiva el tope. La validación vive en `config.py` y el error incluye
+  `chain.fuzzy_max_candidates`.
+- `TranslationMemory.lookup_fuzzy(..., max_candidates=None)`: si es `None`
+  usa el valor por defecto de la instancia; `0` significa sin tope. Si hay
+  más candidatos que el tope, se ordenan por distancia de longitud al texto y,
+  en empate, por `source_norm`, y se evalúan solo los primeros. Se registra
+  `logger.debug` con el número descartado.
+- Cableado sin tocar providers: `Project.create` escribe el valor en la
+  configuración y `Project.tm` lo aplica a la instancia `TranslationMemory`
+  (`default_max_candidates`). `TMProvider` ya usa esa misma instancia y llama
+  a `lookup_fuzzy` sin pasar el argumento, por lo que hereda el tope por la
+  vía de config existente. No hizo falta modificar `pipeline.py`.
+- El tope puede cambiar resultados en casos extremos: si un candidato de
+  longitud menos cercana tiene una similitud alta pero queda fuera de los
+  primeros 2000, deja de evaluarse. Los candidatos de longitud exacta tienen
+  prioridad; por eso una coincidencia de longitud exacta sigue encontrándose.
+
+### Benchmark realista
+
+`tests/test_tm_benchmark.py` usa un generador tipo S3 (plantillas de diálogo,
+vocabulario amplio, 10 % frases largas y 10 % interjecciones), TM de 20 000
+entradas y 100 consultas mezcladas a/b/c. Resultado real:
+
+```
+TM benchmark S3: con tope 2000: 0.976s, 9.76 ms/consulta;
+sin tope: 1.704s, 17.04 ms/consulta
+1 passed in 2.84s
+```
+
+Con el tope por defecto la media es **9.76 ms/consulta**, por debajo de 50 ms.
+
+Peor caso adverso medido en `scratch/worst_case_cap.py` (S2, 20 000 entradas,
+clase a, tope 2000):
+
+```
+S2 20000 clase a tope 2000: media=463.46 ms, p95=1221.62 ms, n=100
+```
+
+### Tests y cierre
+
+- `test_tm_candidates.py`: tope efectivo (contador de `ratio`), determinismo,
+  longitud exacta con tope, cap 0 idéntico a sin tope, log DEBUG y rechazo de
+  negativos.
+- `test_tm_equivalence.py` sigue sin modificarse y en verde.
+- `test_config.py` valida negativos, float y booleanos con la ruta de clave.
+- `test_project.py` comprueba que `Project.tm` hereda el valor 2000.
+- Recuento: **216 passed, 1 skipped** (benchmark). El total anterior era 207;
+  se añadieron 5 tests de tope y 4 de configuración.
+- `git diff --stat -- src` lista solo
+  `core/translation_memory.py`, `core/config.py` y `core/project.py`;
+  `engines/`, `providers/` y `plugins/` siguen vacíos.
+- `pip install -e ".[dev]"` y `compileall -q src tests`: OK.
 
