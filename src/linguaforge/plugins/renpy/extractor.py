@@ -8,7 +8,10 @@ from pathlib import Path
 from typing import Any
 
 from linguaforge.core.models import ExtractionResult, TranslationUnit, UnitStatus
-from linguaforge.plugins.renpy.archives import warnings_for_archives
+from linguaforge.plugins.renpy.archives import (
+    partial_extraction_warnings,
+    warnings_for_archives,
+)
 from linguaforge.plugins.renpy.sdk import (
     detect_game_engine_version,
     get_version,
@@ -118,6 +121,9 @@ def extract(
 
     warnings.extend(
         warnings_for_archives(game_copy, generated)
+    )
+    warnings.extend(
+        partial_extraction_warnings(units, game_copy)
     )
 
     sdk_version = get_version(sdk)

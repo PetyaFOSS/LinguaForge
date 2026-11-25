@@ -643,3 +643,107 @@ FAILED tests/test_chain_offline.py::test_argos_through_chain_keeps_placeholders
 ### Estado
 
 MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
+
+---
+
+## Fase 7 — Juegos reales ✅ (solo medición)
+
+### Hecho
+
+- Reconocimiento de solo lectura de A y B, versiones, espacio y hashes.
+- Proyectos separados en `~/proyectos/prueba_juegoA` y `prueba_juegoB`.
+- Extracción y estadísticas de A; B falla por `ModuleNotFoundError: saga`.
+- Traducción glosario/TM/manual en A, muestra Argos real, dry-run e inyección
+  sobre copia; no se ejecutó Argos completo ni se tocó el juego original.
+
+### Resultado
+
+- A: 12 unidades (todas `string`, todas de `renpy/common`), 25 % con
+  placeholder, 0 % adyacentes, 0 `*`, 0 speakers; extract 2.765 s.
+- B: 0 unidades; extract falla en `game/src/+config.rpy` por
+  `ModuleNotFoundError: No module named 'saga'`.
+- A `translate` glosario/TM/manual: 0 targets en 0.052 s.
+- Muestra Argos A (12/12): 0 ERROR, 0 residuos, 0 respaldos; 1.94 s,
+  6.19 u/s.
+- A dry-run: 1 archivo; inyección en copia: 1 archivo, `tl/spanish` existe,
+  lint código 0.
+- Hashes originales A/B idénticos antes/después.
+- Hallazgo 1: el aviso de `.rpa` no salta si el SDK genera solo `common.rpy`
+  (clasificado como bug del proyecto, no corregido).
+- Hallazgo 2: B es un problema del juego/SDK (módulo `saga`), no del pipeline.
+
+### No probado
+
+- Traducción completa con Argos (sin confirmación).
+- Inyección de B (no hay unidades).
+- GUI, otros SDK y calidad subjetiva.
+- Memoria máxima (`/usr/bin/time` no está instalado).
+
+### Deudas abiertas
+
+- Bug del aviso de `.rpa` cuando solo se genera `common.rpy`.
+- Juego B no extraíble con el SDK 8.4.1.
+- A no expone contenido del juego con el SDK actual.
+
+---
+
+## Fase 7.1 — Diagnóstico ✅ (solo medición)
+
+- B con `copy_mode="full"` sigue fallando: código 1, 0 unidades, 0.686 s,
+  `ModuleNotFoundError: No module named 'saga'`; `full` no cambia el error.
+- `game/src/` no existe físicamente en B; 0 `.py`; solo está `cache/`.
+- A es un RPA-3.0 con 7 516 entradas: 1 453 `.rpy`, 1 490 `.rpyc`, etc.;
+  el SDK 8.4.1 solo extrae 12 cadenas de `renpy/common`.
+- Único SDK instalado: `renpy-sdk-bin 8.4.1.25072401-1` en `/opt`.
+- Hashes A/B siguen idénticos.
+- Se mantiene el bug del aviso de `.rpa` cuando solo se genera `common.rpy`.
+
+### No probado
+
+- Un SDK 8.5.2 u otra versión para A; no está instalado.
+- Traducción completa con Argos.
+- Inyección de B (sin unidades).
+- Memoria máxima (`/usr/bin/time` no está instalado).
+- GUI y calidad subjetiva.
+
+---
+
+## Fase 7.2 — SDK nuevo ✅ (solo medición)
+
+- `~/sdks/renpy-8.5.3-sdk`: **Ren'Py 8.5.3.26051504**, posterior al motor
+  de A (8.5.2.26010301); `/opt/renpy-sdk` sigue intacto en 8.4.1.
+- A full con 8.4.1: 12 unidades `string`, 2 warnings, 1.899 s, código 0.
+- A scripts con 8.5.3: 12 unidades `string`, 1 warning, 2.559 s, código 0.
+- A full con 8.5.3: 12 unidades `string`, 1 warning, 1.660 s, código 0.
+- B scripts con 8.5.3: 0 unidades, código 1, 0.645 s, mismo
+  `ModuleNotFoundError: No module named 'saga'`.
+- A sigue siendo solo `renpy/common`; no hay contenido real ni unidades
+  suficientes para `real_stats`/Argos.
+- Hashes A/B idénticos a la Fase 7.
+
+### No probado
+
+- Contenido real de A/B; el SDK no lo extrae.
+- `real_stats`/Argos sobre contenido real (no hay unidades reales).
+- Inyección de B (sin unidades) y traducción completa con Argos.
+- Memoria máxima (`/usr/bin/time` no está instalado).
+
+---
+
+## Fase 7.3 — Aviso de extracción parcial ✅
+
+- `archives.py` detecta `.rpa` + unidades solo de `renpy/common` (o sin
+  origen `game/`) y `extractor.py` añade el aviso en español.
+- Tests: con `.rpa`/common → aviso; con `.rpa` y script del juego → sin aviso;
+  sin `.rpa`/common → sin aviso.
+- A real: extract código 0, 12 unidades, 3 warnings, 1.894 s; hashes A/B
+  idénticos.
+- `pytest -q -ra`: **264 passed, 1 skipped** (benchmark).
+- `git diff --stat -- src`: solo `archives.py` y `extractor.py`.
+
+### No probado
+
+- El aviso con otros formatos de archivo o juegos distintos de A.
+- Extracción del contenido real de `.rpa`; sigue fuera del MVP.
+- `real_stats`/Argos sobre contenido real; no hay unidades del juego.
+- Memoria máxima (`/usr/bin/time` no está instalado) y calidad subjetiva.

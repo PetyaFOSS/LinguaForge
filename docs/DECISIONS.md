@@ -19,6 +19,10 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 5b — Apertium y LibreTranslate](#fase-5b--proveedores-apertium-y-libretranslate)
 - [Fase 5c — Cloud y cierre de Fase 5](#fase-5c--proveedor-cloud-y-cierre-de-la-fase-5)
 - [Fase 6 — Documentación y cierre](#fase-6--documentación-y-cierre-del-mvp)
+- [Fase 7 — Juegos reales](#fase-7--juegos-reales)
+- [Fase 7.1 — Diagnóstico](#fase-71--diagnóstico)
+- [Fase 7.2 — SDK nuevo](#fase-72--sdk-nuevo)
+- [Fase 7.3 — Aviso de extracción parcial](#fase-73--aviso-de-extracción-parcial)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -1129,3 +1133,269 @@ apariciones de la clave: 0
 | CLI review | `review export` escribe a stdout. | La especificación no fija un archivo de destino; permite redirección shell. |
 | Entorno | Sistema con Python 3.14; venv de pruebas con 3.12. | `requires-python` es `>=3.11,<3.14`; 3.14 queda fuera. |
 | Windows | No probado. | No hay máquina Windows disponible; el código usa `pathlib` y listas de argumentos. |
+
+## Fase 7 — Juegos reales
+
+Medición de solo lectura sobre dos juegos; no se modificó `src/` ni `tests/`.
+Los proyectos están fuera del repo, en `~/proyectos/prueba_juegoA` y
+`~/proyectos/prueba_juegoB`.
+
+### Reconocimiento
+
+| dato | Juego A | Juego B |
+|---|---:|---:|
+| `detect` | `renpy 0.60` (código 0) | `renpy 0.60` (código 0) |
+| `.rpy` / `.rpyc` / `.rpa` / `.rpym` en `game/` sin `tl/` | 0 / 0 / 1 / 0 | 0 / 0 / 5 / 0 |
+| tamaño del juego | 1.1 GB | 1.5 GB |
+| motor del juego vs SDK 8.4.1.25072401 | 8.5.2.26010301 (más nuevo) | desconocido; `game/cache/build_info.json` indica 21.0.0-wip.8194 |
+| espacio libre en `~` | 1.6 TB | 1.6 TB |
+
+Hashes previos (SHA-256 por archivo y agregado del manifiesto):
+
+| juego | archivos | bytes | tiempo | agregado |
+|---|---:|---:|---:|---|
+| A | 1 402 | 1 081 685 627 | 0.51 s | `e6d6a14842b8daf671bc9ad1f3afd2c4ca0a0c50463c58a070cc56d06909c3a5` |
+| B | 1 149 | 1 508 719 179 | 0.74 s | `87b8a8ff4fd44f926e72af1e5ff06118d66c995759213dd3f99c437708ba2c08` |
+
+Los hashes posteriores coincidieron exactamente con estos dos agregados.
+
+### Extracción
+
+| juego | unidades | kind | warnings | tiempo | código | workspace |
+|---|---:|---|---|---:|---:|---:|
+| A | 12 | string=12, dialogue=0 | 2: fuente y SDK más viejo | 2.765 s | 0 | 1.8 MB |
+| B | 0 | — | — | 0.851 s | 1 | 7.4 MB |
+
+A generó únicamente `common.rpy` y las 12 unidades tienen origen
+`renpy/common/...`; no se extrajo contenido de `archive.rpa`. No apareció el
+aviso de `.rpa` porque el SDK sí generó un archivo de traducción (`common.rpy`).
+
+B falló al cargar el juego. Últimas líneas relevantes del log del SDK (sin
+texto de diálogo):
+
+```
+File "game/src/+config.rpy", line 1, in <module>
+File "game/src/+config.rpy", line 2, in _execute_python_hide
+ModuleNotFoundError: No module named 'saga'
+```
+
+### Estadísticas de placeholders
+
+| métrica | A | B |
+|---|---:|---:|
+| unidades | 12 | 0 |
+| con placeholder | 3/12 (25.0 %) | — |
+| con tokens adyacentes | 0/12 (0.0 %) | — |
+| `{etiqueta}` / `[interpolación]` / `%formato` | 1 / 3 / 0 | — |
+| escapes `{{` / `[[` / `%%` / `\n` | 0 / 0 / 0 / 0 | — |
+| top etiquetas | `/color=1` | — |
+| top interpolaciones | `identifier=1`, `tl.filename=1`, `tl.linenumber=1` | — |
+| longitud (min/mediana/p95/max) | 4 / 22 / 42 / 52 | — |
+| source con `*` | 0/12 | — |
+| con speaker / speakers distintos | 0/12 (0.0 %) / 0 | — |
+
+### Traducción
+
+- A `translate --chain glossary,tm,manual --offline`: **0 targets**, 0.052 s;
+  no hubo coincidencias de glosario/TM sobre las 12 unidades.
+- Muestra Argos de A: disponibles 3 con placeholder y 9 sin; muestra 12/12
+  (semilla 42). **0 ERROR, 0 residuos, 0 respaldos**; 1.94 s, 6.19 unidades/s.
+  Estimación lineal para las 12 unidades: 1.94 s.
+- B no se tradujo: no hay unidades extraídas.
+- No se ejecutó la traducción completa con Argos: no hubo confirmación en el
+  chat (la estimación de A sería pequeña, pero B no tiene datos).
+
+### Inyección y lint
+
+- A `inject --dry-run`: **1 archivo** (`common.rpy`).
+- A sobre una copia temporal `build_game_copy` (scripts): 1 archivo escrito,
+  `game/tl/spanish/` existe y `renpy.sh <copia> lint` devuelve **0**.
+  El original no cambió (hash igual).
+- B no se inyectó: no hay unidades ni `tl_generated`.
+- No se abrió ninguna interfaz gráfica.
+
+### Hallazgos clasificados
+
+1. **Bug del proyecto (aviso de archivos `.rpa`, gravedad media):** con A, el
+   SDK solo generó `common.rpy`, no extrajo el contenido del juego, y
+   `warnings_for_archives()` no avisó porque vio un `.rpy` generado. Pasos:
+   `linguaforge extract` sobre A; las 12 unidades son `renpy/common/...` y no
+   aparece el aviso de `.rpa`. No se corrige en esta fase.
+2. **Problema del juego/SDK (gravedad alta para B):** el SDK 8.4.1 no puede
+   cargar el juego B; el log muestra `ModuleNotFoundError: No module named
+   'saga'` en `game/src/+config.rpy`. Es independiente del pipeline de
+   LinguaForge; no se intentó un parche.
+3. **Problema del juego/SDK (A):** el motor 8.5.2 es más nuevo que el SDK
+   8.4.1; puede explicar que no se extraiga el contenido del `.rpa`. Se emitió
+   el aviso de versión.
+4. **Dato nuevo:** A solo aporta 12 cadenas de interfaz comunes; el análisis de
+   placeholders no representa el texto del juego. No se observaron tokens
+   raros adicionales en esas 12 cadenas.
+5. **Dato nuevo:** no hubo unidades con `*`, por lo que el ajuste de Apertium
+   no se ejercitó con texto real; solo con dobles.
+6. **Rendimiento:** 12 unidades no permiten medir TM/checkpoint a escala.
+   `/usr/bin/time -v` no está instalado; no se obtuvo memoria máxima.
+7. **Inyección:** A pasa lint con el `common.rpy` generado; no hay evidencia de
+   lint con contenido real del juego.
+
+## Fase 7.1 — diagnóstico
+
+Solo medición; no se modificó `src/` ni `tests/`. Los juegos originales no
+cambiaron (hashes A/B idénticos a los de la Fase 7).
+
+### Juego B con `copy_mode = "full"`
+
+- Proyecto: `~/proyectos/prueba_juegoB_full`.
+- `df -h ~`: 1.6 TB libres antes de la copia (suficiente para 1.5 GB).
+- `extract` con `copy_mode="full"`: **código 1**, **0 unidades**, sin `kind`,
+  0 warnings, **0.686 s**, `workspace/` 9.2 MB.
+- Error final del log del SDK:
+
+  ```
+  ModuleNotFoundError: No module named 'saga'
+  ```
+
+- El error es el mismo que en la Fase 7; `full` no lo cambia.
+- En el `game/` original no existe físicamente `game/src/`; el único
+  directorio de primer nivel es `cache/` y hay **0 archivos `.py`**. El
+  contenido fuente está dentro de los `.rpa`.
+- El único SDK del sistema es `/opt/renpy-sdk`
+  (`pacman`: `renpy-sdk-bin 8.4.1.25072401-1`); no hay otra versión instalada.
+
+### Juego A: cabecera e índice del `.rpa`
+
+Lectura de solo lectura. La cabecera es:
+
+```
+RPA-3.0 00000000393ddf98 42424242
+```
+
+- Formato: **RPA-3.0**
+- Offset del índice: `0x393ddf98` = 960 356 248.
+- El índice se inspeccionó con `pickletools.genops` sobre los bytes
+  descomprimidos, sin deserializar el pickle (no se ejecutó código del
+  archivo). Índice descomprimido: 512 146 bytes, 7 516 rutas candidatas.
+- Entradas por extensión:
+
+| extensión | entradas |
+|---|---:|
+| `.webp` | 4 034 |
+| `.rpyc` | 1 490 |
+| `.rpy` | 1 453 |
+| `.webm` | 220 |
+| `.png` | 200 |
+| `.mp3` | 76 |
+| `.ogg` | 13 |
+| `.wav` | 12 |
+| `.ttf` | 4 |
+| `.rpyb` | 3 |
+| `.txt` | 2 |
+| `.otf` | 2 |
+| `.jpg` | 2 |
+| `.rar` | 2 |
+| `.psd` | 1 |
+| `.rpym` | 1 |
+| `.rpymc` | 1 |
+| **total** | **7 516** |
+
+### Hallazgos clasificados
+
+1. **Problema del juego/SDK (B):** `saga` no existe como paquete/directorio
+   físico en `game/src/` (no hay `game/src/` ni `.py`), y el SDK 8.4.1 falla
+   al cargar `game/src/+config.rpy`. `copy_mode="full"` no cambia el error.
+2. **Dato nuevo (B):** el código fuente está dentro de los `.rpa`; no hay una
+   carpeta `game/src/` que inspeccionar.
+3. **Problema del juego/SDK / limitación conocida (A):** el RPA-3.0 contiene
+   1 453 `.rpy` y 1 490 `.rpyc`, pero el SDK 8.4.1 solo produjo las 12 cadenas
+   de `renpy/common`. El archivo es legible; la causa probable es la diferencia
+   motor 8.5.2 / SDK 8.4.1 o el formato interno del juego.
+4. **Bug del proyecto (A, ya reportado en Fase 7):** el aviso de `.rpa` no
+   aparece cuando el SDK genera solo `common.rpy`. No se corrigió.
+5. **Dato nuevo:** no hay otro SDK instalado que permita probar A con 8.5.2.
+6. **Rendimiento:** con 12 unidades no se puede medir TM/checkpoint a escala;
+   `/usr/bin/time -v` no está instalado, así que no se midió memoria máxima.
+
+## Fase 7.2 — SDK nuevo
+
+### Verificación del SDK
+
+- `~/sdks/` contiene `renpy-8.5.3-sdk`.
+- `renpy.sh --version`: **Ren'Py 8.5.3.26051504**.
+- El motor de A es **8.5.2.26010301**: el SDK nuevo es **posterior**.
+- `/opt/renpy-sdk` sigue intacto: **8.4.1.25072401**, mismas marcas de tiempo
+  de `renpy.sh` y `renpy/vc_version.py`.
+- No se instaló ni descargó nada.
+
+### Extracciones
+
+| proyecto | SDK | copy_mode | unidades | kind | warnings | tiempo | código | workspace |
+|---|---|---|---:|---|---:|---:|---:|---:|
+| A full | 8.4.1 | full | 12 | string=12 | 2 (fuente, SDK viejo) | 1.899 s | 0 | 1.9 MB |
+| A scripts | 8.5.3 | scripts | 12 | string=12 | 1 (fuente) | 2.559 s | 0 | 1.8 MB |
+| A full | 8.5.3 | full | 12 | string=12 | 1 (fuente) | 1.660 s | 0 | 1.9 MB |
+| B scripts | 8.5.3 | scripts | 0 | — | 0 | 0.645 s | 1 | 7.4 MB |
+
+- A sigue produciendo solo 12 cadenas, todas con origen `renpy/common`; el
+  modo `full` y el SDK 8.5.3 no cambian el resultado.
+- B falla con la misma última línea: `ModuleNotFoundError: No module named
+  'saga'`. El error no cambia respecto a 8.4.1.
+- No hay unidades reales nuevas; no se ejecutó `real_stats.py` ni la muestra
+  de Argos (no había >12 unidades de contenido real).
+
+### Hashes y clasificación
+
+- Hashes A/B idénticos a la Fase 7:
+  A `e6d6a14842b8daf671bc9ad1f3afd2c4ca0a0c50463c58a070cc56d06909c3a5`,
+  B `87b8a8ff4fd44f926e72af1e5ff06118d66c995759213dd3f99c437708ba2c08`.
+
+1. **Problema del juego/SDK (A):** incluso con SDK 8.5.3 y copia `full`, el
+   SDK solo extrae `renpy/common`; el RPA-3.0 es legible, pero su contenido no
+   aparece en la extracción. No es un problema de symlink ni de versión de SDK
+   únicamente.
+2. **Problema del juego/SDK (B):** sigue faltando el módulo `saga`; SDK 8.5.3
+   no lo resuelve.
+3. **Dato nuevo:** A y B no aportan unidades reales en este entorno; no se
+   pueden medir placeholders ni Argos sobre contenido real.
+4. **Limitación conocida:** el aviso de `.rpa` de A sigue sin dispararse
+   cuando solo se genera `common.rpy` (Fase 7).
+5. **Dato nuevo:** `/opt` no se tocó; el SDK nuevo está separado en `~/sdks`.
+
+No se recomienda ni se aplica ningún cambio de código.
+
+## Fase 7.3 — Aviso de extracción parcial
+
+- Se verificó el formato real de `origin` en
+  `~/proyectos/prueba_juegoA_full/units.json`: por ejemplo
+  `renpy/common/000statements.rpy:28` y, para contenido del juego,
+  `game/<archivo>.rpy:<línea>`.
+- `partial_extraction_warnings(units, game_dir)` en `archives.py`: si hay al
+  menos un `.rpa`, hay unidades y ninguna tiene origen bajo `game/`, devuelve
+  el aviso:
+
+  > Solo se extrajeron cadenas de interfaz del motor; el contenido del juego
+  > puede estar dentro de archivos .rpa que el SDK no pudo cargar. El
+  > desempaquetado queda fuera del MVP.
+
+- `extractor.py` añade ese aviso junto a los demás. No falla y no se muestra
+  si no hay `.rpa` o si alguna unidad tiene origen `game/`.
+- Tests añadidos en `test_renpy_extractor.py`:
+  `.rpa` + solo `common.rpy` → aviso; `.rpa` + `script.rpy` del juego → sin
+  aviso; sin `.rpa` + solo `common.rpy` → sin aviso. Los tests anteriores
+  siguen pasando.
+- `linguaforge extract` sobre `~/proyectos/prueba_juegoA_full` con SDK 8.4.1:
+  código 0, 12 unidades, **3 warnings** (fuente, extracción parcial y SDK
+  anterior al motor), 1.894 s. El texto del aviso parcial es el anterior.
+- Hashes A/B idénticos a la Fase 7:
+  A `e6d6a14842b8daf671bc9ad1f3afd2c4ca0a0c50463c58a070cc56d06909c3a5`,
+  B `87b8a8ff4fd44f926e72af1e5ff06118d66c995759213dd3f99c437708ba2c08`.
+
+### Clasificación
+
+- **Bug del proyecto corregido:** el aviso falso negativo de la Fase 7 ya no
+  ocurre en A cuando solo se extrae `common.rpy` y hay `.rpa`.
+- **Limitación conocida:** el aviso describe el problema, pero el contenido
+  real del `.rpa` sigue sin extraerse con este SDK.
+- **Dato nuevo:** el formato de `origin` es una ruta POSIX relativa con
+  `:línea`; la comprobación usa `game/` y `renpy/common/`.
+
+No se recomienda ni se aplica ningún otro cambio.

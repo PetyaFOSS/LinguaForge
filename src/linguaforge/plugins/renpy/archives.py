@@ -2,7 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
+
+from linguaforge.core.models import TranslationUnit
+
+PARTIAL_EXTRACTION_WARNING = (
+    "Solo se extrajeron cadenas de interfaz del motor; el contenido del juego "
+    "puede estar dentro de archivos .rpa que el SDK no pudo cargar. El "
+    "desempaquetado queda fuera del MVP."
+)
 
 
 def find_archives(game_dir: Path | str) -> list[Path]:
@@ -38,3 +47,21 @@ def warnings_for_archives(
         "El juego usa archivos .rpa y el SDK no generó archivos de traducción; "
         "el contenido empaquetado puede no haberse extraído."
     ]
+
+
+def partial_extraction_warnings(
+    units: Sequence[TranslationUnit],
+    game_dir: Path | str,
+) -> list[str]:
+    """Avisa si hay `.rpa` y no se extrajo ninguna unidad del juego."""
+    if not units or not find_archives(game_dir):
+        return []
+
+    origins = [
+        (unit.origin or "").replace("\\", "/")
+        for unit in units
+    ]
+    has_game_origin = any(origin.startswith("game/") for origin in origins)
+    if has_game_origin:
+        return []
+    return [PARTIAL_EXTRACTION_WARNING]
