@@ -94,7 +94,7 @@ def _write(directory: Path, name: str, source: str) -> Path:
 def test_discover_and_select_engine(tmp_path: Path) -> None:
     _write(tmp_path, "demo_engine.py", ENGINE_SOURCE)
     engines = discover_engine_plugins(tmp_path)
-    assert {engine.id for engine in engines} == {"demo", "other"}
+    assert {"demo", "other"} <= {engine.id for engine in engines}
 
     engine, detected = select_engine(tmp_path, engines)
     assert engine.id == "demo"
@@ -126,5 +126,6 @@ def test_discover_provider_classes(tmp_path: Path) -> None:
 def test_broken_local_plugin_is_reported_and_ignored(tmp_path: Path) -> None:
     _write(tmp_path, "broken.py", "raise RuntimeError('roto')\n")
     warnings: list[str] = []
-    assert discover_engine_plugins(tmp_path, warn=warnings.append) == []
+    engines = discover_engine_plugins(tmp_path, warn=warnings.append)
+    assert all(engine.id != "broken" for engine in engines)
     assert any("broken.py" in warning for warning in warnings)

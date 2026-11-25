@@ -6,11 +6,10 @@ específico de Ren'Py vive en `plugins/renpy/`.
 
 ## Estado
 
-**Fase 0** (esqueleto y modelos), **Fase 1** (núcleo sin motor) y **Fase 2**
-(proveedores offline: glosario, TM, Argos y manual) completadas. Queda un
-fallo conocido de Argos con tokens de placeholder adyacentes; está descrito
-en `docs/PROGRESS.md` y `docs/DECISIONS.md`. Consulta `docs/PROGRESS.md` para
-el detalle y lo pendiente.
+**Fase 0** (esqueleto y modelos), **Fase 1** (núcleo sin motor), **Fase 2**
+(proveedores offline: glosario, TM, Argos y manual) y **Fase 3** (plugin
+Ren'Py: SDK, detector, parser, extractor, injector y golden real)
+completadas. Consulta `docs/PROGRESS.md` para el detalle y lo pendiente.
 
 ## Requisitos
 

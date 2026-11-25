@@ -1,0 +1,160 @@
+"""Parser de archivos de traducción generados por el SDK."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from linguaforge.core.errors import InjectionError
+from linguaforge.plugins.renpy.tl_parser import parse, serialize
+
+GOLDEN = Path(__file__).resolve().parent / "fixtures" / "golden" / "tl_spanish"
+
+
+def _dialogue(source: str, active: str = 'e ""') -> str:
+    return (
+        "# game/script.rpy:1\n"
+        "translate spanish start_test:\n"
+        "\n"
+        f"    # {source}\n"
+        f"    {active}\n"
+    )
+
+
+def test_roundtrip_and_source_escaped_quote() -> None:
+    text = _dialogue(r'e "She said, \"Wait.\""')
+    parsed = parse(text)
+    assert serialize(parsed) == text
+    assert parsed.entries[0].source == r'She said, \"Wait.\"'
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (r'e "She said, \"Wait.\""', r'She said, \"Wait.\"'),
+        (r'e "A \\ backslash."', r'A \\ backslash.'),
+        (r'e "Line one\nLine two."', r'Line one\nLine two.'),
+        (r'e "It\'s fine."', r"It\'s fine."),
+        (r'e "100%% sure."', "100%% sure."),
+        (r'e "Braces {{literal}}."', "Braces {{literal}}."),
+        (r'e "Brackets [[note]]."', "Brackets [[note]]."),
+    ],
+)
+def test_escape_cases_roundtrip_and_source(source: str, expected: str) -> None:
+    text = _dialogue(source)
+    parsed = parse(text)
+    assert serialize(parsed) == text
+    assert len(parsed.entries) == 1
+    assert parsed.entries[0].source == expected
+
+
+def test_triple_quotes_single_line() -> None:
+    text = _dialogue('e """Quoted text."""', 'e """"""')
+    parsed = parse(text)
+    assert serialize(parsed) == text
+    assert parsed.entries[0].source == "Quoted text."
+
+
+def test_triple_quotes_multiline() -> None:
+    text = _dialogue('e """Line one\nLine two"""', 'e """"""')
+    parsed = parse(text)
+    assert serialize(parsed) == text
+    assert parsed.entries[0].source == "Line one\nLine two"
+
+
+def test_strings_duplicate_old_share_target() -> None:
+    text = (
+        "translate spanish strings:\n"
+        "\n"
+        "    # game/script.rpy:2\n"
+        '    old "Same text."\n'
+        '    new ""\n'
+        "\n"
+        "    # game/script.rpy:3\n"
+        '    old "Same text."\n'
+        '    new ""\n'
+    )
+    parsed = parse(text)
+    assert len(parsed.entries) == 2
+    assert parsed.entries[0].unit_id == parsed.entries[1].unit_id
+    parsed.set_target(parsed.entries[0].unit_id, "Texto igual.")
+    changed = serialize(parsed)
+    assert changed.count('new "Texto igual."') == 2
+    assert serialize(parse(changed)) == changed
+
+
+def test_extend_narrator_and_image_attributes() -> None:
+    text = (
+        "# game/script.rpy:1\n"
+        "translate spanish start_test:\n"
+        "\n"
+        '    # "Narration."\n'
+        '    ""\n'
+        "\n"
+        '    # extend " More."\n'
+        '    extend ""\n'
+        "\n"
+        '    # e happy "Hello."\n'
+        '    e happy ""\n'
+    )
+    parsed = parse(text)
+    assert serialize(parsed) == text
+    assert [entry.speaker for entry in parsed.entries] == [None, None, "e"]
+    assert [entry.source for entry in parsed.entries] == [
+        "Narration.",
+        " More.",
+        "Hello.",
+    ]
+
+
+def test_multiple_statements_ids_and_context() -> None:
+    text = (
+        "# game/script.rpy:1\n"
+        "translate spanish start_test:\n"
+        "\n"
+        '    # e "One."\n'
+        '    e ""\n'
+        '    # e "Two."\n'
+        '    e ""\n'
+    )
+    parsed = parse(text)
+    assert serialize(parsed) == text
+    assert [entry.unit_id for entry in parsed.entries] == [
+        "start_test#0",
+        "start_test#1",
+    ]
+    assert parsed.entries[1].context_prev == "One."
+
+
+def test_empty_comments_only_and_no_final_newline() -> None:
+    assert serialize(parse("")) == ""
+    comments = "# game/script.rpy:1\n# only a comment\n"
+    assert serialize(parse(comments)) == comments
+    no_final = _dialogue('e "Hello."').rstrip("\n")
+    parsed = parse(no_final)
+    assert serialize(parsed) == no_final
+
+
+def test_unknown_structure_is_preserved_with_warning() -> None:
+    text = (
+        "translate spanish unknown:\n"
+        '    weird "opaque"\n'
+    )
+    parsed = parse(text)
+    assert serialize(parsed) == text
+    assert parsed.warnings
+
+
+@pytest.mark.parametrize("path", sorted(GOLDEN.glob("*.rpy")), ids=lambda p: p.name)
+def test_golden_files_roundtrip(path: Path) -> None:
+    text = path.read_text(encoding="utf-8")
+    assert serialize(parse(text)) == text
+
+
+def test_serialize_rejects_null_target() -> None:
+    text = _dialogue('e "Hello."')
+    parsed = parse(text)
+    parsed.set_target(parsed.entries[0].unit_id, "\x00")
+    with pytest.raises(InjectionError, match=parsed.entries[0].unit_id):
+        serialize(parsed)

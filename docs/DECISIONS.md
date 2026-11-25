@@ -474,6 +474,140 @@ principal y F (segmentación) como respaldo. C, D y E quedan descartados.
 0 errores, 0 residuos, 0 placeholders perdidos; 2 unidades usaron el
 respaldo (`c20`, `c41`). Mini-corpus Argos de 20 frases: 0 errores.
 
+## Fase 3 — SDK real y plugin Ren'Py
+
+### 3a.1 Verificación real del SDK
+
+- SDK localizado en `/opt/renpy-sdk` (también disponible como `/usr/bin/renpy`).
+- `renpy.sh --version`:
+
+  ```
+  Ren'Py 8.4.1.25072401
+  ```
+
+- `renpy.sh --help` incluye, entre otros, los comandos `lint`, `translate`,
+  `compile`, `extract_strings`, `dialogue`, `merge_strings` y `test`.
+  Salida literal (recortada):
+
+  ```
+  Available commands are: add_from, android_build, compile, dialogue,
+  director, distribute, extract_strings, generate_gui,
+  get_projects_directory, gui_images, ios_create, ios_populate, lint,
+  merge_strings, quit, rmpersistent, run, set_project,
+  set_projects_directory, test, translate, update, update_old_game,
+  web_build.
+  ```
+
+- `renpy.sh <juego> translate --help` confirma las opciones reales:
+  `--rot13`, `--piglatin`, `--empty`, `--count`, `--min-priority`,
+  `--max-priority`, `--strings-only`, `--common-only`, `--no-todo` y
+  `--string`. Salida literal (recortada):
+
+  ```
+  --rot13               Apply rot13 while generating translations.
+  --piglatin            Apply pig latin while generating translations.
+  --empty               Produce empty strings while generating translations.
+  --count               Instead of generating files, print a count of missing
+                        translations.
+  --strings-only        Only translate strings (not dialogue).
+  --common-only         Only translate string from the common code.
+  --no-todo             Do not include the TODO flag.
+  --string STRING       Translate a single string.
+  ```
+- Ejecución sin pantalla: `SDL_VIDEODRIVER=dummy` y
+  `SDL_AUDIODRIVER=dummy` funcionan tanto para `translate` como para `lint`
+  (código de salida 0 en ambos).
+- El motor del juego real es `8.5.2.26010301`; el SDK es
+  `8.4.1.25072401`, así que se añade el warning de SDK más antiguo.
+- La versión del motor se lee sin ejecutarlo de `renpy/vc_version.py`
+  (o, como respaldo, de una asignación `version = '...'` en
+  `renpy/__init__.py`).
+
+### Golden real
+
+- Generado ejecutando el SDK sobre una copia temporal del fixture, nunca a
+  mano:
+
+  ```
+  rm -rf /tmp/opencode/golden_build
+  cp -a tests/fixtures/renpy_sample_game /tmp/opencode/golden_build
+  SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
+    /opt/renpy-sdk/renpy.sh /tmp/opencode/golden_build translate spanish --empty
+  ```
+
+- Producidos `script.rpy`, `common.rpy`, `options.rpy` y `screens.rpy` en
+  `tests/fixtures/golden/tl_spanish/`.
+- La opción usada fue `--empty`. El SDK escribe BOM UTF-8; se conserva para
+  que el parser pueda hacer round-trip byte a byte. Esto se aparta de la
+  indicación genérica de "UTF-8 sin BOM", pero es necesario para tratar
+  exactamente lo que genera el SDK real.
+- El fixture original pasa `lint` (13 bloques de diálogo, 1 menú, 2 imágenes,
+  1 pantalla).
+
+### Copia de trabajo
+
+- Modo `scripts`: copia `.rpy`, `.rpyc`, `.rpym`, `.rpymc`, `.rpa` y el `tl/`
+  existente; omite imágenes y otros recursos.
+- Modo `full`: copia todo el contenido de `game/`.
+- Los archivos regulares con tamaño >= `link_threshold` se enlazan con
+  `os.symlink`; si falla, se copian. Los directorios nunca se enlazan.
+- Verificado con hashes de árbol: el original no cambia y un `.rpa` grande
+  queda como symlink en la copia.
+
+### Parser
+
+- Tokenizador por posiciones absolutas; no usa regex para extraer el contenido
+  de los literales. Preserva BOM, comentarios, líneas vacías, indentación,
+  saltos finales y estructuras desconocidas.
+- Diálogo: `translate <idioma> <label>:` con comentario de fuente y línea
+  activa; IDs `label#n`; `extend` y narrador tienen `speaker=None`; las
+  atribuciones de imagen usan el primer identificador (`e happy` → `e`).
+- Cadenas: `old`/`new`; IDs `strings#<sha1(old)[:10]>`; los duplicados dentro
+  del mismo archivo comparten target.
+- Los literales se guardan en crudo (sin decodificar escapes); los targets se
+  escriben con comillas dobles y se escapan `\`, `"`, `\r` y `\n`.
+- Un target con NUL o con Unicode no codificable en UTF-8 lanza
+  `InjectionError` con el id y no se escribe nada.
+- Las estructuras no reconocidas se conservan y generan warning.
+- El golden completo (334 entradas únicas) hace round-trip byte a byte.
+
+### Extractor e injector
+
+- `extract` ejecuta `translate <idioma> --empty` con entorno SDL dummy,
+  copia `tl/<idioma>` a `workspace/tl_generated/<idioma>/`, parsea los `.rpy`
+  y genera `TranslationUnit` con `speaker`, `context_prev` y `origin`.
+- Avisos: `.rpa` sin salida, SDK más antiguo que el motor y el aviso de
+  fuentes (`Verifica que la fuente ...`).
+- `inject` escribe primero en `workspace/tl_out/<idioma>/`; solo publica en
+  `game/tl/<idioma>/` tras serializar todo. Respaldo
+  `tl/<idioma>.bak-YYYYmmdd-HHMMSS/` salvo `overwrite`.
+- `dry_run` no escribe en el juego. `set_default_language` añade
+  `zz_linguaforge_lang.rpy` con `define config.default_language = "<idioma>"`
+  y `lint` lo acepta.
+- Error de serialización: no se toca el juego.
+- La publicación usa un directorio temporal y restaura el respaldo si falla
+  el renombrado final.
+
+### Plugin y registro
+
+- `RenpyPlugin` (`id="renpy"`, `api_version=1`) delega detector, extractor e
+  injector; `validate_environment` informa de SDK ausente o más antiguo.
+- Entry point en `pyproject.toml`:
+  `linguaforge.engines` → `renpy = "linguaforge.plugins.renpy:RenpyPlugin"`.
+- Tras `pip install -e ".[dev]"`, `plugin_loader` descubre el plugin y elige
+  `renpy` con 0.95 sobre el fixture.
+
+### Resultado real
+
+- `pytest -q -ra` con `RENPY_SDK` y `LINGUAFORGE_TEST_GAME`:
+  **186 passed, 0 failed, 0 skipped**.
+- Juego real (solo lectura): 12 unidades, 25.0 % con placeholder, 0.0 %
+  adyacentes, 0 errores; hashes del juego idénticos antes/después y sin
+  `game/tl/` nuevo. Tiempo de `extract`: 2.75 s.
+- Evaluación 3c: 12 unidades extraídas, 3 con placeholder; muestra 3/3
+  (0 adyacentes, 3 separadas); 0 ERROR, 0 residuos, 0 respaldos; cadena 1.86 s.
+- No se imprime texto del juego real en tests, docs ni logs.
+
 
 
 

@@ -1,0 +1,104 @@
+"""SDK: localización, versión, ejecución y versión del motor."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from linguaforge.core.errors import LinguaForgeError, SdkNotFoundError
+from linguaforge.plugins.renpy import sdk
+
+
+def _make_sdk(root: Path, body: str = "echo \"Ren'Py 8.4.1.25072401\"") -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    launcher = root / "renpy.sh"
+    launcher.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+    launcher.chmod(0o755)
+    return root
+
+
+def test_locate_sdk_cli_wins(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cli = _make_sdk(tmp_path / "cli")
+    config = _make_sdk(tmp_path / "config")
+    env = _make_sdk(tmp_path / "env")
+    path_sdk = _make_sdk(tmp_path / "path")
+    config_file = tmp_path / "linguaforge.toml"
+    config_file.write_text(
+        f'[engine.renpy]\nsdk_path = "{config}"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("RENPY_SDK", str(env))
+    monkeypatch.setattr(sdk.shutil, "which", lambda name: str(path_sdk / "renpy.sh"))
+
+    assert sdk.locate_sdk(cli_path=cli, config_path=config_file) == cli
+    assert sdk.locate_sdk(config_path=config_file) == config
+    assert sdk.locate_sdk() == env
+
+
+def test_locate_sdk_path_and_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path_sdk = _make_sdk(tmp_path / "path")
+    monkeypatch.delenv("RENPY_SDK", raising=False)
+    monkeypatch.setattr(sdk.shutil, "which", lambda name: str(path_sdk / "renpy.sh"))
+    assert sdk.locate_sdk() == path_sdk
+
+    monkeypatch.setattr(sdk.shutil, "which", lambda name: None)
+    with pytest.raises(SdkNotFoundError) as error:
+        sdk.locate_sdk(cli_path=tmp_path / "nope")
+    assert str(error.value) == sdk.SDK_NOT_FOUND_MESSAGE
+    assert error.value.exit_code == 3
+
+
+def test_get_version(tmp_path: Path) -> None:
+    sdk_dir = _make_sdk(tmp_path / "sdk")
+    assert sdk.get_version(sdk_dir) == (8, 4, 1, 25072401)
+
+
+def test_run_timeout(tmp_path: Path) -> None:
+    sdk_dir = _make_sdk(tmp_path / "sdk", body="sleep 2")
+    with pytest.raises(LinguaForgeError, match="timeout"):
+        sdk.run(sdk_dir, tmp_path, ["lint"], timeout=0.1)
+
+
+def test_run_with_spaces_in_path(tmp_path: Path) -> None:
+    sdk_dir = _make_sdk(tmp_path / "sdk con espacio", body='printf "%s\\n" "$@"')
+    basedir = tmp_path / "juego con espacio"
+    basedir.mkdir()
+    completed = sdk.run(sdk_dir, basedir, ["lint"], timeout=30)
+    assert str(basedir) in completed.stdout
+
+
+def test_run_uses_list_and_shell_false(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sdk_dir = _make_sdk(tmp_path / "sdk")
+    captured: dict[str, object] = {}
+
+    def fake_run(command, **kwargs):
+        captured["command"] = command
+        captured["kwargs"] = kwargs
+        return subprocess.CompletedProcess(command, 0, "ok", "")
+
+    monkeypatch.setattr(sdk.subprocess, "run", fake_run)
+    sdk.run(sdk_dir, tmp_path, ["translate", "spanish"], timeout=12)
+
+    command = captured["command"]
+    kwargs = captured["kwargs"]
+    assert isinstance(command, list)
+    assert command[0].endswith("renpy.sh")
+    assert kwargs["shell"] is False
+    assert kwargs["timeout"] == 12
+
+
+def test_detect_game_engine_version(tmp_path: Path) -> None:
+    game = tmp_path / "juego"
+    renpy_dir = game / "renpy"
+    renpy_dir.mkdir(parents=True)
+    (renpy_dir / "vc_version.py").write_text(
+        "version = '8.5.2.26010301'\n",
+        encoding="utf-8",
+    )
+    assert sdk.detect_game_engine_version(game) == (8, 5, 2, 26010301)
+    assert sdk.detect_game_engine_version(tmp_path / "nada") is None

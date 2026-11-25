@@ -253,3 +253,60 @@ FAILED tests/test_chain_offline.py::test_argos_through_chain_keeps_placeholders
 - **Fase 4**: CLI, pipeline completo, `units.json`, E2E y benchmark.
 - **Fase 5**: Apertium, Ollama, LibreTranslate, cloud.
 - **Fase 6**: README completo y documentación final.
+
+---
+
+## Fase 3 — Plugin Ren'Py ✅
+
+### Hecho
+
+- `sdk.py`: localización por CLI/TOML/`RENPY_SDK`/PATH, versión, ejecución con
+  lista de argumentos y `shell=False`, timeout y versión del motor del juego.
+- `detector.py`: 0.95 con `.rpy`/`.rpyc`, 0.6 solo con `.rpa`, 0.0 en el resto;
+  detalles con conteos y versión del motor.
+- `archives.py`, `workspace.py` (modos `scripts`/`full`, symlinks para
+  archivos grandes, nunca directorios).
+- `tl_parser.py`: tokenizador por posiciones absolutas, round-trip byte a byte,
+  diálogo, cadenas, duplicados, escapes, comillas triples, estructuras opacas
+  con warning.
+- `extractor.py`, `injector.py`: extracción real, avisos, respaldo,
+  publicación casi atómica, `dry_run` y `set_default_language`.
+- `RenpyPlugin` y entry point `linguaforge.engines`.
+- Fixture propio (`script.rpy`, `options.rpy`, `screens.rpy`), validado con
+  `lint`, y golden real generado con el SDK 8.4.1.25072401.
+- Tests: detector, SDK, workspace, parser, extractor, injector, plugin,
+  integración con SDK real y juego real opcional.
+
+### Resultado real
+
+```
+........................................................................ [ 38%]
+........................................................................ [ 77%]
+..........................................                               [100%]
+186 passed in 9.64s
+```
+
+- **186 passed, 0 failed, 0 skipped** con `RENPY_SDK` y
+  `LINGUAFORGE_TEST_GAME` definidas.
+- Golden: 4 archivos, 334 unidades únicas; round-trip byte a byte.
+- Juego real: 12 unidades, 25.0 % con placeholder, 0.0 % adyacentes;
+  hash del juego idéntico antes/después, sin `game/tl/` nuevo; `extract`
+  2.75 s.
+- 3c: 12 unidades extraídas, 3 con placeholder; muestra 3/3; 0 ERROR,
+  0 residuos, 0 respaldos; cadena 1.86 s.
+
+### Lo que no se probó
+
+- **Windows**.
+- **Otras versiones del SDK** distintas de 8.4.1.25072401.
+- **Otros juegos**; el juego real de prueba solo contiene `archive.rpa`, no
+  `.rpy`, y aporta 12 unidades.
+- **Desempaquetado de `.rpa`**: fuera del MVP.
+- **CLI completa y pipeline E2E**: Fase 4.
+- **Benchmark**: Fase 4.
+
+### Pendiente
+
+- **Fase 4**: CLI, pipeline completo, `units.json`, E2E y benchmark.
+- **Fase 5**: Apertium, Ollama, LibreTranslate, cloud.
+- **Fase 6**: README completo y documentación final.

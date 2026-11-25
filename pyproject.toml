@@ -35,6 +35,9 @@ ollama = []
 cloud = []
 dev = ["pytest>=8"]
 
+[project.entry-points."linguaforge.engines"]
+renpy = "linguaforge.plugins.renpy:RenpyPlugin"
+
 [tool.hatch.version]
 path = "src/linguaforge/__init__.py"
 

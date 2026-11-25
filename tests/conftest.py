@@ -6,6 +6,7 @@ trabaja siempre sobre una copia en `tmp_path`.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 from pathlib import Path
@@ -142,3 +143,20 @@ def sdk_path() -> Path:
     if found is None:
         pytest.skip("sdk: no se localizó el SDK de Ren'Py")
     return found
+
+
+def hash_tree(path: Path | str) -> dict[str, str]:
+    """Devuelve SHA-256 por archivo relativo a `path`."""
+    root = Path(path)
+    hashes: dict[str, str] = {}
+    for candidate in sorted(root.rglob("*")):
+        if candidate.is_file():
+            digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
+            hashes[str(candidate.relative_to(root))] = digest
+    return hashes
+
+
+@pytest.fixture(name="hash_tree")
+def hash_tree_fixture():
+    """Expone `hash_tree` como fixture/helper para los tests."""
+    return hash_tree
