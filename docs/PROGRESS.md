@@ -1122,3 +1122,26 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - Flujo completo sobre DEEP_VAULT real (solo índice leído: 7 516 entradas).
 - OPUS-MT big.
 - GUI real completa.
+
+---
+
+## Fase 10.3 — Deduplicación de strings en el inyector ✅
+
+- Reproducido el error de Ren'Py con el mismo `old` en `a.rpy` y `b.rpy`:
+  `A translation for "..." already exists`.
+- El inyector separa diálogo/strings; elimina los bloques `strings:` de los
+  archivos de origen y crea `zz_linguaforge_strings.rpy` con pares únicos
+  (mayor confianza; empate: primera).
+- Archivo consolidado UTF-8 sin BOM; `old` crudo y `new` escapado.
+- Test unitario: 3 strings (2 iguales + 1 distinto) → 2 pares únicos; sin
+  strings en los archivos de diálogo.
+- Integración con SDK real: `lint` sin `already exists`, código 0; 13
+  diálogos, 1 menú, 2 imágenes y 1 pantalla.
+- Flujo RPA actualizado a 5 archivos inyectados (4 + `zz`).
+- `pytest -q -ra`: **314 passed, 2 skipped**; OPUS-MT en verde.
+- No se tocaron `providers/` ni `core/translation_memory.py`.
+
+### No probado
+
+- El juego comercial DEEP_VAULT completo con este cambio (solo el fixture).
+- GUI real completa.

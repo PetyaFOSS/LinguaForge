@@ -35,6 +35,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 10.0c — Corrección del motor en zenity](#fase-100c--corrección-del-motor-en-zenity)
 - [Fase 10.1 — Proveedor OPUS-MT](#fase-101--proveedor-opus-mt)
 - [Fase 10.2 — Soporte para .rpa](#fase-102--soporte-para-rpa)
+- [Fase 10.3 — Deduplicación de strings en el inyector](#fase-103--deduplicación-de-strings-en-el-inyector)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -2577,3 +2578,75 @@ No se recomienda ni se aplica ningún otro cambio de código.
 - Flujo completo sobre DEEP_VAULT real (solo se leyó su índice).
 - Modelo OPUS-MT big.
 - GUI real completa.
+
+## Fase 10.3 — Deduplicación de strings en el inyector
+
+### Reproducción
+
+- Fixture propio con `old "Duplicate interface line."` en `a.rpy` y `b.rpy`
+  (dos archivos de traducción). El inyector anterior escribía el mismo par en
+  ambos archivos.
+- `renpy.sh lint` mostraba:
+
+  ```
+  Exception: A translation for "Duplicate interface line." already exists at
+  game/tl/spanish/a.rpy:4.
+  ```
+
+  El código de `lint` puede ser 0, pero el motor rechaza la traducción
+  duplicada; el juego no puede cargar correctamente.
+
+### Restricción de Ren'Py y solución
+
+- Ren'Py mantiene un mapa global de `old` de strings: el mismo `old` no puede
+  aparecer en dos archivos `tl/<idioma>/` distintos.
+- El inyector ahora separa las unidades por `kind`:
+  - `dialogue`: se aplican en sus archivos como antes.
+  - `string`: no se escriben en sus archivos de origen. `_strip_strings_blocks`
+    elimina todos los bloques `translate <idioma> strings:` de cada archivo
+    generado, conservando los bloques de diálogo.
+- Se crea un único `zz_linguaforge_strings.rpy` con un solo bloque
+  `translate spanish strings:` y los pares `old`/`new` únicos. Si hay
+  duplicados se elige la traducción de mayor `confidence` (empate: la primera).
+- El archivo consolidado se escribe en UTF-8 **sin BOM**; el `old` conserva el
+  contenido crudo del `old` generado y el `new` se escapa con comillas,
+  barras y saltos de línea.
+- El `inject` reporta ahora los archivos de diálogo (vacíos si solo tenían
+  strings) más `zz_linguaforge_strings.rpy`; el flujo RPA inyecta 5 archivos en
+  lugar de 4.
+
+### Tests
+
+- Unitario: 3 strings (dos iguales y uno diferente) → un solo bloque con **2
+  pares únicos**; `Igual B` (mayor confianza) gana sobre `Igual A`; los
+  archivos de diálogo no contienen `translate spanish strings:`; el archivo
+  consolidado no tiene BOM.
+- Integración con SDK real: se inyecta el fixture con `a.rpy`/`b.rpy`
+  duplicados y se ejecuta `renpy.sh lint`; ya no aparece
+  `already exists`. `lint` termina con código 0 y el resumen del juego.
+- `pytest -q -ra`: **314 passed, 2 skipped**. Los tests de OPUS-MT siguen en
+  verde. Skips: SDK real sin `LINGUAFORGE_TEST_GAME` y benchmark.
+- No se tocaron `providers/` ni `core/translation_memory.py`.
+
+### Log antes/después
+
+Antes (inyector anterior):
+
+```
+written ['a.rpy', 'b.rpy']
+Exception: A translation for "Duplicate interface line." already exists at
+game/tl/spanish/a.rpy:4.
+```
+
+Después (inyector corregido):
+
+```
+written ['a.rpy', 'b.rpy', 'zz_linguaforge_strings.rpy']
+a.rpy: 0 bytes; b.rpy: 0 bytes
+zz_linguaforge_strings.rpy:
+  translate spanish strings:
+      old "Duplicate interface line."
+      new "Línea duplicada."
+lint_exit 0 · already_exists_count 0
+The game contains 13 dialogue blocks, 1 menus, 2 images, and 1 screens.
+```

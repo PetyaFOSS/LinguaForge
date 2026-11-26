@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -13,6 +15,7 @@ from linguaforge.plugins.renpy.injector import inject
 from linguaforge.plugins.renpy.tl_parser import parse
 
 GOLDEN = Path(__file__).resolve().parent / "fixtures" / "golden" / "tl_spanish"
+SAMPLE = Path(__file__).resolve().parent / "fixtures" / "renpy_sample_game"
 
 
 def _workspace(tmp_path: Path) -> Path:
@@ -192,3 +195,153 @@ def test_set_default_language(tmp_path: Path) -> None:
     assert 'config.default_language = "spanish"' in config.read_text(
         encoding="utf-8"
     )
+
+
+def _duplicate_workspace(
+    tmp_path: Path, *, with_dialogue: bool = False
+) -> tuple[Path, list[TranslationUnit]]:
+    workspace = tmp_path / "work"
+    generated = workspace / "tl_generated" / "spanish"
+    generated.mkdir(parents=True)
+    dialogue = ""
+    if with_dialogue:
+        dialogue = (
+            "translate spanish start:\n"
+            "\n"
+            '    # e "Hello"\n'
+            '    e ""\n'
+            "\n"
+        )
+    strings = (
+        "translate spanish strings:\n"
+        "\n"
+        '    old "Same"\n'
+        '    new ""\n'
+        "\n"
+        '    old "Other"\n'
+        '    new ""\n'
+    )
+    (generated / "a.rpy").write_text(dialogue + strings, encoding="utf-8")
+    (generated / "b.rpy").write_text(strings, encoding="utf-8")
+    units = [
+        TranslationUnit(
+            id="strings#same-a",
+            source="Same",
+            target="Igual A",
+            status=UnitStatus.MT,
+            kind="string",
+            confidence=0.5,
+        ),
+        TranslationUnit(
+            id="strings#same-b",
+            source="Same",
+            target="Igual B",
+            status=UnitStatus.MT,
+            kind="string",
+            confidence=0.8,
+        ),
+        TranslationUnit(
+            id="strings#other",
+            source="Other",
+            target="Otro",
+            status=UnitStatus.MT,
+            kind="string",
+            confidence=0.5,
+        ),
+    ]
+    if with_dialogue:
+        units.insert(
+            0,
+            TranslationUnit(
+                id="start#0",
+                source="Hello",
+                target="Hola",
+                status=UnitStatus.MT,
+                kind="dialogue",
+            ),
+        )
+    return workspace, units
+
+
+def test_strings_consolidated_and_deduplicated(tmp_path: Path) -> None:
+    workspace, units = _duplicate_workspace(tmp_path, with_dialogue=True)
+    game = _game(tmp_path)
+    inject(game, units, workspace, {"overwrite": True})
+    tl = game / "game" / "tl" / "spanish"
+    a_text = (tl / "a.rpy").read_text(encoding="utf-8")
+    b_text = (tl / "b.rpy").read_text(encoding="utf-8")
+    zz_bytes = (tl / "zz_linguaforge_strings.rpy").read_bytes()
+    zz = zz_bytes.decode("utf-8")
+    assert "translate spanish start:" in a_text
+    assert "Hola" in a_text
+    assert "translate spanish strings:" not in a_text
+    assert "translate spanish strings:" not in b_text
+    assert not zz_bytes.startswith(b"\xef\xbb\xbf")
+    assert zz.count("translate spanish strings:") == 1
+    assert zz.count('old "Same"') == 1
+    assert zz.count('old "Other"') == 1
+    assert zz.count('old "') == 2
+    assert zz.count('new "') == 2
+    assert "Igual B" in zz
+    assert "Igual A" not in zz
+    assert "Otro" in zz
+
+
+@pytest.mark.sdk
+def test_duplicate_strings_lint_after_inject(
+    tmp_path: Path, sdk_path: Path
+) -> None:
+    game = tmp_path / "game"
+    shutil.copytree(SAMPLE, game)
+    (game / "game" / "duplicate_a.rpy").write_text(
+        'define DUPLICATE_A = _("Duplicate interface line.")\n',
+        encoding="utf-8",
+    )
+    (game / "game" / "duplicate_b.rpy").write_text(
+        'define DUPLICATE_B = _("Duplicate interface line.")\n',
+        encoding="utf-8",
+    )
+    workspace = tmp_path / "work"
+    generated = workspace / "tl_generated" / "spanish"
+    generated.mkdir(parents=True)
+    block = (
+        "translate spanish strings:\n"
+        "\n"
+        '    old "Duplicate interface line."\n'
+        '    new ""\n'
+    )
+    (generated / "a.rpy").write_text(block, encoding="utf-8")
+    (generated / "b.rpy").write_text(block, encoding="utf-8")
+    units = [
+        TranslationUnit(
+            id="strings#duplicate",
+            source="Duplicate interface line.",
+            target="Línea duplicada.",
+            status=UnitStatus.MT,
+            kind="string",
+        )
+    ]
+    inject(game, units, workspace, {"overwrite": True})
+    tl = game / "game" / "tl" / "spanish"
+    assert "translate spanish strings:" not in (
+        tl / "a.rpy"
+    ).read_text(encoding="utf-8")
+    assert "translate spanish strings:" not in (
+        tl / "b.rpy"
+    ).read_text(encoding="utf-8")
+    zz = (tl / "zz_linguaforge_strings.rpy").read_text(encoding="utf-8")
+    assert zz.count('old "Duplicate interface line."') == 1
+    env = {
+        **os.environ,
+        "SDL_VIDEODRIVER": "dummy",
+        "SDL_AUDIODRIVER": "dummy",
+    }
+    completed = subprocess.run(
+        [str(sdk_path / "renpy.sh"), str(game), "lint"],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    output = completed.stdout + completed.stderr
+    assert "already exists" not in output

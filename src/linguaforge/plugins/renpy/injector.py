@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 from collections.abc import Mapping, Sequence
 from datetime import datetime
@@ -26,6 +27,54 @@ def _read_text(path: Path) -> str:
         return handle.read()
 
 
+_STRINGS_HEADER_RE = re.compile(r"^\s*translate\s+\S+\s+strings:\s*$")
+_TRANSLATE_HEADER_RE = re.compile(r"^\s*translate\s+\S+\s+[^:\s]+:\s*$")
+
+
+def _strip_strings_blocks(text: str) -> str:
+    """Elimina los bloques `translate <idioma> strings:` de un archivo."""
+    lines = text.splitlines(keepends=True)
+    kept: list[str] = []
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        clean = line.lstrip("\ufeff").rstrip("\r\n")
+        if _STRINGS_HEADER_RE.match(clean):
+            index += 1
+            while index < len(lines):
+                candidate = lines[index].lstrip("\ufeff").rstrip("\r\n")
+                if _TRANSLATE_HEADER_RE.match(candidate):
+                    break
+                index += 1
+            continue
+        kept.append(line)
+        index += 1
+    return "".join(kept)
+
+
+def _quote_old(source: str) -> str:
+    """El `source` ya es el contenido crudo del `old` generado por el SDK."""
+    return f'"{source}"'
+
+
+def _quote_target(target: str, unit_id: str) -> str:
+    if "\x00" in target:
+        raise InjectionError(f"target no serializable para la unidad {unit_id}")
+    try:
+        target.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise InjectionError(
+            f"target no serializable para la unidad {unit_id}"
+        ) from exc
+    escaped = (
+        target.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\r", "\\r")
+        .replace("\n", "\\n")
+    )
+    return f'"{escaped}"'
+
+
 def _unique_backup(base: Path) -> Path:
     candidate = base
     suffix = 1
@@ -41,7 +90,8 @@ def _build_outputs(
     language: str,
     set_default_language: bool,
 ) -> dict[Path, str | bytes]:
-    targets: dict[str, str] = {}
+    dialogue_targets: dict[str, str] = {}
+    string_targets: dict[str, tuple[str, float, str]] = {}
     for unit in units:
         status = (
             unit.status
@@ -50,7 +100,13 @@ def _build_outputs(
         )
         if unit.target is None or status in {UnitStatus.PENDING, UnitStatus.ERROR}:
             continue
-        targets[unit.id] = unit.target
+        if unit.kind == "string":
+            old = unit.source
+            current = string_targets.get(old)
+            if current is None or unit.confidence > current[1]:
+                string_targets[old] = (unit.target, unit.confidence, unit.id)
+        else:
+            dialogue_targets[unit.id] = unit.target
 
     outputs: dict[Path, str | bytes] = {}
     for path in sorted(generated.rglob("*")):
@@ -61,11 +117,31 @@ def _build_outputs(
             outputs[relative] = path.read_bytes()
             continue
 
-        parsed = parse(_read_text(path))
+        # Los strings se consolidan aparte: Ren'Py no permite el mismo `old`
+        # en dos archivos de traducción. Los bloques strings: del origen se
+        # eliminan para no duplicarlos.
+        stripped = _strip_strings_blocks(_read_text(path))
+        parsed = parse(stripped)
         for entry in parsed.entries:
-            if entry.unit_id in targets:
-                parsed.set_target(entry.unit_id, targets[entry.unit_id])
+            if entry.unit_id in dialogue_targets:
+                parsed.set_target(
+                    entry.unit_id, dialogue_targets[entry.unit_id]
+                )
         outputs[relative] = serialize(parsed)
+
+    if string_targets:
+        lines = [
+            "# Archivo generado por LinguaForge: cadenas de interfaz únicas.",
+            f"translate {language} strings:",
+            "",
+        ]
+        for old, (target, _confidence, unit_id) in string_targets.items():
+            lines.append(f"    old {_quote_old(old)}")
+            lines.append(f"    new {_quote_target(target, unit_id)}")
+            lines.append("")
+        outputs[Path("zz_linguaforge_strings.rpy")] = (
+            "\n".join(lines).rstrip("\n") + "\n"
+        )
 
     if set_default_language:
         outputs[Path("zz_linguaforge_lang.rpy")] = (

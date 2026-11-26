@@ -186,10 +186,11 @@ def test_rpa_cli_flow_with_opus(
 
     assert main(["inject", "--project", str(project)]) == 0
     captured = capsys.readouterr()
-    assert "archivos: 4" in captured.out
+    assert "archivos: 5" in captured.out
     tl = game / "game" / "tl" / "spanish"
     assert tl.is_dir()
-    assert len(sorted(tl.glob("*.rpy"))) == 4
+    assert len(sorted(tl.glob("*.rpy"))) == 5
+    assert (tl / "zz_linguaforge_strings.rpy").is_file()
     assert sha256(rpa) == before_copy
     assert sha256(RPA) == before_fixture
 
