@@ -43,6 +43,7 @@ FIFO=""
 ZENITY_PID=""
 LAST_PCT=0
 LOG_FILE=""
+STATE_LOG_DIR=""
 GAME=""
 SDK=""
 LAST_GAME=""
@@ -91,6 +92,14 @@ sanitize_log() {
   mv "$tmp" "$LOG_FILE"
 }
 
+promote_log() {
+  [[ -n "$LOG_FILE" && -f "$LOG_FILE" ]] || return 0
+  [[ -n "$PROJECT" && -f "$PROJECT/linguaforge.toml" ]] || return 0
+  local destination="$PROJECT/logs"
+  mkdir -p "$destination"
+  cp -f "$LOG_FILE" "$destination/$(basename "$LOG_FILE")"
+}
+
 exit_message() {
   case "$1" in
     0) printf '%s\n' "Éxito" ;;
@@ -100,6 +109,7 @@ exit_message() {
     4) printf '%s\n' "Motor no reconocido" ;;
     5) printf '%s\n' "Proveedor no disponible" ;;
     6) printf '%s\n' "Placeholders o inyección inválidos" ;;
+    7) printf '%s\n' "El extractor no obtuvo unidades" ;;
     *) printf 'Error desconocido (%s)\n' "$1" ;;
   esac
 }
@@ -142,7 +152,7 @@ progress_stop() {
   if ((HEADLESS)); then
     return 0
   fi
-  exec 3>&- 2>/dev/null || true
+  exec 3>&- || true
   if [[ -n "$ZENITY_PID" ]]; then
     wait "$ZENITY_PID" 2>/dev/null || true
     ZENITY_PID=""
@@ -172,6 +182,7 @@ cleanup() {
         ;;
     esac
   fi
+  promote_log || true
   exit "$rc"
 }
 
@@ -187,21 +198,43 @@ handle_cancel() {
     CURRENT_PID=""
   fi
   progress_stop || true
-  say "Cancelado. El progreso se guardó; vuelve a ejecutar para reanudar."
+  say "Cancelado por el usuario"
+  exit 130
+}
+
+cancel_user() {
+  progress_stop || true
+  say "Cancelado por el usuario"
+  if [[ -n "$LOG_FILE" && "$LOG_FILE" != "/dev/null" ]]; then
+    say "Log: $LOG_FILE"
+  fi
   exit 130
 }
 
 handle_error() {
-  local code="$1" msg text tail15
+  local code="$1" msg text tail15 hint=""
+  if ((code == 0)); then
+    code=1
+  fi
   msg=$(exit_message "$code")
   sanitize_log || true
+  if grep -qE 'No module named|ModuleNotFoundError' "$LOG_FILE" 2>/dev/null; then
+    hint="El SDK no pudo cargar este juego; probablemente usa módulos propios."
+  fi
   tail15=$(tail -n 15 "$LOG_FILE" 2>/dev/null | sanitize_stream | tail -n 15)
   progress_stop || true
   if ((HEADLESS)); then
     printf 'ERROR %s %s\n' "$code" "$msg" >&2
+    if [[ -n "$hint" ]]; then
+      printf '%s\n' "$hint" >&2
+    fi
     printf 'LOG %s\n' "$LOG_FILE" >&2
   else
-    text=$(printf 'Error %s: %s\n\n%s\n\nLog: %s' "$code" "$msg" "$tail15" "$LOG_FILE")
+    if [[ -n "$hint" ]]; then
+      text=$(printf 'Error %s: %s\n\n%s\n\n%s\n\nLog: %s' "$code" "$msg" "$hint" "$tail15" "$LOG_FILE")
+    else
+      text=$(printf 'Error %s: %s\n\n%s\n\nLog: %s' "$code" "$msg" "$tail15" "$LOG_FILE")
+    fi
     zenity --error --title="LinguaForge" --text="$text" --width=640
   fi
   exit "$code"
@@ -317,7 +350,7 @@ select_game() {
     LAST_GAME=""
   fi
   while ((attempts < 3)); do
-    choice=$(choose_folder 2 "game" "$(default_dir "$LAST_GAME")") || exit 0
+    choice=$(choose_folder 2 "game" "$(default_dir "$LAST_GAME")") || cancel_user
     choice="${choice%/}"
     if [[ -z "$choice" ]]; then
       attempts=$((attempts + 1))
@@ -327,7 +360,7 @@ select_game() {
     if [[ -n "$root" && "$root" != "$choice" ]]; then
       text=$(printf 'La ruta elegida está dentro de una carpeta game/:\n%s\n\n¿Usar la carpeta que contiene game/?\n%s' "$choice" "$root")
       answer=$(ui_choice "Corregir carpeta" "$text" \
-        "Usar la carpeta contenedora" "Elegir otra") || exit 0
+        "Usar la carpeta contenedora" "Elegir otra") || cancel_user
       if [[ "$answer" == "Usar la carpeta contenedora" ]]; then
         choice="$root"
       else
@@ -354,7 +387,7 @@ select_game() {
     folder="$choice"
     text=$(printf 'Carpeta del juego:\n%s\n\nMotor: %s ✔' "$folder" "$engine_name")
     answer=$(ui_choice "Confirmar carpeta del juego" "$text" \
-      "Continuar" "Elegir otra") || exit 0
+      "Continuar" "Elegir otra") || cancel_user
     if [[ "$answer" == "Continuar" ]]; then
       GAME="$folder"
       LAST_GAME="$folder"
@@ -374,7 +407,7 @@ select_sdk() {
     save_conf
   fi
   while ((attempts < 3)); do
-    choice=$(choose_folder 3 "sdk" "$(default_dir "$LAST_SDK")") || exit 0
+    choice=$(choose_folder 3 "sdk" "$(default_dir "$LAST_SDK")") || cancel_user
     choice="${choice%/}"
     if [[ -z "$choice" ]]; then
       attempts=$((attempts + 1))
@@ -396,7 +429,7 @@ select_sdk() {
     fi
     folder="$choice"
     text=$(printf 'Carpeta del SDK:\n%s\n\nSDK: renpy.sh ✔' "$folder")
-    answer=$(ui_choice "Confirmar SDK" "$text" "Continuar" "Elegir otra") || exit 0
+    answer=$(ui_choice "Confirmar SDK" "$text" "Continuar" "Elegir otra") || cancel_user
     if [[ "$answer" == "Continuar" ]]; then
       SDK="$folder"
       LAST_SDK="$folder"
@@ -516,7 +549,7 @@ choose_language() {
   while IFS='|' read -r src tgt lang label; do
     labels+=("$label")
   done < <(lf_lang_tags)
-  chosen=$(zenity --list --title="Idioma" --column="Par" "${labels[@]}" --width=440) || exit 0
+  chosen=$(zenity --list --title="Idioma" --column="Par" "${labels[@]}" --width=440) || cancel_user
   while IFS='|' read -r src tgt lang label; do
     if [[ "$label" == "$chosen" ]]; then
       SRC=$src
@@ -566,7 +599,7 @@ choose_engine() {
   while ((attempts < 3)); do
     choice=$(zenity --list --radiolist --title="Motor" \
       --column="Sel" --column="Motor" --column="Estado" --print-column=2 \
-      "${rows[@]}" --width=660) || exit 0
+      "${rows[@]}" --width=660) || cancel_user
     if engine_available "$choice"; then
       ENGINE=$choice
       return 0
@@ -615,6 +648,50 @@ try:
     print(sum(1 for unit in data.get("units", []) if unit.get("status") != "pending"))
 except Exception:
     print(0)' "$PROJECT/units.json" 2>/dev/null || printf '0\n'
+}
+
+project_generated_dir() {
+  printf '%s\n' "$PROJECT/workspace/tl_generated/$RENPY_LANG"
+}
+
+project_is_complete() {
+  [[ -f "$PROJECT/linguaforge.toml" && -f "$PROJECT/units.json" ]] || return 1
+  [[ -d "$(project_generated_dir)" ]] || return 1
+  (( $(units_total) > 0 ))
+}
+
+reset_project() {
+  rm -rf "$PROJECT/workspace"
+  rm -f \
+    "$PROJECT/linguaforge.toml" \
+    "$PROJECT/units.json" \
+    "$PROJECT/tm.sqlite" \
+    "$PROJECT/glossary.csv"
+}
+
+handle_no_units() {
+  local warnings hint="" message
+  warnings=$(grep -E '^(aviso|warning|ERROR|error):' "$LOG_FILE" 2>/dev/null \
+    | tail -n 8 | sanitize_stream | tail -n 8)
+  if grep -qE 'No module named|ModuleNotFoundError' "$LOG_FILE" 2>/dev/null; then
+    hint="El SDK no pudo cargar este juego; probablemente usa módulos propios."
+  fi
+  message="El extractor no obtuvo unidades."
+  if [[ -n "$hint" ]]; then
+    message="$message $hint"
+  fi
+  if [[ -n "$warnings" ]]; then
+    message=$(printf '%s\n\nAvisos:\n%s' "$message" "$warnings")
+  fi
+  message=$(printf '%s\n\nLog: %s' "$message" "$LOG_FILE")
+  progress_stop || true
+  if ((HEADLESS)); then
+    printf 'ERROR 7 El extractor no obtuvo unidades\n' >&2
+    printf '%s\n' "$message" >&2
+  else
+    zenity --error --title="LinguaForge" --text="$message" --width=640
+  fi
+  exit 7
 }
 
 add_sample() {
@@ -670,9 +747,22 @@ run_monitored() {
   return "$rc"
 }
 
+run_stage() {
+  local pct="$1" msg="$2" rc=0
+  shift 2
+  run_monitored "$pct" "$msg" "$@" || rc=$?
+  if ((rc != 0)); then
+    handle_error "$rc"
+  fi
+  return 0
+}
+
 run_translate() {
   local total translated elapsed start pct eta rc=0
   total=$(units_total)
+  if ((total == 0)); then
+    handle_no_units
+  fi
   start=$(date +%s)
   SAMPLE_T=()
   SAMPLE_D=()
@@ -802,17 +892,40 @@ main() {
     "$game_real/"*) die 2 "la copia no puede estar dentro del juego original" ;;
   esac
 
-  if [[ -d "$COPY" ]]; then
-    SKIP_COPY=1
-    if [[ -f "$PROJECT/units.json" ]]; then
-      RESUME=1
-      ui_info "Reanudando desde el último checkpoint: se conservarán las unidades ya traducidas."
-    fi
+  STATE_LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/linguaforge/logs"
+  mkdir -p "$STATE_LOG_DIR"
+  LOG_FILE="$STATE_LOG_DIR/linguaforge_gui_$(date +%Y%m%d-%H%M%S)-$$.log"
+  : >"$LOG_FILE"
+
+  local copy_complete=0 project_ready=0
+  if [[ -f "$COPY/.linguaforge_copy_ok" && -d "$COPY/game" ]]; then
+    copy_complete=1
+  fi
+  if project_is_complete; then
+    project_ready=1
   fi
 
-  mkdir -p "$PROJECT/logs"
-  LOG_FILE="$PROJECT/logs/linguaforge_gui_$(date +%Y%m%d-%H%M%S).log"
-  : >"$LOG_FILE"
+  if ((copy_complete && project_ready)); then
+    RESUME=1
+    SKIP_COPY=1
+    ui_info "Reanudando desde el último checkpoint: se conservarán las unidades ya traducidas."
+  else
+    if [[ -e "$COPY" ]] && (( ! copy_complete )); then
+      if ! ui_question "La copia jugable existe pero está incompleta:\n\n$COPY\n\n¿Reiniciarla?"; then
+        cancel_user
+      fi
+      rm -rf "$COPY"
+    fi
+    if [[ -d "$PROJECT" ]] && (( ! (copy_complete && project_ready) )); then
+      if ! ui_question "El proyecto existe pero no se puede reanudar (faltan unidades extraídas o tl_generated):\n\n$PROJECT\n\n¿Reiniciarlo? Se conservarán los logs."; then
+        cancel_user
+      fi
+      reset_project
+    fi
+    if ((copy_complete)); then
+      SKIP_COPY=1
+    fi
+  fi
 
   local size summary
   size=$(du -sh "$GAME" | cut -f1)
@@ -823,7 +936,7 @@ main() {
   else
     zenity --info --title="Resumen" --text="$summary" --width=680
     if ! ui_question "¿Crear la copia jugable y continuar?"; then
-      say "cancelado por el usuario"
+      say "Cancelado por el usuario"
       exit 0
     fi
   fi
@@ -840,35 +953,36 @@ main() {
         die 2 "el destino de la copia ya existe: $COPY"
       fi
       mkdir -p "$COPY"
-      if ! run_monitored 5 "Etapa 1 de 5: copiando juego" cp -a "$GAME"/. "$COPY"/; then
-        handle_error $?
-      fi
+      run_stage 5 "Etapa 1 de 5: copiando juego" cp -a "$GAME"/. "$COPY"/
       : >"$COPY/.linguaforge_copy_ok"
     fi
-    if ! run_monitored 10 "Etapa 1 de 5: iniciando proyecto" "$CLI" init "$COPY" --project "$PROJECT"; then
-      handle_error $?
+    run_stage 10 "Etapa 1 de 5: iniciando proyecto" "$CLI" init "$COPY" --project "$PROJECT"
+    run_stage 15 "Etapa 2 de 5: extrayendo" "$CLI" extract --project "$PROJECT" --sdk "$SDK"
+    if (( $(units_total) == 0 )); then
+      handle_no_units
     fi
-    if ! run_monitored 15 "Etapa 2 de 5: extrayendo" "$CLI" extract --project "$PROJECT" --sdk "$SDK"; then
-      handle_error $?
+    if [[ ! -d "$(project_generated_dir)" ]]; then
+      handle_no_units
     fi
   else
     if ! progress_update 15 "Etapa 1 de 5: reanudando desde el último checkpoint"; then
       handle_cancel
     fi
+    if (( $(units_total) == 0 )); then
+      handle_no_units
+    fi
   fi
 
-  if ! run_translate; then
-    handle_error $?
+  local rc=0
+  run_translate || rc=$?
+  if ((rc != 0)); then
+    handle_error "$rc"
   fi
-  if ! run_monitored 85 "Etapa 4 de 5: inyectando" "$CLI" inject --project "$PROJECT"; then
-    handle_error $?
-  fi
-  if [[ ! -d "$COPY/game/tl/spanish" ]]; then
+  run_stage 85 "Etapa 4 de 5: inyectando" "$CLI" inject --project "$PROJECT"
+  if [[ ! -d "$COPY/game/tl/$RENPY_LANG" && ! -d "$COPY/game/tl/${RENPY_LANG}_lf" ]]; then
     handle_error 6
   fi
-  if ! run_monitored 95 "Etapa 5 de 5: verificando" "$SDK/renpy.sh" "$COPY" lint; then
-    handle_error $?
-  fi
+  run_stage 95 "Etapa 5 de 5: verificando" "$SDK/renpy.sh" "$COPY" lint
   create_wrapper
   if ! progress_update 100 "Etapa 5 de 5: listo"; then
     handle_cancel

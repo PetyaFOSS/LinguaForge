@@ -76,6 +76,7 @@ def gui_env(root: Path, game: Path, sdk: Path) -> dict[str, str]:
         "LF_TARGET": "es",
         "LF_PROJECT": str(root / "project"),
         "LF_COPY": str(root / "copy"),
+        "XDG_STATE_HOME": str(root / "state"),
     }
 
 
@@ -253,6 +254,7 @@ def fake_zenity_flow(
     tmp_path: Path,
     engine: str = "argos",
     install_answer: int = 1,
+    sdk_cancel: bool = False,
 ) -> tuple[Path, Path, dict[str, str], Path, Path]:
     game = prepare_game(tmp_path)
     sdk = fake_sdk(tmp_path)
@@ -277,6 +279,7 @@ def fake_zenity_flow(
         "    case \"$*\" in\n"
         '      *"Carpeta del juego"*) printf \'%s\\n\' "$FAKE_GAME_BAD" ;;\n'
         '      *"Carpeta del SDK"*)\n'
+        '        if [ "${FAKE_SDK_CANCEL:-0}" = "1" ]; then exit 1; fi\n'
         '        n=$(cat "$FAKE_SDK_COUNT" 2>/dev/null || echo 0)\n'
         "        n=$((n + 1))\n"
         '        printf \'%s\\n\' "$n" > "$FAKE_SDK_COUNT"\n'
@@ -311,6 +314,8 @@ def fake_zenity_flow(
         "FAKE_ZENITY_LOG": str(log),
         "FAKE_ENGINE": engine,
         "FAKE_INSTALL_ANSWER": str(install_answer),
+        "FAKE_SDK_CANCEL": "1" if sdk_cancel else "0",
+        "XDG_STATE_HOME": str(tmp_path / "state"),
     }
     return game, sdk, env, log, config_dir
 
@@ -457,3 +462,183 @@ def test_headless_with_opus_base(tmp_path: Path) -> None:
     wrapper = tmp_path / "copy" / "jugar_es.sh"
     assert wrapper.is_file()
     assert "RENPY_LANGUAGE=spanish" in wrapper.read_text(encoding="utf-8")
+
+
+def fake_cli_flow(tmp_path: Path, mode: str = "ok") -> tuple[Path, dict[str, str], Path, Path]:
+    game = prepare_game(tmp_path)
+    sdk = fake_sdk(tmp_path)
+    calls = tmp_path / "calls.log"
+    tee = tmp_path / "tee.log"
+    cli = tmp_path / "bin" / "linguaforge"
+    cli.parent.mkdir()
+    cli.write_text(
+        "#!/bin/sh\n"
+        "set -u\n"
+        'cmd="$1"\n'
+        "shift || true\n"
+        'printf \'%s\\n\' "$cmd" >> "$FAKE_CALLS"\n'
+        'proj=""\n'
+        "while [ $# -gt 0 ]; do\n"
+        "  case \"$1\" in\n"
+        '    --project) proj="$2"; shift 2 ;;\n'
+        '    --sdk|--chain) shift 2 ;;\n'
+        '    --*) shift ;;\n'
+        "    *) shift ;;\n"
+        "  esac\n"
+        "done\n"
+        'case "$cmd" in\n'
+        "  doctor) printf 'Argos en→es: sí\\n'; exit 0 ;;\n"
+        "  detect) printf 'renpy 0.95\\n'; exit 0 ;;\n"
+        "  init)\n"
+        '    mkdir -p "$proj/workspace"\n'
+        "    printf '[project]\\nname = \"fake\"\\nengine = \"renpy\"\\nsource_lang = \"en\"\\ntarget_lang = \"es\"\\ngame_path = \"%s\"\\n' \"$FAKE_GAME\" > \"$proj/linguaforge.toml\"\n"
+        "    printf '{\"schema\":1,\"engine\":\"renpy\",\"units\":[]}\\n' > \"$proj/units.json\"\n"
+        "    exit 0 ;;\n"
+        "  extract)\n"
+        '    if [ "${FAKE_MODE:-ok}" = "zero" ]; then\n'
+        "      printf 'aviso: SDK no pudo cargar el juego: No module named game_module\\n' >&2\n"
+        "      printf 'error: El SDK falló con código 1.\\n' >&2\n"
+        "      printf '{\"schema\":1,\"engine\":\"renpy\",\"units\":[]}\\n' > \"$proj/units.json\"\n"
+        "      exit 0\n"
+        "    fi\n"
+        '    if [ "${FAKE_MODE:-ok}" = "fail" ]; then\n'
+        "      printf 'boom desde extract\\n' | tee \"$FAKE_TEE\" >&2\n"
+        "      exit 1\n"
+        "    fi\n"
+        '    mkdir -p "$proj/workspace/tl_generated/spanish"\n'
+        "    printf 'translate spanish start:\\n    \\\"x\\\" \\\"\\\"\\n' > \"$proj/workspace/tl_generated/spanish/script.rpy\"\n"
+        "    printf '{\"schema\":1,\"engine\":\"renpy\",\"units\":[{\"id\":\"u1\",\"source\":\"x\",\"target\":null,\"status\":\"pending\"}]}\\n' > \"$proj/units.json\"\n"
+        "    exit 0 ;;\n"
+        "  translate) printf 'unidades: 1; con target: 1\\n'; exit 0 ;;\n"
+        "  inject) mkdir -p \"$FAKE_COPY/game/tl/spanish\"; printf 'archivos: 1\\n'; exit 0 ;;\n"
+        "esac\n"
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    cli.chmod(0o755)
+    env = {
+        **gui_env(tmp_path, game, sdk),
+        "LF_CLI": str(cli),
+        "FAKE_CALLS": str(calls),
+        "FAKE_TEE": str(tee),
+        "FAKE_MODE": mode,
+        "FAKE_GAME": str(tmp_path / "copy"),
+        "FAKE_COPY": str(tmp_path / "copy"),
+    }
+    return cli, env, calls, tee
+
+
+def test_project_with_only_logs_does_not_resume(tmp_path: Path) -> None:
+    _cli, env, calls, _tee = fake_cli_flow(tmp_path)
+    logs = tmp_path / "project" / "logs"
+    logs.mkdir(parents=True)
+    previous = logs / "anterior.log"
+    previous.write_text("PROGRESS 1 antiguo\n", encoding="utf-8")
+
+    completed = subprocess.run(
+        [str(GUI), "--headless"],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "reanudando" not in completed.stderr.lower()
+    stages = calls.read_text(encoding="utf-8").split()
+    assert "init" in stages
+    assert "extract" in stages
+    assert "translate" in stages
+    assert stages.index("init") < stages.index("extract") < stages.index("translate")
+    assert previous.is_file()
+    assert list(logs.glob("linguaforge_gui_*.log"))
+
+
+def test_zero_units_stops_flow_and_shows_reason(tmp_path: Path) -> None:
+    _cli, env, calls, _tee = fake_cli_flow(tmp_path, mode="zero")
+    completed = subprocess.run(
+        [str(GUI), "--headless"],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode == 7
+    assert "ERROR 7" in completed.stderr
+    assert "no obtuvo unidades" in completed.stderr
+    assert "módulos propios" in completed.stderr
+    stages = calls.read_text(encoding="utf-8").split()
+    assert "translate" not in stages
+    assert "inject" not in stages
+
+
+def test_extract_failure_in_pipeline_reports_real_code(tmp_path: Path) -> None:
+    _cli, env, calls, tee = fake_cli_flow(tmp_path, mode="fail")
+    completed = subprocess.run(
+        [str(GUI), "--headless"],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode == 1
+    assert "ERROR 1" in completed.stderr
+    assert "Error 0" not in completed.stderr
+    assert "Éxito" not in completed.stderr
+    assert tee.read_text(encoding="utf-8").strip() == "boom desde extract"
+    stages = calls.read_text(encoding="utf-8").split()
+    assert "translate" not in stages
+    assert "inject" not in stages
+
+
+def test_cancel_sdk_selector_exits_nonzero(tmp_path: Path) -> None:
+    _game, _sdk, env, _log, _config = fake_zenity_flow(
+        tmp_path, sdk_cancel=True
+    )
+    completed = subprocess.run(
+        [str(GUI)],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode == 130
+    assert "Cancelado por el usuario" in completed.stderr
+    assert "Error 0" not in completed.stderr
+    assert not (tmp_path / "project").exists()
+
+
+def test_incomplete_project_with_empty_units_restarts(tmp_path: Path) -> None:
+    _cli, env, calls, _tee = fake_cli_flow(tmp_path)
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "linguaforge.toml").write_text(
+        '[project]\nname = "incompleto"\nengine = "renpy"\n'
+        'source_lang = "en"\ntarget_lang = "es"\n'
+        'game_path = "/tmp/incompleto"\n',
+        encoding="utf-8",
+    )
+    (project / "units.json").write_text(
+        '{"schema": 1, "engine": "renpy", "units": []}\n',
+        encoding="utf-8",
+    )
+    (project / "workspace").mkdir()
+
+    completed = subprocess.run(
+        [str(GUI), "--headless"],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "reanudando" not in completed.stderr.lower()
+    stages = calls.read_text(encoding="utf-8").split()
+    assert stages.count("init") == 1
+    assert stages.count("extract") == 1
+    assert "translate" in stages
+    assert "inject" in stages

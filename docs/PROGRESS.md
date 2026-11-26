@@ -1208,3 +1208,25 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - `pytest -q -ra`: **330 passed, 2 skipped**; `compileall` 0.
 - Log real sobre copia del fixture: 5 archivos inyectados, hash del original
   idéntico antes/después.
+
+---
+
+## Fase 10.7 — Errores reales en la GUI ✅
+
+- Diagnóstico en los logs de Stormside y Summertime Saga: `init` creaba
+  `units.json` vacío; `extract` fallaba con «El SDK falló con código 1»; la
+  segunda pasada reanudaba solo porque existía `units.json`; `$?` tras `!`
+  mostraba «Error 0: Éxito».
+- `RESUME` exige copia completa, `linguaforge.toml`, `units.json` con ≥1
+  unidad y `tl_generated/<idioma>/`; si el proyecto está incompleto se
+  pregunta si reiniciarlo.
+- Logs en `${XDG_STATE_HOME:-$HOME/.local/state}/linguaforge/logs/` y copia a
+  `$PROJECT/logs/` al terminar; ya no se crea el proyecto antes del `init`.
+- Códigos de salida reales por etapa; `handle_error` nunca acepta 0.
+- 0 unidades tras `extract`: parada con código 7, avisos del log y mensaje
+  específico para `No module named` («el SDK no pudo cargar este juego»).
+- Cancelaciones: «Cancelado por el usuario» y código 130; `progress_stop` ya
+  no silencia stderr.
+- Tests nuevos: solo logs, proyecto incompleto, 0 unidades, fallo con `tee`,
+  cancelación del SDK. `pytest -q -ra`: **335 passed, 2 skipped**;
+  `shellcheck` limpio; `git diff --stat -- src` vacío.

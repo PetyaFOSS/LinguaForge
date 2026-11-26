@@ -39,6 +39,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 10.4 — Erradicación de duplicados de strings](#fase-104--erradicación-de-duplicados-de-strings)
 - [Fase 10.5 — Soporte ru→es y colisiones con el .rpa](#fase-105--soporte-rues-y-colisiones-con-el-rpa)
 - [Fase 10.6 — Flag game-path en inject](#fase-106--flag-game-path-en-inject)
+- [Fase 10.7 — Errores reales en la GUI](#fase-107--errores-reales-en-la-gui)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -2860,3 +2861,96 @@ archivos: 5
 original: files=4 sha256=eac42de6df80...622e7c  (intacto)
 copia:    files=9 sha256=8ccc26b60b4b...7bf4f8c
 ```
+
+## Fase 10.7 — Errores reales en la GUI
+
+### Diagnóstico
+
+Proyectos reales (solo lectura, sin texto del juego):
+
+- `~/proyectos/linguaforge_Stormside-v0_23_1_4-linux/`
+- `~/proyectos/linguaforge_summertimesaga-21_0_0-wip_8194-pc/`
+
+Ambos contienen `linguaforge.toml`, `units.json` de **99 bytes** con
+`"units": []`, `workspace/` vacío y `logs/`. El `extract` **sí se ejecutó** en
+la primera pasada y falló:
+
+```
+PROGRESS 15 Etapa 2 de 5: extrayendo
+...
+error: El SDK falló con código 1.
+```
+
+El `init` había creado `units.json` vacío antes de que fallara el extractor.
+
+Por qué se reanudó en la segunda pasada:
+
+```
+if [[ -d "$COPY" ]]; then
+  SKIP_COPY=1
+  if [[ -f "$PROJECT/units.json" ]]; then
+    RESUME=1
+```
+
+Solo comprobaba que existiera `units.json`; no que tuviera unidades ni que
+existiera `tl_generated`.
+
+Por qué aparecía «Error 0: Éxito»:
+
+```
+if ! run_monitored ...; then
+  handle_error $?
+fi
+```
+
+Dentro del `then`, `$?` es el estado de `!` (siempre 0), no el del comando.
+`handle_error 0` mostraba el texto de `exit_message 0` («Éxito») y salía con
+código 0. El mismo patrón estaba en `run_translate` y en el `lint`.
+
+Por qué otra ejecución terminó en silencio: los selectores y el resumen usaban
+`|| exit 0`, y `progress_stop` ejecutaba `exec 3>&- 2>/dev/null`, que dejaba
+stderr redirigido a `/dev/null` para el resto del proceso. Los mensajes de
+cancelación se perdían.
+
+### Correcciones
+
+- `RESUME` solo si hay copia completa (`.linguaforge_copy_ok` + `game/`),
+  `linguaforge.toml`, `units.json` con **≥1 unidad** y
+  `workspace/tl_generated/<idioma>/`. Si el proyecto existe pero está
+  incompleto, se pregunta si reiniciarlo (en headless se acepta).
+- Los logs van primero a
+  `${XDG_STATE_HOME:-$HOME/.local/state}/linguaforge/logs/`; no se crea
+  `$PROJECT` antes del `init`. Al terminar (éxito, error o cancelación) se
+  copian a `$PROJECT/logs/` si el proyecto ya está inicializado.
+- `run_stage` captura el estado real con `run_monitored` y llama a
+  `handle_error "$rc"`. `handle_error` convierte un 0 en 1: ya no puede
+  mostrarse «Error 0».
+- Tras `extract`, si `units.json` tiene 0 unidades o no existe
+  `tl_generated`, se detiene el flujo con código 7 y se muestran los avisos
+  del log. Si aparece `No module named`/`ModuleNotFoundError`, el mensaje
+  añade: «El SDK no pudo cargar este juego; probablemente usa módulos
+  propios.»
+- Cancelar un selector, el idioma o el motor muestra «Cancelado por el
+  usuario» y sale con 130. El resumen inicial, si el usuario responde que no,
+  muestra el mismo mensaje y sale con 0 (no se inició ningún trabajo).
+- `progress_stop` ya no redirige stderr a `/dev/null`.
+- La comprobación final de `tl/` acepta `spanish` y `spanish_lf` (Fase 10.5).
+
+### Tests
+
+- Proyecto con solo `logs/`: ejecuta `init` + `extract`, no reanuda.
+- Proyecto con `linguaforge.toml` y `units.json` vacío: reinicia y extrae.
+- `extract` con 0 unidades: código 7, no llega a `translate` ni `inject`,
+  muestra el aviso y la explicación de módulos propios.
+- Fallo dentro de una tubería con `tee`: el código 1 real llega al error.
+- Cancelar el selector del SDK: «Cancelado por el usuario» y código 130.
+- `pytest -q -ra`: **335 passed, 2 skipped**.
+- `shellcheck -x scripts/*.sh scripts/lib/*.sh`: sin avisos.
+- `git diff --stat -- src`: vacío.
+
+### No probado
+
+- La GUI real con zenity sobre Stormside o Summertime Saga; solo se usaron
+  zenity falso y CLI falso, además de los tests headless existentes.
+- El extractor real de esos dos juegos (el SDK falla por módulos propios);
+  no se modificó `src/`.
