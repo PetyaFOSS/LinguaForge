@@ -44,6 +44,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 10.8 — Ventana única Tkinter](#fase-108--ventana-única-tkinter)
 - [Fase 10.9 — Causa real de errores y etiquetas portables](#fase-109--causa-real-de-errores-y-etiquetas-portables)
 - [Fase 10.10 — Salida del SDK en el error](#fase-1010--salida-del-sdk-en-el-error)
+- [Fase 10.11 — Fallar rápido con juegos no compatibles](#fase-1011--fallar-rápido-con-juegos-no-compatibles)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -3280,3 +3281,85 @@ Se dejó intacto porque esta fase solo permite tocar `sdk.py`, `tests/` y
 - Texto ajeno al error no aparece en el mensaje.
 - Tests existentes sin cambios.
 - `pytest -q -ra`: **358 passed, 3 skipped**.
+
+## Fase 10.11 — Fallar rápido con juegos no compatibles
+
+### Diagnóstico
+
+`build_game_copy()` ya crea una copia ligera en el workspace (`mode="scripts"`,
+sin imágenes ni audio) y el extractor la usa por defecto. La GUI, en cambio,
+copiaba primero el juego completo (1,5 GB en Summertime Saga) y después
+extraía. Además, `inject --game-path` permite inyectar en la copia completa
+sin que el proyecto apunte a ella.
+
+Conclusiones:
+
+- La extracción puede hacerse directamente sobre el original, porque el
+  extractor solo lee y trabaja en el workspace del proyecto.
+- La copia completa solo hace falta al final, para inyectar y jugar.
+- El flujo anterior creaba una copia inútil antes de saber si el SDK podía
+  cargar el juego.
+
+### Flujo nuevo
+
+1. `init` apunta al juego original.
+2. `extract` usa el original y la copia ligera del workspace.
+3. `translate` se ejecuta sobre el proyecto.
+4. Solo si extracción y traducción terminan bien, se copia el juego completo
+   a `COPY`.
+5. `inject --game-path "$COPY"` publica la traducción en la copia.
+6. `lint` se ejecuta sobre la copia y se crea `jugar_es.sh`.
+
+Si algo falla antes del paso 4, no existe copia completa fuera del proyecto.
+Si falla después, `cleanup` elimina únicamente la copia que **esta ejecución**
+creó (`COPY_CREATED=1`), comprobando que la ruta no sea `/`, `$HOME`, el
+proyecto, el juego ni una ruta dentro del juego. Nunca toca una copia previa.
+
+### Código 9
+
+Nuevo código de salida:
+
+- **9 = Juego no compatible**: `No module named` / `ModuleNotFoundError`.
+- La cabecera es «Juego no compatible», no «Error general».
+- El mensaje muestra primero la explicación en español y después un único
+  detalle filtrado, sin líneas duplicadas ni `Full traceback`.
+- Se mantienen 7 (sin unidades), 8 (reinicio bloqueado) y 130 (cancelado).
+
+### Comprobación real (solo lectura del juego)
+
+Ejecución headless contra Summertime Saga:
+
+```
+EXIT=9
+ERROR 9 Juego no compatible
+El SDK no pudo cargar este juego: usa módulos propios (saga). Este juego no es compatible con esta versión.
+ModuleNotFoundError: No module named 'saga'
+LOG ...
+copia existe? NO
+Full traceback en log: 0
+dup_progress=0
+```
+
+### GUI
+
+Se eliminó el envoltorio de `renpy.sh` de la Fase 10.9: `sdk.run` ya incluye
+stdout/stderr filtrados y el flujo canónico del CLI basta. La ventana sigue
+mostrando el diálogo con scroll y «Mostrar detalles» automático.
+
+### Tests
+
+- SDK falso con `No module named 'x'`: no se crea copia completa, código 9,
+  explicación una sola vez y antes del detalle.
+- Detalle repetido: deduplicado y en orden.
+- Flujo correcto: copia completa + `jugar_es.sh` y hash del original intacto.
+- Cancelación/reanudación y código 8 siguen pasando.
+- `pytest -q -ra`: **358 passed, 3 skipped**.
+- `shellcheck -x scripts/*.sh scripts/lib/*.sh`: sin avisos.
+- `git diff --stat -- src`: vacío.
+
+### No probado
+
+- La ventana Tk real y los diálogos nativos; `xvfb-run` no está instalado.
+- KDE, GNOME y Wayland no se validaron visualmente.
+- La limpieza de una copia parcial por fallo de disco o de inyección no se
+  reprodujo con un fallo real de disco.

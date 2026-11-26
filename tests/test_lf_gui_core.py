@@ -115,11 +115,14 @@ def test_list_flags() -> None:
 def test_full_flow_with_fake_sdk(tmp_path: Path) -> None:
     game = helpers.prepare_game(tmp_path)
     sdk = helpers.fake_sdk(tmp_path)
+    before = helpers.tree_hash(game)
     env = helpers.gui_env(tmp_path, game, sdk)
     result = core.run_flow(GUI, env, timeout=900)
     assert result.exit_code == 0
     assert result.result["copy"] == str(tmp_path / "copy")
     assert Path(result.result["wrapper"]).is_file()
+    assert (tmp_path / "copy" / "game").is_dir()
+    assert helpers.tree_hash(game) == before
     assert result.error is None
 
 
@@ -266,8 +269,12 @@ def test_gui_reports_sdk_module_error_from_stdout(tmp_path: Path) -> None:
     launcher.write_text(
         "#!/bin/sh\n"
         'if [ "$2" = "translate" ]; then\n'
+        "  printf 'Full traceback:\\n'\n"
         "  printf 'Traceback (most recent call last):\\n'\n"
         '  printf \'  File "game/src/+config.rpy", line 2\\n\'\n'
+        "  printf \"ModuleNotFoundError: No module named 'saga'\\n\"\n"
+        "  printf 'Error: linea repetida\\n'\n"
+        "  printf 'Error: linea repetida\\n'\n"
         "  printf \"ModuleNotFoundError: No module named 'saga'\\n\"\n"
         "  exit 1\n"
         "fi\n"
@@ -279,11 +286,20 @@ def test_gui_reports_sdk_module_error_from_stdout(tmp_path: Path) -> None:
     env = helpers.gui_env(tmp_path, game, sdk)
     result = core.run_flow(GUI, env, timeout=300)
     combined = "\n".join(event.line for event in result.events)
-    assert result.exit_code == 1
+    assert result.exit_code == 9
+    assert "Juego no compatible" in combined
+    assert combined.count("El SDK no pudo cargar este juego") == 1
+    assert combined.count("ModuleNotFoundError") == 1
+    assert "Full traceback" not in combined
     assert "módulos propios (saga)" in combined
     assert "no es compatible" in combined
+    assert combined.index("El SDK no pudo cargar") < combined.index(
+        "ModuleNotFoundError"
+    )
+    assert not (tmp_path / "copy").exists()
     logs = list((tmp_path / "project" / "logs").glob("*.log"))
     assert logs
     log_text = logs[0].read_text(encoding="utf-8")
     assert "No module named 'saga'" in log_text
+    assert "Full traceback" not in log_text
     assert "The vault door hums" not in log_text

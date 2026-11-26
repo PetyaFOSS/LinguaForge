@@ -634,12 +634,22 @@ class LinguaForgeApp:
 
     def _error_dialog(self, code: int, reason: str, lines: list[str]) -> None:
         top = tk.Toplevel(self.root)
-        top.title(f"Error {code}")
+        title = "Juego no compatible" if code == 9 else f"Error {code}"
+        top.title(title)
         top.transient(self.root)
         top.grab_set()
         frame = ttk.Frame(top, padding=self.pad)
         frame.pack(fill="both", expand=True)
-        header = f"Error {code}: {reason}\n\nLog: {self.last_log or 'no disponible'}"
+        if code == 9:
+            header = (
+                f"Juego no compatible\n\n{reason}\n\n"
+                f"Log: {self.last_log or 'no disponible'}"
+            )
+        else:
+            header = (
+                f"Error {code}: {reason}\n\n"
+                f"Log: {self.last_log or 'no disponible'}"
+            )
         ttk.Label(
             frame,
             text=header,
@@ -706,7 +716,9 @@ class LinguaForgeApp:
             reason, lines = self._error_details()
             self.show_details()
             self._append_log_lines(lines)
-            self.stage_var.set(f"Error {code}.")
+            self.stage_var.set(
+                "Juego no compatible." if code == 9 else f"Error {code}."
+            )
             self._error_dialog(code, reason, lines)
 
     def _show_success(self) -> None:

@@ -571,9 +571,9 @@ def test_zero_units_stops_flow_and_shows_reason(tmp_path: Path) -> None:
         text=True,
         timeout=120,
     )
-    assert completed.returncode == 7
-    assert "ERROR 7" in completed.stderr
-    assert "no obtuvo unidades" in completed.stderr
+    assert completed.returncode == 9
+    assert "ERROR 9" in completed.stderr
+    assert "Juego no compatible" in completed.stderr
     assert "módulos propios" in completed.stderr
     stages = calls.read_text(encoding="utf-8").split()
     assert "translate" not in stages

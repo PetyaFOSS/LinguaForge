@@ -65,9 +65,6 @@ LOG_FILE=""
 STATE_LOG_DIR=""
 GAME=""
 SDK=""
-SDK_FOR_EXTRACT=""
-SDK_WRAPPER_DIR=""
-SDK_CAPTURE=""
 LAST_GAME=""
 LAST_SDK=""
 CLI=""
@@ -78,6 +75,8 @@ RENPY_LANG=""
 CHAIN=""
 PROJECT=""
 COPY=""
+COPY_CREATED=0
+KEEP_COPY=0
 RESUME=0
 SKIP_COPY=0
 
@@ -109,8 +108,21 @@ sanitize_log() {
   [[ -f "$LOG_FILE" ]] || return 0
   local tmp
   tmp=$(mktemp "$LOG_FILE.XXXXXX")
-  sanitize_stream <"$LOG_FILE" >"$tmp" || true
+  sanitize_stream <"$LOG_FILE" \
+    | sed -E 's/Full traceback:?//Ig' \
+    | awk '!seen[$0]++' >"$tmp" || true
   mv "$tmp" "$LOG_FILE"
+}
+
+clean_sdk_detail() {
+  [[ -f "$LOG_FILE" ]] || return 0
+  grep -aiE 'error|exception|no module named|modulenotfounderror|traceback|\.py|\.rpy|line [0-9]+' \
+    "$LOG_FILE" 2>/dev/null \
+    | grep -avE '^(ERROR|LOG|PROGRESS) ' \
+    | grep -avE '^error: El SDK (falló|superó)' \
+    | sed -E 's/ El SDK no pudo cargar este juego.*$//' \
+    | awk 'NF && !seen[$0]++' \
+    | tail -n 20 || true
 }
 
 promote_log() {
@@ -132,6 +144,7 @@ exit_message() {
     6) printf '%s\n' "Placeholders o inyección inválidos" ;;
     7) printf '%s\n' "El extractor no obtuvo unidades" ;;
     8) printf '%s\n' "Reinicio bloqueado: hay trabajo sin respaldar" ;;
+    9) printf '%s\n' "Juego no compatible" ;;
     *) printf 'Error desconocido (%s)\n' "$1" ;;
   esac
 }
@@ -210,15 +223,8 @@ cleanup() {
         ;;
     esac
   fi
-  if [[ -n "$SDK_WRAPPER_DIR" && -d "$SDK_WRAPPER_DIR" ]]; then
-    case "$SDK_WRAPPER_DIR" in
-      "$TMP_ROOT"/linguaforge-sdk.*)
-        rm -rf -- "$SDK_WRAPPER_DIR"
-        ;;
-      *)
-        say "aviso: no se elimina $SDK_WRAPPER_DIR (fuera de $TMP_ROOT)"
-        ;;
-    esac
+  if ((COPY_CREATED && ! KEEP_COPY)); then
+    remove_created_copy || true
   fi
   promote_log || true
   exit "$rc"
@@ -250,23 +256,36 @@ cancel_user() {
 }
 
 handle_error() {
-  local code="$1" msg text tail15 hint=""
+  local code="$1" msg text tail15 hint="" detail=""
   if ((code == 0)); then
     code=1
   fi
-  msg=$(exit_message "$code")
   sanitize_log || true
   hint=$(sdk_module_hint)
-  tail15=$(tail -n 15 "$LOG_FILE" 2>/dev/null | sanitize_stream | tail -n 15)
+  if [[ -n "$hint" && "$code" != "8" && "$code" != "130" ]]; then
+    code=9
+  fi
+  msg=$(exit_message "$code")
+  detail=$(clean_sdk_detail)
+  if [[ -n "$detail" ]]; then
+    tail15="$detail"
+  else
+    tail15=$(tail -n 15 "$LOG_FILE" 2>/dev/null | sanitize_stream | tail -n 15)
+  fi
   progress_stop || true
   if ((HEADLESS)); then
     printf 'ERROR %s %s\n' "$code" "$msg" >&2
     if [[ -n "$hint" ]]; then
       printf '%s\n' "$hint" >&2
     fi
+    if [[ -n "$detail" ]]; then
+      printf '%s\n' "$detail" >&2
+    fi
     printf 'LOG %s\n' "$LOG_FILE" >&2
   else
-    if [[ -n "$hint" ]]; then
+    if [[ "$code" == "9" ]]; then
+      text=$(printf '%s\n\n%s\n\n%s\n\nLog: %s' "$msg" "$hint" "$tail15" "$LOG_FILE")
+    elif [[ -n "$hint" ]]; then
       text=$(printf 'Error %s: %s\n\n%s\n\n%s\n\nLog: %s' "$code" "$msg" "$hint" "$tail15" "$LOG_FILE")
     else
       text=$(printf 'Error %s: %s\n\n%s\n\nLog: %s' "$code" "$msg" "$tail15" "$LOG_FILE")
@@ -515,26 +534,6 @@ find_cli() {
     return 0
   fi
   return 1
-}
-
-prepare_sdk_wrapper() {
-  SDK_FOR_EXTRACT="$SDK"
-  [[ -n "$SDK" && -x "$SDK/renpy.sh" ]] || return 0
-  SDK_WRAPPER_DIR=$(mktemp -d "$TMP_ROOT/linguaforge-sdk.XXXXXX")
-  SDK_CAPTURE="$SDK_WRAPPER_DIR/sdk-capture.log"
-  local real capture
-  real=$(printf '%q' "$SDK/renpy.sh")
-  capture=$(printf '%q' "$SDK_CAPTURE")
-  printf '#!/bin/bash\nset -o pipefail\n%s "$@" 2>&1 | tee -a %s\n' \
-    "$real" "$capture" >"$SDK_WRAPPER_DIR/renpy.sh"
-  chmod +x "$SDK_WRAPPER_DIR/renpy.sh"
-  SDK_FOR_EXTRACT="$SDK_WRAPPER_DIR"
-}
-
-filter_sdk_capture() {
-  [[ -n "$SDK_CAPTURE" && -f "$SDK_CAPTURE" ]] || return 0
-  grep -iE 'error|exception|no module named|modulenotfounderror|traceback|\.py|\.rpy|line [0-9]+' \
-    "$SDK_CAPTURE" 2>/dev/null | tail -n 20 | sanitize_stream >>"$LOG_FILE" || true
 }
 
 sdk_module_hint() {
@@ -845,6 +844,23 @@ backup_path_for() {
   printf '%s\n' "$candidate"
 }
 
+remove_created_copy() {
+  [[ "$COPY_CREATED" == "1" && -n "$COPY" ]] || return 0
+  local copy_real game_real project_real home_real
+  copy_real=$(realpath -m "$COPY")
+  game_real=$(realpath -m "$GAME")
+  project_real=$(realpath -m "$PROJECT")
+  home_real=$(realpath -m "$HOME")
+  [[ "$copy_real" != "/" && "$copy_real" != "$game_real" ]] || return 1
+  [[ "$copy_real" != "$project_real" && "$copy_real" != "$home_real" ]] || return 1
+  case "$copy_real/" in
+    "$game_real/"*) return 1 ;;
+  esac
+  say "aviso: se elimina la copia incompleta creada por esta ejecución: $COPY"
+  rm -rf -- "$COPY"
+  COPY_CREATED=0
+}
+
 reset_project() {
   local backup="" message
   if project_has_valuable_work; then
@@ -880,6 +896,9 @@ handle_no_units() {
   warnings=$(grep -E '^(aviso|warning|ERROR|error):' "$LOG_FILE" 2>/dev/null \
     | tail -n 8 | sanitize_stream | tail -n 8)
   hint=$(sdk_module_hint)
+  if [[ -n "$hint" ]]; then
+    handle_error 9
+  fi
   message="El extractor no obtuvo unidades."
   if [[ -n "$hint" ]]; then
     message="$message $hint"
@@ -1109,18 +1128,21 @@ main() {
     project_ready=1
   fi
 
-  if ((copy_complete && project_ready)); then
+  if [[ -e "$COPY" ]] && (( ! copy_complete )); then
+    if ! ui_question "La copia jugable existe pero está incompleta:\n\n$COPY\n\n¿Reiniciarla?"; then
+      cancel_user
+    fi
+    rm -rf "$COPY"
+  fi
+
+  if ((project_ready)); then
     RESUME=1
-    SKIP_COPY=1
+    if ((copy_complete)); then
+      SKIP_COPY=1
+    fi
     ui_info "Reanudando desde el último checkpoint: se conservarán las unidades ya traducidas."
   else
-    if [[ -e "$COPY" ]] && (( ! copy_complete )); then
-      if ! ui_question "La copia jugable existe pero está incompleta:\n\n$COPY\n\n¿Reiniciarla?"; then
-        cancel_user
-      fi
-      rm -rf "$COPY"
-    fi
-    if [[ -d "$PROJECT" ]] && (( ! (copy_complete && project_ready) )); then
+    if [[ -d "$PROJECT" ]]; then
       reset_project
     fi
     if ((copy_complete)); then
@@ -1147,27 +1169,14 @@ main() {
     *) CHAIN="glossary,tm,opus_mt,manual" ;;
   esac
 
-  if (( ! RESUME )); then
-    prepare_sdk_wrapper
-  fi
-
   progress_start
   if (( ! RESUME )); then
-    if (( ! SKIP_COPY )); then
-      if [[ -e "$COPY" ]]; then
-        die 2 "el destino de la copia ya existe: $COPY"
-      fi
-      mkdir -p "$COPY"
-      run_stage 5 "Etapa 1 de 5: copiando juego" cp -a "$GAME"/. "$COPY"/
-      : >"$COPY/.linguaforge_copy_ok"
-    fi
-    run_stage 10 "Etapa 1 de 5: iniciando proyecto" "$CLI" init "$COPY" --project "$PROJECT"
+    run_stage 10 "Etapa 1 de 5: iniciando proyecto" "$CLI" init "$GAME" --project "$PROJECT"
     local extract_rc=0
     run_monitored 15 "Etapa 2 de 5: extrayendo" \
-      "$CLI" --verbose extract --project "$PROJECT" --sdk "$SDK_FOR_EXTRACT" \
+      "$CLI" extract --project "$PROJECT" --sdk "$SDK" \
       || extract_rc=$?
     if ((extract_rc != 0)); then
-      filter_sdk_capture
       handle_error "$extract_rc"
     fi
     if (( $(units_total) == 0 )); then
@@ -1190,12 +1199,24 @@ main() {
   if ((rc != 0)); then
     handle_error "$rc"
   fi
-  run_stage 85 "Etapa 4 de 5: inyectando" "$CLI" inject --project "$PROJECT"
+
+  if (( ! SKIP_COPY )); then
+    if [[ -e "$COPY" ]]; then
+      die 2 "el destino de la copia ya existe: $COPY"
+    fi
+    mkdir -p "$COPY"
+    COPY_CREATED=1
+    run_stage 82 "Etapa 4 de 5: copiando juego" cp -a "$GAME"/. "$COPY"/
+    : >"$COPY/.linguaforge_copy_ok"
+  fi
+  run_stage 88 "Etapa 5 de 5: inyectando" \
+    "$CLI" inject --project "$PROJECT" --game-path "$COPY"
   if [[ ! -d "$COPY/game/tl/$RENPY_LANG" && ! -d "$COPY/game/tl/${RENPY_LANG}_lf" ]]; then
     handle_error 6
   fi
   run_stage 95 "Etapa 5 de 5: verificando" "$SDK/renpy.sh" "$COPY" lint
   create_wrapper
+  KEEP_COPY=1
   if ! progress_update 100 "Etapa 5 de 5: listo"; then
     handle_cancel
   fi

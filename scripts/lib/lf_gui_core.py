@@ -288,6 +288,7 @@ def exit_message(code: int) -> str:
         6: "Placeholders o inyección inválidos",
         7: "El extractor no obtuvo unidades",
         8: "Reinicio bloqueado: hay trabajo sin respaldar",
+        9: "Juego no compatible",
         130: "Cancelado por el usuario",
     }
     return messages.get(code, f"Error desconocido ({code})")
@@ -308,7 +309,13 @@ def filter_sdk_lines(text: str, limit: int = 20) -> list[str]:
             continue
         if _SDK_LINE_RE.search(line):
             selected.append(line)
-    return selected[-limit:]
+    unique: list[str] = []
+    for line in selected:
+        if re.search(r"full traceback", line, re.IGNORECASE):
+            continue
+        if line not in unique:
+            unique.append(line)
+    return unique[-limit:]
 
 
 def sdk_module_name(lines: Iterable[str]) -> str | None:

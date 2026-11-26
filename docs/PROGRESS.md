@@ -1303,3 +1303,24 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - `pytest -q -ra`: **358 passed, 3 skipped**.
 - El envoltorio de la GUI ya no es necesario para la causa; se deja como está
   y se anota en DECISIONS.
+
+---
+
+## Fase 10.11 — Fallar rápido con juegos no compatibles ✅
+
+- La extracción usa el juego original y la copia ligera del workspace; la
+  copia completa se crea solo después de traducir y se inyecta con
+  `--game-path`.
+- Si falla antes de la copia, no queda nada fuera del proyecto. Si falla
+  después, se elimina solo la copia creada por esta ejecución, con
+  comprobación de ruta.
+- Código 9 «Juego no compatible» para `No module named`; cabecera específica,
+  explicación primero y un detalle filtrado deduplicado.
+- Se eliminó el envoltorio de `renpy.sh`; el error detallado ya viene de
+  `sdk.run`.
+- Summertime Saga real: código 9, sin copia, sin `Full traceback`, 0
+  `PROGRESS` duplicados.
+- Flujo correcto con copia completa y hash del original intacto.
+- `pytest -q -ra`: **358 passed, 3 skipped**; shellcheck limpio;
+  `git diff --stat -- src` vacío.
+- No probado: ventana Tk real, KDE/GNOME/Wayland y fallo real de disco.
