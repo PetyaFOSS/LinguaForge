@@ -43,6 +43,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 10.7b — Reinicio seguro](#fase-107b--reinicio-seguro)
 - [Fase 10.8 — Ventana única Tkinter](#fase-108--ventana-única-tkinter)
 - [Fase 10.9 — Causa real de errores y etiquetas portables](#fase-109--causa-real-de-errores-y-etiquetas-portables)
+- [Fase 10.10 — Salida del SDK en el error](#fase-1010--salida-del-sdk-en-el-error)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -3210,3 +3211,72 @@ líneas `File "...", line ...`, sin texto del juego.
 - La ventana Tk real en pantalla y los diálogos nativos; `xvfb-run` sigue sin
   estar instalado.
 - KDE, GNOME y Wayland no se validaron visualmente.
+
+## Fase 10.10 — Salida del SDK en el error
+
+### Diagnóstico
+
+Antes del cambio, `linguaforge extract` solo mostraba:
+
+```
+error: El SDK falló con código 1.
+```
+
+La causa estaba en que Ren'Py escribe el fallo en **stdout** y `sdk.run` solo
+incorporaba el final de **stderr**:
+
+```
+ModuleNotFoundError: No module named 'saga'
+File "game/src/+config.rpy", line 2, in _execute_python_hide
+```
+
+### Cambio en `sdk.py`
+
+`_filtered_output()` combina las últimas líneas de stdout y stderr y conserva
+solo las que contienen `Error`, `Exception`, `No module named`,
+`ModuleNotFoundError`, `Traceback`, `.py/.rpy` o `line N`, con un máximo de
+20 líneas y 2000 caracteres. También se aplica al timeout.
+
+El mensaje conserva el prefijo y el `exit_code` actuales:
+
+```
+El SDK falló con código 1. <líneas filtradas>
+```
+
+Si aparece `No module named '<x>'`, se añade:
+
+```
+El SDK no pudo cargar este juego: usa módulos propios (<x>).
+Este juego no es compatible con esta versión.
+```
+
+Comprobación real con Summertime Saga (solo lectura del juego):
+
+```
+error: El SDK falló con código 1. Full traceback:
+...
+ModuleNotFoundError: No module named 'saga'
+...
+El SDK no pudo cargar este juego: usa módulos propios (saga).
+Este juego no es compatible con esta versión.
+```
+
+No se incluyó texto del juego; solo líneas técnicas y rutas.
+
+### GUI
+
+El envoltorio de `renpy.sh` que añadió la Fase 10.9 sigue funcionando, pero
+ahora **sobra para obtener la causa**, porque `sdk.run` ya incorpora stdout.
+Se dejó intacto porque esta fase solo permite tocar `sdk.py`, `tests/` y
+`docs/`; puede simplificarse en una fase posterior.
+
+### Tests
+
+- SDK falso con el error en stdout → mensaje con `No module named` y la
+  explicación de módulo propio.
+- SDK falso con el error en stderr → se incluye el final de stderr.
+- SDK falso con error en ambos → se incluyen ambos.
+- 30 líneas técnicas → solo se conservan 20.
+- Texto ajeno al error no aparece en el mensaje.
+- Tests existentes sin cambios.
+- `pytest -q -ra`: **358 passed, 3 skipped**.

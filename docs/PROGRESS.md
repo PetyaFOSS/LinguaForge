@@ -1287,3 +1287,19 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - `pytest -q -ra`: **354 passed, 3 skipped**; shellcheck limpio;
   `git diff --stat -- src` vacío.
 - No probado: ventana Tk real, KDE/GNOME/Wayland y diálogos nativos.
+
+---
+
+## Fase 10.10 — Salida del SDK en el error ✅
+
+- `sdk.run` ahora combina stdout y stderr filtrados (máximo 20 líneas) en la
+  excepción, conservando `El SDK falló con código N.` y el `exit_code`.
+- Si detecta `No module named '<x>'`, añade la explicación de módulos propios
+  y versión incompatible.
+- Reproducción real con Summertime Saga: el error ya incluye
+  `ModuleNotFoundError: No module named 'saga'` y la explicación, sin texto
+  del juego.
+- Tests nuevos para stdout, stderr, ambos y límite de líneas.
+- `pytest -q -ra`: **358 passed, 3 skipped**.
+- El envoltorio de la GUI ya no es necesario para la causa; se deja como está
+  y se anota en DECISIONS.

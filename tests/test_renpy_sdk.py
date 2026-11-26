@@ -102,3 +102,64 @@ def test_detect_game_engine_version(tmp_path: Path) -> None:
     )
     assert sdk.detect_game_engine_version(game) == (8, 5, 2, 26010301)
     assert sdk.detect_game_engine_version(tmp_path / "nada") is None
+
+
+def _run_failure(
+    tmp_path: Path, body: str
+) -> LinguaForgeError:
+    sdk_dir = _make_sdk(tmp_path / "sdk_fallo", body=body)
+    with pytest.raises(LinguaForgeError) as error:
+        sdk.run(sdk_dir, tmp_path, ["translate", "spanish"], timeout=30)
+    return error.value
+
+
+def test_run_error_includes_stdout_and_module_hint(tmp_path: Path) -> None:
+    error = _run_failure(
+        tmp_path,
+        'printf \'%s\\n\' "ModuleNotFoundError: No module named \'saga\'"\n'
+        'printf \'%s\\n\' "TEXTO DEL JUEGO"\n'
+        "exit 1",
+    )
+    message = str(error)
+    assert "El SDK falló con código 1." in message
+    assert "No module named 'saga'" in message
+    assert "módulos propios (saga)" in message
+    assert "no es compatible" in message
+    assert "TEXTO DEL JUEGO" not in message
+    assert error.exit_code == 1
+
+
+def test_run_error_includes_stderr(tmp_path: Path) -> None:
+    error = _run_failure(
+        tmp_path,
+        'printf \'%s\\n\' "Exception: fallo de prueba" >&2\n'
+        'printf \'%s\\n\' "TEXTO DEL JUEGO" >&2\n'
+        "exit 1",
+    )
+    message = str(error)
+    assert "El SDK falló con código 1." in message
+    assert "Exception: fallo de prueba" in message
+    assert "TEXTO DEL JUEGO" not in message
+    assert "módulos propios" not in message
+
+
+def test_run_error_includes_stdout_and_stderr(tmp_path: Path) -> None:
+    error = _run_failure(
+        tmp_path,
+        'printf \'%s\\n\' "ModuleNotFoundError: No module named \'saga\'"\n'
+        'printf \'%s\\n\' "Error: fallo adicional" >&2\n'
+        "exit 1",
+    )
+    message = str(error)
+    assert "No module named 'saga'" in message
+    assert "Error: fallo adicional" in message
+    assert "módulos propios (saga)" in message
+
+
+def test_run_error_limits_filtered_lines(tmp_path: Path) -> None:
+    body = "\n".join(
+        f'printf \'%s\\n\' "Error linea {index}"' for index in range(30)
+    )
+    error = _run_failure(tmp_path, body + "\nexit 1")
+    message = str(error)
+    assert message.count("Error linea") == 20

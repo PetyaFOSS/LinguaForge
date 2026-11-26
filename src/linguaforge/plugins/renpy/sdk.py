@@ -87,12 +87,63 @@ def _command_prefix(sdk: Path) -> list[str]:
     raise SdkNotFoundError(SDK_NOT_FOUND_MESSAGE)
 
 
-def _tail_stderr(stderr: str | bytes | None) -> str:
-    if stderr is None:
+_OUTPUT_LINE_RE = re.compile(
+    r"(?i)(error|exception|no module named|modulenotfounderror|traceback)"
+    r"|\.(py|rpy)(?::\d+)?|line\s+\d+"
+)
+
+
+def _decode_output(value: str | bytes | None) -> str:
+    if value is None:
         return ""
-    if isinstance(stderr, bytes):
-        stderr = stderr.decode("utf-8", errors="replace")
-    return "\n".join(stderr.splitlines()[-20:])[:2000]
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return value
+
+
+def _filtered_output(
+    stdout: str | bytes | None,
+    stderr: str | bytes | None,
+    limit: int = 20,
+) -> str:
+    """Últimas líneas técnicas de stdout/stderr, sin texto del juego."""
+    lines: list[str] = []
+    for raw in (
+        _decode_output(stdout).splitlines()
+        + _decode_output(stderr).splitlines()
+    ):
+        line = raw.strip()
+        if not line or len(line) > 500:
+            continue
+        if _OUTPUT_LINE_RE.search(line):
+            lines.append(line)
+    return "\n".join(lines[-limit:])[:2000]
+
+
+def _module_hint(output: str) -> str:
+    match = re.search(r"No module named\s+['\"]?([A-Za-z0-9_.]+)", output)
+    if match is None:
+        return ""
+    module = match.group(1)
+    return (
+        "El SDK no pudo cargar este juego: usa módulos propios "
+        f"({module}). Este juego no es compatible con esta versión."
+    )
+
+
+def _failure_message(
+    code: int,
+    stdout: str | bytes | None,
+    stderr: str | bytes | None,
+) -> str:
+    detail = _filtered_output(stdout, stderr)
+    message = f"El SDK falló con código {code}."
+    if detail:
+        message = f"{message} {detail}"
+    hint = _module_hint(detail)
+    if hint:
+        message = f"{message} {hint}"
+    return message
 
 
 def run(
@@ -119,15 +170,20 @@ def run(
             env=env,
         )
     except subprocess.TimeoutExpired as exc:
-        detail = _tail_stderr(exc.stderr)
-        raise LinguaForgeError(
-            f"El SDK superó el timeout de {timeout}s. {detail}".strip()
-        ) from exc
+        detail = _filtered_output(exc.stdout, exc.stderr)
+        hint = _module_hint(detail)
+        message = f"El SDK superó el timeout de {timeout}s."
+        if detail:
+            message = f"{message} {detail}"
+        if hint:
+            message = f"{message} {hint}"
+        raise LinguaForgeError(message.strip()) from exc
 
     if completed.returncode != 0:
-        detail = _tail_stderr(completed.stderr)
         raise LinguaForgeError(
-            f"El SDK falló con código {completed.returncode}. {detail}".strip()
+            _failure_message(
+                completed.returncode, completed.stdout, completed.stderr
+            )
         )
     return completed
 
