@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import signal
+import sqlite3
 import subprocess
 import time
 from collections import Counter
@@ -255,6 +256,7 @@ def fake_zenity_flow(
     engine: str = "argos",
     install_answer: int = 1,
     sdk_cancel: bool = False,
+    reset_answer: int = 1,
 ) -> tuple[Path, Path, dict[str, str], Path, Path]:
     game = prepare_game(tmp_path)
     sdk = fake_sdk(tmp_path)
@@ -294,6 +296,7 @@ def fake_zenity_flow(
         '  *"--list"*"Corregir carpeta"*) printf \'%s\\n\' "Usar la carpeta contenedora" ;;\n'
         '  *"--list"*"Confirmar"*) printf \'%s\\n\' "Continuar" ;;\n'
         '  *"--question"*"Instalar modelo OPUS-MT"*) exit "${FAKE_INSTALL_ANSWER:-1}" ;;\n'
+        '  *"--question"*"trabajo"*) exit "${FAKE_RESET_ANSWER:-1}" ;;\n'
         '  *"--question"*) exit 1 ;;\n'
         "  *) exit 0 ;;\n"
         "esac\n",
@@ -315,6 +318,7 @@ def fake_zenity_flow(
         "FAKE_ENGINE": engine,
         "FAKE_INSTALL_ANSWER": str(install_answer),
         "FAKE_SDK_CANCEL": "1" if sdk_cancel else "0",
+        "FAKE_RESET_ANSWER": str(reset_answer),
         "XDG_STATE_HOME": str(tmp_path / "state"),
     }
     return game, sdk, env, log, config_dir
@@ -642,3 +646,165 @@ def test_incomplete_project_with_empty_units_restarts(tmp_path: Path) -> None:
     assert stages.count("extract") == 1
     assert "translate" in stages
     assert "inject" in stages
+
+
+def _project_with_work(tmp_path: Path, *, human_tm: bool = False) -> Path:
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "linguaforge.toml").write_text(
+        '[project]\nname = "con_trabajo"\nengine = "renpy"\n'
+        'source_lang = "en"\ntarget_lang = "es"\n'
+        'game_path = "/tmp/original"\n',
+        encoding="utf-8",
+    )
+    (project / "units.json").write_text(
+        json.dumps(
+            {
+                "schema": 1,
+                "engine": "renpy",
+                "units": [
+                    {
+                        "id": "u1",
+                        "source": "x",
+                        "target": "hecho",
+                        "status": "reviewed",
+                    }
+                ],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    if human_tm:
+        connection = sqlite3.connect(project / "tm.sqlite")
+        connection.execute(
+            "CREATE TABLE entries (src_lang TEXT NOT NULL, tgt_lang TEXT NOT NULL, "
+            "source_norm TEXT NOT NULL, source TEXT NOT NULL, target TEXT NOT NULL, "
+            "quality TEXT NOT NULL, created_at TEXT NOT NULL, project TEXT, length INTEGER)"
+        )
+        connection.execute(
+            "INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ("en", "es", "x", "x", "hecho", "human", "2026-01-01", None, 1),
+        )
+        connection.commit()
+        connection.close()
+    return project
+
+
+def test_reviewed_unit_blocks_headless_reset(tmp_path: Path) -> None:
+    _cli, env, calls, _tee = fake_cli_flow(tmp_path)
+    project = _project_with_work(tmp_path)
+    before = (project / "units.json").read_bytes()
+    completed = subprocess.run(
+        [str(GUI), "--headless"],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode == 8
+    assert "ERROR 8" in completed.stderr
+    assert "trabajo" in completed.stderr
+    assert "LF_FORCE_RESET=1" in completed.stderr
+    assert (project / "units.json").read_bytes() == before
+    assert not list(tmp_path.glob("project.bak-*"))
+    assert "init" not in calls.read_text(encoding="utf-8").split()
+
+
+def test_force_reset_backs_up_reviewed_unit(tmp_path: Path) -> None:
+    _cli, env, calls, _tee = fake_cli_flow(tmp_path)
+    env["LF_FORCE_RESET"] = "1"
+    project = _project_with_work(tmp_path)
+    completed = subprocess.run(
+        [str(GUI), "--headless"],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode == 0, completed.stderr
+    backups = list(tmp_path.glob("project.bak-*"))
+    assert len(backups) == 1
+    backed_up = json.loads(
+        (backups[0] / "units.json").read_text(encoding="utf-8")
+    )
+    assert backed_up["units"][0]["target"] == "hecho"
+    stages = calls.read_text(encoding="utf-8").split()
+    assert "init" in stages
+    assert "extract" in stages
+
+
+def test_empty_units_reset_without_backup(tmp_path: Path) -> None:
+    _cli, env, calls, _tee = fake_cli_flow(tmp_path)
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "linguaforge.toml").write_text(
+        '[project]\nname = "vacio"\nengine = "renpy"\n'
+        'source_lang = "en"\ntarget_lang = "es"\n'
+        'game_path = "/tmp/vacio"\n',
+        encoding="utf-8",
+    )
+    (project / "units.json").write_text(
+        '{"schema": 1, "engine": "renpy", "units": []}\n',
+        encoding="utf-8",
+    )
+    completed = subprocess.run(
+        [str(GUI), "--headless"],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert not list(tmp_path.glob("project.bak-*"))
+    stages = calls.read_text(encoding="utf-8").split()
+    assert "init" in stages
+    assert "extract" in stages
+
+
+def test_human_tm_blocks_headless_reset(tmp_path: Path) -> None:
+    _cli, env, calls, _tee = fake_cli_flow(tmp_path)
+    project = _project_with_work(tmp_path, human_tm=True)
+    tm_before = (project / "tm.sqlite").read_bytes()
+    completed = subprocess.run(
+        [str(GUI), "--headless"],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode == 8
+    assert "ERROR 8" in completed.stderr
+    assert (project / "tm.sqlite").read_bytes() == tm_before
+    assert not list(tmp_path.glob("project.bak-*"))
+    assert "init" not in calls.read_text(encoding="utf-8").split()
+
+
+def test_interactive_reset_asks_and_backs_up_work(tmp_path: Path) -> None:
+    _game, _sdk, env, log, _config = fake_zenity_flow(
+        tmp_path, reset_answer=0
+    )
+    project = _project_with_work(tmp_path)
+    completed = subprocess.run(
+        [str(GUI)],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode == 0, completed.stderr
+    backups = list(tmp_path.glob("project.bak-*"))
+    assert len(backups) == 1
+    backed_up = json.loads(
+        (backups[0] / "units.json").read_text(encoding="utf-8")
+    )
+    assert backed_up["units"][0]["status"] == "reviewed"
+    text = log.read_text(encoding="utf-8")
+    assert "trabajo" in text
+    assert "Copia de seguridad" in text or "copia de seguridad" in text
+    assert not (project / "units.json").exists()

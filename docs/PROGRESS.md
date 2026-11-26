@@ -1230,3 +1230,19 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - Tests nuevos: solo logs, proyecto incompleto, 0 unidades, fallo con `tee`,
   cancelación del SDK. `pytest -q -ra`: **335 passed, 2 skipped**;
   `shellcheck` limpio; `git diff --stat -- src` vacío.
+
+---
+
+## Fase 10.7b — Reinicio seguro ✅
+
+- El reinicio borraba `workspace/`, `linguaforge.toml`, `units.json`,
+  `tm.sqlite` y `glossary.csv`, conservando `logs/`.
+- Antes de reiniciar se detectan unidades con `target`/`reviewed` y entradas
+  `human` en la TM. Con trabajo: en interactivo pregunta y crea
+  `<proyecto>.bak-AAAAMMDD-HHMMSS`; en headless aborta con código 8 salvo
+  `LF_FORCE_RESET=1` (que también hace copia).
+- Sin trabajo (`units: []`): reinicio directo, sin pregunta ni copia.
+- Tests nuevos: unidad revisada bloquea, fuerza con copia, TM humana bloquea,
+  proyecto vacío reinicia sin copia, interactivo pregunta y respalda.
+- `pytest -q -ra`: **340 passed, 2 skipped**; `shellcheck` limpio;
+  `git diff --stat -- src` vacío.

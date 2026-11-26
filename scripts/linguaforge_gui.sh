@@ -110,6 +110,7 @@ exit_message() {
     5) printf '%s\n' "Proveedor no disponible" ;;
     6) printf '%s\n' "Placeholders o inyección inválidos" ;;
     7) printf '%s\n' "El extractor no obtuvo unidades" ;;
+    8) printf '%s\n' "Reinicio bloqueado: hay trabajo sin respaldar" ;;
     *) printf 'Error desconocido (%s)\n' "$1" ;;
   esac
 }
@@ -660,7 +661,83 @@ project_is_complete() {
   (( $(units_total) > 0 ))
 }
 
+units_have_work() {
+  local file="$PROJECT/units.json"
+  if [[ ! -f "$file" ]]; then
+    printf '0\n'
+    return 0
+  fi
+  python3 -I -c 'import json,sys
+try:
+    data = json.load(open(sys.argv[1], encoding="utf-8"))
+    units = data.get("units", [])
+    print(1 if any(unit.get("target") is not None or unit.get("status") == "reviewed" for unit in units) else 0)
+except Exception:
+    print(1)' "$file" 2>/dev/null || printf '1\n'
+}
+
+tm_has_human() {
+  local db="$PROJECT/tm.sqlite"
+  if [[ ! -f "$db" ]]; then
+    printf '0\n'
+    return 0
+  fi
+  python3 -I -c 'import sqlite3,sys
+connection = None
+try:
+    connection = sqlite3.connect(sys.argv[1])
+    row = connection.execute("SELECT 1 FROM entries WHERE quality = ? LIMIT 1", ("human",)).fetchone()
+    print(1 if row else 0)
+except Exception:
+    print(1)
+finally:
+    if connection is not None:
+        connection.close()' "$db" 2>/dev/null || printf '1\n'
+}
+
+project_has_valuable_work() {
+  if [[ "$(units_have_work)" == "1" ]]; then
+    return 0
+  fi
+  if [[ "$(tm_has_human)" == "1" ]]; then
+    return 0
+  fi
+  return 1
+}
+
+backup_path_for() {
+  local stamp candidate n=1
+  stamp=$(date +%Y%m%d-%H%M%S)
+  candidate="${PROJECT}.bak-${stamp}"
+  while [[ -e "$candidate" ]]; do
+    candidate="${PROJECT}.bak-${stamp}-${n}"
+    n=$((n + 1))
+  done
+  printf '%s\n' "$candidate"
+}
+
 reset_project() {
+  local backup="" message
+  if project_has_valuable_work; then
+    backup=$(backup_path_for)
+    message=$(printf 'El proyecto contiene trabajo (unidades traducidas o revisadas, o TM humana).\n\nSe guardará una copia de seguridad en:\n%s\n\n¿Reiniciar el proyecto de todos modos?' "$backup")
+    if ((HEADLESS)); then
+      if [[ "${LF_FORCE_RESET:-0}" != "1" ]]; then
+        say "El proyecto contiene trabajo (unidades traducidas o revisadas, o TM humana)."
+        say "No se reinició. Define LF_FORCE_RESET=1 para forzar el reinicio con copia."
+        handle_error 8
+      fi
+    else
+      if ! ui_question "$message"; then
+        cancel_user
+      fi
+    fi
+    if ! cp -a "$PROJECT" "$backup" 2>>"$LOG_FILE"; then
+      say "No se pudo crear la copia de seguridad: $backup"
+      handle_error 8
+    fi
+    say "copia de seguridad: $backup"
+  fi
   rm -rf "$PROJECT/workspace"
   rm -f \
     "$PROJECT/linguaforge.toml" \
@@ -917,9 +994,6 @@ main() {
       rm -rf "$COPY"
     fi
     if [[ -d "$PROJECT" ]] && (( ! (copy_complete && project_ready) )); then
-      if ! ui_question "El proyecto existe pero no se puede reanudar (faltan unidades extraídas o tl_generated):\n\n$PROJECT\n\n¿Reiniciarlo? Se conservarán los logs."; then
-        cancel_user
-      fi
       reset_project
     fi
     if ((copy_complete)); then

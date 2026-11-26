@@ -40,6 +40,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 10.5 — Soporte ru→es y colisiones con el .rpa](#fase-105--soporte-rues-y-colisiones-con-el-rpa)
 - [Fase 10.6 — Flag game-path en inject](#fase-106--flag-game-path-en-inject)
 - [Fase 10.7 — Errores reales en la GUI](#fase-107--errores-reales-en-la-gui)
+- [Fase 10.7b — Reinicio seguro](#fase-107b--reinicio-seguro)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -2954,3 +2955,60 @@ cancelación se perdían.
   zenity falso y CLI falso, además de los tests headless existentes.
 - El extractor real de esos dos juegos (el SDK falla por módulos propios);
   no se modificó `src/`.
+
+## Fase 10.7b — Reinicio seguro
+
+### Qué borraba el reinicio
+
+`reset_project()` eliminaba exactamente:
+
+- `workspace/` completo (recursivo);
+- `linguaforge.toml`;
+- `units.json`;
+- `tm.sqlite`;
+- `glossary.csv`.
+
+Conservaba `logs/` y cualquier otro archivo del proyecto. Si `units.json`
+tenía trabajo o `tm.sqlite` entradas humanas, ese trabajo se perdía.
+
+### Protección del trabajo
+
+Antes de borrar, la GUI comprueba:
+
+- `units.json`: alguna unidad con `target` distinto de `null` **o** estado
+  `reviewed`;
+- `tm.sqlite`: alguna fila con `quality = 'human'`.
+
+Si el archivo está corrupto o no se puede leer, se trata como trabajo
+presente (protección conservadora).
+
+Comportamiento:
+
+- **Interactivo**: pregunta, muestra la ruta de la copia y, si se acepta,
+  crea `<proyecto>.bak-AAAAMMDD-HHMMSS` con `cp -a` antes de borrar. Si se
+  rechaza, sale con 130 sin tocar nada.
+- **`--headless`**: aborta con código 8 y un mensaje que pide
+  `LF_FORCE_RESET=1`. Con `LF_FORCE_RESET=1` se hace igualmente la copia de
+  seguridad y después se reinicia.
+- **Sin trabajo** (`units: []`, sin TM humana): se reinicia sin preguntar ni
+  crear copia.
+
+La copia se crea como hermana del proyecto; si ya existe una con la misma
+marca de tiempo se añade `-1`, `-2`, etc.
+
+### Tests
+
+- 1 unidad `reviewed` sin `tl_generated`: headless aborta con código 8; no se
+  borra nada; no se crea copia.
+- La misma unidad con `LF_FORCE_RESET=1`: se crea una copia
+  `project.bak-*`, la copia conserva `target`/`reviewed` y luego se ejecuta
+  `init` + `extract`.
+- `units: []`: reinicio sin preguntar y sin copia.
+- `tm.sqlite` con una entrada `human`: headless aborta con código 8 y no toca
+  el proyecto.
+- Interactivo con zenity falso: pregunta, crea la copia y conserva la unidad
+  revisada en ella.
+
+`pytest -q -ra`: **340 passed, 2 skipped**.
+`shellcheck -x scripts/*.sh scripts/lib/*.sh`: sin avisos.
+`git diff --stat -- src`: vacío.
