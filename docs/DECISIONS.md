@@ -36,6 +36,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 10.1 — Proveedor OPUS-MT](#fase-101--proveedor-opus-mt)
 - [Fase 10.2 — Soporte para .rpa](#fase-102--soporte-para-rpa)
 - [Fase 10.3 — Deduplicación de strings en el inyector](#fase-103--deduplicación-de-strings-en-el-inyector)
+- [Fase 10.4 — Erradicación de duplicados de strings](#fase-104--erradicación-de-duplicados-de-strings)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -2650,3 +2651,74 @@ zz_linguaforge_strings.rpy:
 lint_exit 0 · already_exists_count 0
 The game contains 13 dialogue blocks, 1 menus, 2 images, and 1 screens.
 ```
+
+## Fase 10.4 — Erradicación de duplicados de strings
+
+### Causa
+
+La limpieza de la Fase 10.3 usaba una expresión regular por líneas. En juegos
+reales como DEEP_VAULT, un archivo de diálogo generado (por ejemplo
+`g_script/.../jeny_quest_0_1_19.rpy`) puede mezclar bloques
+`translate spanish <label>:` con un bloque `translate spanish strings:`. Si la
+cabecera no coincidía exactamente con el patrón, el bloque quedaba en el
+archivo de diálogo y, al existir también en `zz_linguaforge_strings.rpy`,
+Ren'Py abortaba con `A translation for ... already exists`.
+
+### Limpieza profunda
+
+- `_strip_strings_blocks()` ya no recorre líneas con una regex propia: usa las
+  mismas cabeceras y límites de bloque que `tl_parser.parse` (`_HEADER_RE`,
+  `_line_starts`, `_line_content`). Reconstruye el archivo conservando el
+  preámbulo y **solo** los bloques cuyo label no es `strings`.
+- Cualquier bloque `translate <idioma> strings:` se elimina completo, con sus
+  comentarios, `old` y `new`; los archivos de diálogo quedan únicamente con
+  bloques `translate spanish <label>:`.
+- Todos los pares `old`/`new` únicos siguen yendo a
+  `zz_linguaforge_strings.rpy`.
+
+### Validación estricta
+
+Antes de publicar, `_validate_dialogue_outputs()` recorre todos los `.rpy`
+generados (excepto el consolidado `zz_linguaforge_strings.rpy`) y busca:
+
+- una cabecera `translate ... strings:`;
+- una instrucción `old`.
+
+Si encuentra cualquiera, lanza `InjectionError` con el archivo relativo y
+**no escribe nada** en el juego; nunca se publica un parche roto.
+
+### Pruebas
+
+- 10 tests en `tests/test_renpy_injector.py`:
+  - unitario de archivo mixto diálogo + `strings:` → diálogo intacto y string
+    movido al consolidado;
+  - archivo anidado `g_script/quests/jeny_quest_0_1_19.rpy` → `grep` sin
+    `strings:` ni `old "Back"`, bloque de diálogo conservado;
+  - validación interna con una cabecera malformada (`strings :`) → error y
+    juego intacto;
+  - integración con SDK real: `lint` sin `already exists`.
+- Flujo RPA `extract → translate → inject` sigue pasando (5 archivos, incluido
+  el consolidado).
+- `pytest -q -ra`: **316 passed, 2 skipped**; OPUS-MT en verde.
+- No se tocaron `providers/` ni `core/translation_memory.py`.
+
+### Demostración
+
+Fixture con `jeny_quest_0_1_19.rpy` (texto propio "Back", no texto del juego):
+
+```
+$ grep -nE 'strings:|old "Back"' \
+    game/tl/spanish/g_script/quests/jeny_quest_0_1_19.rpy
+NOT_FOUND
+
+$ grep -n 'translate spanish' .../jeny_quest_0_1_19.rpy
+1:translate spanish jeny_quest_0_1_19:
+
+# zz_linguaforge_strings.rpy
+translate spanish strings:
+    old "Back"
+    new "Atrás"
+```
+
+No se usó texto del juego real; el fixture simula la estructura de
+DEEP_VAULT. El flujo completo sobre el DEEP_VAULT real no se ejecutó.

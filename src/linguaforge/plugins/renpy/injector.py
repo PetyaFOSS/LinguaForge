@@ -13,7 +13,13 @@ from typing import Any
 
 from linguaforge.core.errors import InjectionError
 from linguaforge.core.models import InjectionReport, TranslationUnit, UnitStatus
-from linguaforge.plugins.renpy.tl_parser import parse, serialize
+from linguaforge.plugins.renpy.tl_parser import (
+    _HEADER_RE,
+    _line_content,
+    _line_starts,
+    parse,
+    serialize,
+)
 
 
 def _write_text(path: Path, text: str) -> None:
@@ -27,29 +33,58 @@ def _read_text(path: Path) -> str:
         return handle.read()
 
 
-_STRINGS_HEADER_RE = re.compile(r"^\s*translate\s+\S+\s+strings:\s*$")
-_TRANSLATE_HEADER_RE = re.compile(r"^\s*translate\s+\S+\s+[^:\s]+:\s*$")
+_FORBIDDEN_DIALOGUE_RE = re.compile(
+    r"^\s*(?:translate\s+\S+\s+strings:|old\b)",
+    re.MULTILINE,
+)
 
 
 def _strip_strings_blocks(text: str) -> str:
-    """Elimina los bloques `translate <idioma> strings:` de un archivo."""
-    lines = text.splitlines(keepends=True)
-    kept: list[str] = []
-    index = 0
-    while index < len(lines):
-        line = lines[index]
-        clean = line.lstrip("\ufeff").rstrip("\r\n")
-        if _STRINGS_HEADER_RE.match(clean):
-            index += 1
-            while index < len(lines):
-                candidate = lines[index].lstrip("\ufeff").rstrip("\r\n")
-                if _TRANSLATE_HEADER_RE.match(candidate):
-                    break
-                index += 1
+    """Reconstruye el archivo conservando solo bloques de diálogo.
+
+    Usa las mismas cabeceras y límites de bloque que `tl_parser.parse`; así
+    cualquier `translate <idioma> strings:` se descarta por completo, no solo
+    su primera línea.
+    """
+    starts = _line_starts(text)
+    headers: list[tuple[int, str]] = []
+    for index in range(len(starts)):
+        match = _HEADER_RE.match(_line_content(text, starts, index))
+        if match is not None:
+            headers.append((index, match.group(2)))
+    if not headers:
+        return text
+    pieces: list[str] = [text[: starts[headers[0][0]]]]
+    for position, (header_index, label) in enumerate(headers):
+        start = starts[header_index]
+        end = (
+            starts[headers[position + 1][0]]
+            if position + 1 < len(headers)
+            else len(text)
+        )
+        if label == "strings":
             continue
-        kept.append(line)
-        index += 1
-    return "".join(kept)
+        pieces.append(text[start:end])
+    return "".join(pieces)
+
+
+def _validate_dialogue_outputs(outputs: dict[Path, str | bytes]) -> None:
+    """Ningún archivo de diálogo puede conservar strings:/old."""
+    for relative, content in outputs.items():
+        if relative.suffix.lower() != ".rpy":
+            continue
+        if relative.name == "zz_linguaforge_strings.rpy":
+            continue
+        text = (
+            content
+            if isinstance(content, str)
+            else content.decode("utf-8", "replace")
+        )
+        if _FORBIDDEN_DIALOGUE_RE.search(text):
+            raise InjectionError(
+                "validación interna: "
+                f"{relative} conserva un bloque strings:/old"
+            )
 
 
 def _quote_old(source: str) -> str:
@@ -148,6 +183,7 @@ def _build_outputs(
             "# Archivo generado por LinguaForge.\n"
             f"define config.default_language = {json.dumps(language)}\n"
         )
+    _validate_dialogue_outputs(outputs)
     return outputs
 
 

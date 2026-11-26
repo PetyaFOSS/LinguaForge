@@ -345,3 +345,83 @@ def test_duplicate_strings_lint_after_inject(
     )
     output = completed.stdout + completed.stderr
     assert "already exists" not in output
+
+
+def test_nested_dialogue_file_is_cleaned(tmp_path: Path) -> None:
+    workspace = tmp_path / "work"
+    generated = (
+        workspace
+        / "tl_generated"
+        / "spanish"
+        / "g_script"
+        / "quests"
+    )
+    generated.mkdir(parents=True)
+    text = (
+        "translate spanish jeny_quest_0_1_19:\n"
+        "\n"
+        '    # e "Hello"\n'
+        '    e ""\n'
+        "\n"
+        "translate spanish strings:\n"
+        "\n"
+        '    old "Back"\n'
+        '    new ""\n'
+    )
+    (generated / "jeny_quest_0_1_19.rpy").write_text(
+        text, encoding="utf-8"
+    )
+    units = [
+        TranslationUnit(
+            id="jeny_quest_0_1_19#0",
+            source="Hello",
+            target="Hola",
+            status=UnitStatus.MT,
+            kind="dialogue",
+        ),
+        TranslationUnit(
+            id="strings#back",
+            source="Back",
+            target="Atrás",
+            status=UnitStatus.MT,
+            kind="string",
+        ),
+    ]
+    game = _game(tmp_path)
+    inject(game, units, workspace, {"overwrite": True})
+    dialogue = (
+        game
+        / "game"
+        / "tl"
+        / "spanish"
+        / "g_script"
+        / "quests"
+        / "jeny_quest_0_1_19.rpy"
+    )
+    output = dialogue.read_text(encoding="utf-8")
+    assert "translate spanish jeny_quest_0_1_19:" in output
+    assert "Hola" in output
+    assert "strings:" not in output
+    assert 'old "Back"' not in output
+    zz = (
+        game / "game" / "tl" / "spanish" / "zz_linguaforge_strings.rpy"
+    ).read_text(encoding="utf-8")
+    assert zz.count('old "Back"') == 1
+    assert "Atrás" in zz
+
+
+def test_invalid_dialogue_output_raises(tmp_path: Path) -> None:
+    workspace = tmp_path / "work"
+    generated = workspace / "tl_generated" / "spanish"
+    generated.mkdir(parents=True)
+    (generated / "bad.rpy").write_text(
+        "translate spanish strings :\n"
+        "\n"
+        '    old "X"\n'
+        '    new "Y"\n',
+        encoding="utf-8",
+    )
+    game = _game(tmp_path)
+    with pytest.raises(InjectionError, match="validación interna"):
+        inject(game, [], workspace, {"overwrite": True})
+    assert not (game / "game" / "tl").exists()

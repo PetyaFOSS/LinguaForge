@@ -1145,3 +1145,24 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 
 - El juego comercial DEEP_VAULT completo con este cambio (solo el fixture).
 - GUI real completa.
+
+---
+
+## Fase 10.4 — Erradicación de duplicados de strings ✅
+
+- `_strip_strings_blocks()` usa las cabeceras/límites del parser y reconstruye
+  cada archivo solo con bloques de diálogo; elimina `strings:`, `old` y `new`
+  completos.
+- Validación previa a publicar: cualquier `.rpy` de diálogo con
+  `translate ... strings:` u `old` lanza `InjectionError` y no se escribe nada.
+- Tests: archivo mixto, archivo anidado `jeny_quest_0_1_19.rpy`, validación
+  con cabecera malformada, integración con SDK real.
+- `pytest -q -ra`: **316 passed, 2 skipped**; RPA y OPUS-MT en verde.
+- `grep` del archivo anidado inyectado: `NOT_FOUND` para `strings:`/`old`;
+  el bloque de diálogo se conserva y el string está en el consolidado.
+- No se tocaron `providers/` ni `core/translation_memory.py`.
+
+### No probado
+
+- Flujo completo sobre DEEP_VAULT real; se usó un fixture con su estructura.
+- GUI real completa.
