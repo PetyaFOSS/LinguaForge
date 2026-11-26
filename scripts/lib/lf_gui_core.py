@@ -50,7 +50,7 @@ class Engine:
 
     @property
     def display(self) -> str:
-        return f"{self.label} — {self.state}"
+        return f"{self.label} - {self.state}"
 
 
 @dataclass(slots=True)
@@ -291,6 +291,43 @@ def exit_message(code: int) -> str:
         130: "Cancelado por el usuario",
     }
     return messages.get(code, f"Error desconocido ({code})")
+
+
+_SDK_LINE_RE = re.compile(
+    r"(?i)(error|exception|no module named|modulenotfounderror|traceback)"
+    r"|\.(py|rpy)(?::\d+)?|line\s+\d+"
+)
+
+
+def filter_sdk_lines(text: str, limit: int = 20) -> list[str]:
+    """Conserva solo líneas técnicas del SDK, sin contenido del juego."""
+    selected: list[str] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or len(line) > 500:
+            continue
+        if _SDK_LINE_RE.search(line):
+            selected.append(line)
+    return selected[-limit:]
+
+
+def sdk_module_name(lines: Iterable[str]) -> str | None:
+    for line in lines:
+        match = re.search(r"No module named\s+['\"]?([A-Za-z0-9_.]+)", line)
+        if match is not None:
+            return match.group(1)
+    return None
+
+
+def sdk_failure_message(lines: Iterable[str]) -> str:
+    """Mensaje en español para un fallo de carga del SDK."""
+    module = sdk_module_name(lines)
+    if module:
+        return (
+            "El SDK no pudo cargar este juego: usa módulos propios "
+            f"({module}). Este juego no es compatible con esta versión."
+        )
+    return ""
 
 
 def parse_eta_seconds(message: str) -> int | None:

@@ -1267,3 +1267,23 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
   `git diff --stat -- src` vacío.
 - No probado: ventana real en pantalla, KDE/GNOME/Wayland, instalación real
   desde el botón y diálogos nativos.
+
+---
+
+## Fase 10.9 — Causa real de errores y etiquetas portables ✅
+
+- Diagnosticado: `--verbose` era global y no incluía el stdout del SDK;
+  Summertime Saga escribe `ModuleNotFoundError: No module named 'saga'` en
+  stdout.
+- La extracción usa un envoltorio temporal de `renpy.sh` con `tee`, guarda
+  hasta 20 líneas técnicas filtradas y añade el mensaje exacto de módulos
+  propios con el nombre del módulo.
+- El diálogo Tk de error incluye scroll, motivo y abre «Mostrar detalles».
+- `PROGRESS` ya no se duplica en el log.
+- Etiquetas sin `→`, `·` ni `—`: `Inglés a Español`, `OPUS-MT base -
+  instalado`, `Etapa 3 de 5 - traduciendo`.
+- Comprobación real headless con Summertime: código 1, mensaje con `(saga)`,
+  log filtrado y 0 `PROGRESS` duplicados.
+- `pytest -q -ra`: **354 passed, 3 skipped**; shellcheck limpio;
+  `git diff --stat -- src` vacío.
+- No probado: ventana Tk real, KDE/GNOME/Wayland y diálogos nativos.

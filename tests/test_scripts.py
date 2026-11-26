@@ -291,7 +291,7 @@ def fake_zenity_flow(
         "    esac\n"
         "    ;;\n"
         '  *"--list"*"--radiolist"*) printf \'%s\\n\' "${FAKE_ENGINE:-argos}" ;;\n'
-        '  *"--list"*"Idioma"*) printf \'%s\\n\' "Inglés → Español" ;;\n'
+        '  *"--list"*"Idioma"*) printf \'%s\\n\' "Inglés a Español" ;;\n'
         '  *"--list"*"Método"*) printf \'%s\\n\' "Abrir selector" ;;\n'
         '  *"--list"*"Corregir carpeta"*) printf \'%s\\n\' "Usar la carpeta contenedora" ;;\n'
         '  *"--list"*"Confirmar"*) printf \'%s\\n\' "Continuar" ;;\n'
@@ -355,8 +355,8 @@ def test_fake_zenity_folder_validation(tmp_path: Path) -> None:
     assert "Confirmar SDK" in text
     radiolist_line = next(line for line in text.splitlines() if "--radiolist" in line)
     assert "--print-column=2" in radiolist_line
-    assert "OPUS-MT base — disponible" in text
-    assert "OPUS-MT big — no instalado" in text or "OPUS-MT big — disponible" in text
+    assert "OPUS-MT base - disponible" in text
+    assert "OPUS-MT big - no instalado" in text or "OPUS-MT big - disponible" in text
     default_dir = Path.home() / "proyectos"
     if not default_dir.is_dir():
         default_dir = Path.home()
@@ -387,7 +387,7 @@ def test_fake_zenity_selects_opus_base(tmp_path: Path) -> None:
     )
     assert completed.returncode == 0, completed.stderr
     text = log.read_text(encoding="utf-8")
-    assert "OPUS-MT base — disponible" in text
+    assert "OPUS-MT base - disponible" in text
     assert "Motor: opus_base" in text
     assert not (tmp_path / "copy").exists()
     assert tree_hash(game) == before
@@ -410,7 +410,7 @@ def test_fake_zenity_offers_opus_install(tmp_path: Path) -> None:
     )
     assert completed.returncode == 5, completed.stderr
     text = log.read_text(encoding="utf-8")
-    assert "OPUS-MT big — no instalado" in text
+    assert "OPUS-MT big - no instalado" in text
     assert "Instalar modelo OPUS-MT" in text
     assert "scripts/install_models.sh --model big" in text
     assert not (tmp_path / "copy").exists()
@@ -480,6 +480,7 @@ def fake_cli_flow(tmp_path: Path, mode: str = "ok") -> tuple[Path, dict[str, str
         "set -u\n"
         'cmd="$1"\n'
         "shift || true\n"
+        'if [ "$cmd" = "--verbose" ]; then cmd="$1"; shift || true; fi\n'
         'printf \'%s\\n\' "$cmd" >> "$FAKE_CALLS"\n'
         'proj=""\n'
         "while [ $# -gt 0 ]; do\n"
@@ -491,7 +492,7 @@ def fake_cli_flow(tmp_path: Path, mode: str = "ok") -> tuple[Path, dict[str, str
         "  esac\n"
         "done\n"
         'case "$cmd" in\n'
-        "  doctor) printf 'Argos en→es: sí\\n'; exit 0 ;;\n"
+        "  doctor) printf 'Argos en a es: sí\\n'; exit 0 ;;\n"
         "  detect) printf 'renpy 0.95\\n'; exit 0 ;;\n"
         "  init)\n"
         '    mkdir -p "$proj/workspace"\n'

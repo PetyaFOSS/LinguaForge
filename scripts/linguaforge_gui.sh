@@ -60,10 +60,14 @@ CLEANUP_DIR=""
 FIFO=""
 ZENITY_PID=""
 LAST_PCT=0
+LAST_PROGRESS_LINE=""
 LOG_FILE=""
 STATE_LOG_DIR=""
 GAME=""
 SDK=""
+SDK_FOR_EXTRACT=""
+SDK_WRAPPER_DIR=""
+SDK_CAPTURE=""
 LAST_GAME=""
 LAST_SDK=""
 CLI=""
@@ -98,8 +102,7 @@ say() {
 }
 
 sanitize_stream() {
-  sed -E 's/(api[_-]?key|token|secret)[[:space:]]*[:=][[:space:]]*[^[:space:]]+/\1=<redacted>/Ig' \
-    | grep -v -E '^Traceback|^  File "'
+  sed -E 's/(api[_-]?key|token|secret)[[:space:]]*[:=][[:space:]]*[^[:space:]]+/\1=<redacted>/Ig'
 }
 
 sanitize_log() {
@@ -134,6 +137,7 @@ exit_message() {
 }
 
 progress_start() {
+  LAST_PROGRESS_LINE=""
   if ((HEADLESS)); then
     return 0
   fi
@@ -146,13 +150,18 @@ progress_start() {
 }
 
 progress_update() {
-  local pct="$1" msg="$2"
+  local pct="$1" msg="$2" line
   if ((pct < LAST_PCT)); then
     pct=$LAST_PCT
   fi
   LAST_PCT=$pct
+  line="PROGRESS $pct $msg"
+  if [[ "$line" == "$LAST_PROGRESS_LINE" ]]; then
+    return 0
+  fi
+  LAST_PROGRESS_LINE="$line"
   if [[ -n "$LOG_FILE" && "$LOG_FILE" != "/dev/null" ]]; then
-    printf 'PROGRESS %s %s\n' "$pct" "$msg" >>"$LOG_FILE"
+    printf '%s\n' "$line" >>"$LOG_FILE"
   fi
   if ((HEADLESS)); then
     printf 'PROGRESS %s %s\n' "$pct" "$msg"
@@ -201,6 +210,16 @@ cleanup() {
         ;;
     esac
   fi
+  if [[ -n "$SDK_WRAPPER_DIR" && -d "$SDK_WRAPPER_DIR" ]]; then
+    case "$SDK_WRAPPER_DIR" in
+      "$TMP_ROOT"/linguaforge-sdk.*)
+        rm -rf -- "$SDK_WRAPPER_DIR"
+        ;;
+      *)
+        say "aviso: no se elimina $SDK_WRAPPER_DIR (fuera de $TMP_ROOT)"
+        ;;
+    esac
+  fi
   promote_log || true
   exit "$rc"
 }
@@ -237,9 +256,7 @@ handle_error() {
   fi
   msg=$(exit_message "$code")
   sanitize_log || true
-  if grep -qE 'No module named|ModuleNotFoundError' "$LOG_FILE" 2>/dev/null; then
-    hint="El SDK no pudo cargar este juego; probablemente usa módulos propios."
-  fi
+  hint=$(sdk_module_hint)
   tail15=$(tail -n 15 "$LOG_FILE" 2>/dev/null | sanitize_stream | tail -n 15)
   progress_stop || true
   if ((HEADLESS)); then
@@ -305,7 +322,7 @@ show_step() {
   printf 'Paso %s de 7. %s\n' "$step" "$text" >&2
   if (( ! HEADLESS )); then
     body=$(printf "<span size='x-large'>Paso %s de 7</span>\n\n%s" "$step" "$text")
-    zenity --info --title="LinguaForge · Paso $step de 7" --text="$body" --width=720
+    zenity --info --title="LinguaForge - Paso $step de 7" --text="$body" --width=720
   fi
 }
 
@@ -500,6 +517,37 @@ find_cli() {
   return 1
 }
 
+prepare_sdk_wrapper() {
+  SDK_FOR_EXTRACT="$SDK"
+  [[ -n "$SDK" && -x "$SDK/renpy.sh" ]] || return 0
+  SDK_WRAPPER_DIR=$(mktemp -d "$TMP_ROOT/linguaforge-sdk.XXXXXX")
+  SDK_CAPTURE="$SDK_WRAPPER_DIR/sdk-capture.log"
+  local real capture
+  real=$(printf '%q' "$SDK/renpy.sh")
+  capture=$(printf '%q' "$SDK_CAPTURE")
+  printf '#!/bin/bash\nset -o pipefail\n%s "$@" 2>&1 | tee -a %s\n' \
+    "$real" "$capture" >"$SDK_WRAPPER_DIR/renpy.sh"
+  chmod +x "$SDK_WRAPPER_DIR/renpy.sh"
+  SDK_FOR_EXTRACT="$SDK_WRAPPER_DIR"
+}
+
+filter_sdk_capture() {
+  [[ -n "$SDK_CAPTURE" && -f "$SDK_CAPTURE" ]] || return 0
+  grep -iE 'error|exception|no module named|modulenotfounderror|traceback|\.py|\.rpy|line [0-9]+' \
+    "$SDK_CAPTURE" 2>/dev/null | tail -n 20 | sanitize_stream >>"$LOG_FILE" || true
+}
+
+sdk_module_hint() {
+  local module=""
+  module=$(grep -oE "No module named ['\"]?[A-Za-z0-9_.]+" "$LOG_FILE" 2>/dev/null \
+    | head -n 1 | sed -E "s/.*named ['\"]?//")
+  if [[ -n "$module" ]]; then
+    printf 'El SDK no pudo cargar este juego: usa módulos propios (%s). Este juego no es compatible con esta versión.' "$module"
+  elif grep -qE 'No module named|ModuleNotFoundError' "$LOG_FILE" 2>/dev/null; then
+    printf 'El SDK no pudo cargar este juego: usa módulos propios. Este juego no es compatible con esta versión.'
+  fi
+}
+
 load_conf() {
   LAST_GAME=""
   LAST_SDK=""
@@ -545,7 +593,7 @@ engine_available() {
   local engine="$1"
   case "$engine" in
     argos)
-      "$CLI" doctor 2>/dev/null | grep -q "Argos en→es: sí"
+      "$CLI" doctor 2>/dev/null | grep -q "Argos en.*es: sí"
       ;;
     opus_base|opus_big)
       provider_registered opus_mt || return 1
@@ -562,9 +610,9 @@ list_engines() {
     return 1
   }
   doctor=$("$cli" doctor 2>/dev/null) || doctor=""
-  if grep -q "Argos en→es: sí" <<<"$doctor"; then
+  if grep -q "Argos en.*es: sí" <<<"$doctor"; then
     argos_state="instalado"
-  elif grep -q "Argos en→es: no" <<<"$doctor"; then
+  elif grep -q "Argos en.*es: no" <<<"$doctor"; then
     argos_state="no instalado"
   else
     argos_state="no disponible"
@@ -623,7 +671,7 @@ choose_language() {
   if ((HEADLESS)); then
     SRC="en"
     TARGET="${LF_TARGET:-es}"
-    lf_pair_exists "$SRC" "$TARGET" || die 2 "par no soportado: $SRC→$TARGET"
+    lf_pair_exists "$SRC" "$TARGET" || die 2 "par no soportado: $SRC a $TARGET"
     RENPY_LANG=$(lf_renpy_language "$TARGET")
     return 0
   fi
@@ -658,25 +706,25 @@ choose_engine() {
   rows=(TRUE "argos" "Argos (local, CPU)")
   if ! engine_available argos; then
     rows[0]=FALSE
-    rows[2]="Argos — no disponible"
+    rows[2]="Argos - no disponible"
   fi
   if provider_registered opus_mt; then
     opus_registered=1
   fi
   if ((opus_registered)); then
     if opus_model_installed base; then
-      rows+=(FALSE "opus_base" "OPUS-MT base — disponible")
+      rows+=(FALSE "opus_base" "OPUS-MT base - disponible")
     else
-      rows+=(FALSE "opus_base" "OPUS-MT base — no instalado (se puede instalar)")
+      rows+=(FALSE "opus_base" "OPUS-MT base - no instalado (se puede instalar)")
     fi
     if opus_model_installed big; then
-      rows+=(FALSE "opus_big" "OPUS-MT big — disponible")
+      rows+=(FALSE "opus_big" "OPUS-MT big - disponible")
     else
-      rows+=(FALSE "opus_big" "OPUS-MT big — no instalado (se puede instalar)")
+      rows+=(FALSE "opus_big" "OPUS-MT big - no instalado (se puede instalar)")
     fi
   else
-    rows+=(FALSE "opus_base" "OPUS-MT base — no disponible (requiere Fase 10.1)")
-    rows+=(FALSE "opus_big" "OPUS-MT big — no disponible (requiere Fase 10.1)")
+    rows+=(FALSE "opus_base" "OPUS-MT base - no disponible (requiere Fase 10.1)")
+    rows+=(FALSE "opus_big" "OPUS-MT big - no disponible (requiere Fase 10.1)")
   fi
   while ((attempts < 3)); do
     choice=$(zenity --list --radiolist --title="Motor" \
@@ -831,9 +879,7 @@ handle_no_units() {
   local warnings hint="" message
   warnings=$(grep -E '^(aviso|warning|ERROR|error):' "$LOG_FILE" 2>/dev/null \
     | tail -n 8 | sanitize_stream | tail -n 8)
-  if grep -qE 'No module named|ModuleNotFoundError' "$LOG_FILE" 2>/dev/null; then
-    hint="El SDK no pudo cargar este juego; probablemente usa módulos propios."
-  fi
+  hint=$(sdk_module_hint)
   message="El extractor no obtuvo unidades."
   if [[ -n "$hint" ]]; then
     message="$message $hint"
@@ -946,7 +992,7 @@ run_translate() {
     if ((pct > 80)); then
       pct=80
     fi
-    if ! progress_update "$pct" "Etapa 3 de 5: traduciendo · Traducidas $translated de $total · quedan ~$eta"; then
+    if ! progress_update "$pct" "Etapa 3 de 5 - traduciendo - Traducidas $translated de $total - quedan ~$eta"; then
       handle_cancel
     fi
     sleep 1
@@ -1028,7 +1074,7 @@ main() {
     else
       opus_status="no disponible (requiere Fase 10.1)"
     fi
-    models=$(printf 'Argos en→es: %s\nOPUS-MT: %s' "$argos_status" "$opus_status")
+    models=$(printf 'Argos en a es: %s\nOPUS-MT: %s' "$argos_status" "$opus_status")
     show_step 1 "$(printf 'Comprobación previa de zenity, CLI, SDK y modelos instalados.\n%s' "$models")"
     select_game
     select_sdk
@@ -1084,7 +1130,7 @@ main() {
 
   local size summary
   size=$(du -sh "$GAME" | cut -f1)
-  summary=$(printf 'Juego: %s\nSDK: %s\nIdioma: %s → %s (%s)\nMotor: %s\nProyecto: %s\nCopia jugable: %s\nTamaño del juego: %s\n\nEl juego original NUNCA se modifica.' \
+  summary=$(printf 'Juego: %s\nSDK: %s\nIdioma: %s a %s (%s)\nMotor: %s\nProyecto: %s\nCopia jugable: %s\nTamaño del juego: %s\n\nEl juego original NUNCA se modifica.' \
     "$GAME" "$SDK" "$SRC" "$TARGET" "$RENPY_LANG" "$ENGINE" "$PROJECT" "$COPY" "$size")
   if ((HEADLESS)); then
     printf 'INFO %s\n' "$summary" >&2
@@ -1101,6 +1147,10 @@ main() {
     *) CHAIN="glossary,tm,opus_mt,manual" ;;
   esac
 
+  if (( ! RESUME )); then
+    prepare_sdk_wrapper
+  fi
+
   progress_start
   if (( ! RESUME )); then
     if (( ! SKIP_COPY )); then
@@ -1112,7 +1162,14 @@ main() {
       : >"$COPY/.linguaforge_copy_ok"
     fi
     run_stage 10 "Etapa 1 de 5: iniciando proyecto" "$CLI" init "$COPY" --project "$PROJECT"
-    run_stage 15 "Etapa 2 de 5: extrayendo" "$CLI" extract --project "$PROJECT" --sdk "$SDK"
+    local extract_rc=0
+    run_monitored 15 "Etapa 2 de 5: extrayendo" \
+      "$CLI" --verbose extract --project "$PROJECT" --sdk "$SDK_FOR_EXTRACT" \
+      || extract_rc=$?
+    if ((extract_rc != 0)); then
+      filter_sdk_capture
+      handle_error "$extract_rc"
+    fi
     if (( $(units_total) == 0 )); then
       handle_no_units
     fi

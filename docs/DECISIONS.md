@@ -42,6 +42,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 10.7 — Errores reales en la GUI](#fase-107--errores-reales-en-la-gui)
 - [Fase 10.7b — Reinicio seguro](#fase-107b--reinicio-seguro)
 - [Fase 10.8 — Ventana única Tkinter](#fase-108--ventana-única-tkinter)
+- [Fase 10.9 — Causa real de errores y etiquetas portables](#fase-109--causa-real-de-errores-y-etiquetas-portables)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -3122,3 +3123,90 @@ RESULT game=... copy=... project=... wrapper=.../jugar_es.sh
 - KDE, GNOME y Wayland: no se afirma compatibilidad; solo se comprobó el
   entorno (`wayland KDE`) y el código.
 - La instalación real de modelos desde el botón Tk y los diálogos nativos.
+
+## Fase 10.9 — Causa real de errores y etiquetas portables
+
+### Diagnóstico
+
+`--verbose` es una opción **global**, no de `extract`:
+
+```
+$ linguaforge --help
+usage: linguaforge [-h] [--verbose] {...}
+$ linguaforge extract --help
+usage: linguaforge extract [-h] --project PROJECT [--sdk SDK]
+```
+
+Extract contra una copia del proyecto de Summertime Saga:
+
+```
+$ linguaforge extract --project <copia> --sdk <sdk>
+EXIT=1
+error: El SDK falló con código 1.
+```
+
+Con `--verbose` global aparece el traceback de Python de LinguaForge, pero
+**no** la causa real del SDK. Repitiendo el comando del SDK a mano se ve que
+Ren'Py escribe el error en **stdout**, no en stderr:
+
+```
+ModuleNotFoundError: No module named 'saga'
+  File "game/src/+config.rpy", line 2, in _execute_python_hide
+```
+
+El `sdk.run` del núcleo solo incorpora las últimas líneas de stderr a su
+excepción; por eso el CLI perdía la causa. Como `src/` está prohibido, la GUI
+captura la salida del SDK con un envoltorio temporal de `renpy.sh` que hace
+`2>&1 | tee` a un archivo, y filtra solo líneas técnicas.
+
+### Correcciones
+
+- La etapa de extracción usa `linguaforge --verbose extract` y un `renpy.sh`
+  temporal que captura stdout y stderr. Del archivo se guardan las últimas 20
+  líneas que contienen `Error`, `Exception`, `No module named`,
+  `ModuleNotFoundError`, `Traceback`, `.py/.rpy` o `line N`; nada de texto
+  del juego.
+- Si aparece `No module named`/`ModuleNotFoundError`, el mensaje final es:
+  «El SDK no pudo cargar este juego: usa módulos propios (<módulo>). Este
+  juego no es compatible con esta versión.» Para otros fallos se muestran
+  las líneas filtradas.
+- El diálogo Tk de error tiene un área de texto con scroll, incluye el motivo
+  y las líneas filtradas, y abre automáticamente «Mostrar detalles».
+- `progress_update` omite líneas `PROGRESS` idénticas consecutivas; el log ya
+  no las duplica.
+- Etiquetas portables: `Inglés a Español`, `OPUS-MT base - instalado`,
+  `Etapa 3 de 5 - traduciendo`. Se eliminaron `→`, `·` y `—` de los scripts.
+  La coincidencia interna con el texto de `doctor` usa una expresión regular
+  sin depender de `→`.
+
+### Comprobación real (solo lectura del juego)
+
+Ejecución headless contra una copia de Summertime Saga:
+
+```
+ERROR 1 Error general
+El SDK no pudo cargar este juego: usa módulos propios (saga). Este juego no es compatible con esta versión.
+LOG /tmp/opencode/f109state/linguaforge/logs/...
+duplicados_consecutivos=0
+```
+
+El log filtrado contiene `ModuleNotFoundError: No module named 'saga'` y las
+líneas `File "...", line ...`, sin texto del juego.
+
+### Tests
+
+- SDK simulado con `No module named 'saga'` → mensaje de módulos propios con
+  el nombre `saga`, sin contenido del juego.
+- Otro error del SDK → solo las líneas filtradas.
+- Log sin `PROGRESS` duplicados.
+- Ninguna etiqueta de los scripts contiene `→`, `·` ni `—`.
+- Integración con SDK falso que escribe el módulo en stdout.
+- `pytest -q -ra`: **354 passed, 3 skipped**.
+- `shellcheck -x scripts/*.sh scripts/lib/*.sh`: sin avisos.
+- `git diff --stat -- src`: vacío.
+
+### No probado
+
+- La ventana Tk real en pantalla y los diálogos nativos; `xvfb-run` sigue sin
+  estar instalado.
+- KDE, GNOME y Wayland no se validaron visualmente.

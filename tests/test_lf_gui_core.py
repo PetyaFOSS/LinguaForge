@@ -52,7 +52,7 @@ def test_conf_roundtrip_and_format(tmp_path: Path) -> None:
 
 def test_events_and_eta() -> None:
     progress = core.parse_event(
-        "PROGRESS 42 Etapa 3 de 5: traduciendo · quedan ~01:05"
+        "PROGRESS 42 Etapa 3 de 5 - traduciendo - quedan ~01:05"
     )
     assert progress.kind == "progress"
     assert progress.pct == 42
@@ -73,7 +73,7 @@ def test_events_and_eta() -> None:
 
 
 def test_build_env_and_command(tmp_path: Path) -> None:
-    pair = core.Pair("en", "es", "spanish", "Inglés → Español")
+    pair = core.Pair("en", "es", "spanish", "Inglés a Español")
     env = core.build_env(
         {"KEEP": "1", "LF_FORCE_RESET": "1"},
         game=tmp_path / "juego",
@@ -98,7 +98,7 @@ def test_list_flags() -> None:
         text=True,
         check=True,
     )
-    assert pairs.stdout.strip() == "en|es|spanish|Inglés → Español"
+    assert pairs.stdout.strip() == "en|es|spanish|Inglés a Español"
     engines = subprocess.run(
         ["bash", str(GUI), "--list-engines"],
         capture_output=True,
@@ -195,3 +195,95 @@ def test_tk_smoke_under_xvfb() -> None:
         timeout=60,
     )
     assert completed.returncode == 0, completed.stderr
+
+
+def test_sdk_module_error_is_explained_without_game_text() -> None:
+    text = (
+        "PROGRESS 15 Etapa 2 de 5: extrayendo\n"
+        "DIALOGO PRIVADO DEL JUEGO\n"
+        "Traceback (most recent call last):\n"
+        '  File "game/src/+config.rpy", line 2, in <module>\n'
+        "ModuleNotFoundError: No module named 'saga'\n"
+    )
+    lines = core.filter_sdk_lines(text)
+    assert "DIALOGO PRIVADO DEL JUEGO" not in lines
+    message = core.sdk_failure_message(lines)
+    assert "módulos propios" in message
+    assert "(saga)" in message
+    assert "no es compatible" in message
+
+
+def test_other_sdk_error_keeps_only_filtered_lines() -> None:
+    text = (
+        "TEXTO DEL JUEGO QUE NO DEBE SALIR\n"
+        "Exception: fallo de prueba\n"
+        "  File \"renpy/script.py\", line 1098\n"
+        "warning sin interés\n"
+    )
+    lines = core.filter_sdk_lines(text)
+    assert lines == [
+        "Exception: fallo de prueba",
+        'File "renpy/script.py", line 1098',
+    ]
+    assert core.sdk_failure_message(lines) == ""
+
+
+def test_progress_is_not_duplicated_in_log(tmp_path: Path) -> None:
+    game = helpers.prepare_game(tmp_path)
+    sdk = helpers.fake_sdk(tmp_path)
+    env = helpers.gui_env(tmp_path, game, sdk)
+    result = core.run_flow(GUI, env, timeout=900)
+    assert result.exit_code == 0
+    logs = list((tmp_path / "project" / "logs").glob("*.log"))
+    assert logs
+    lines = logs[0].read_text(encoding="utf-8").splitlines()
+    progress = [line for line in lines if line.startswith("PROGRESS ")]
+    assert progress
+    assert all(
+        progress[index] != progress[index - 1]
+        for index in range(1, len(progress))
+    )
+
+
+def test_window_labels_are_ascii_safe() -> None:
+    files = [
+        SCRIPTS / "linguaforge_gui.sh",
+        SCRIPTS / "lf_gui_tk.py",
+        SCRIPTS / "lib" / "langs.sh",
+        SCRIPTS / "lib" / "lf_gui_core.py",
+    ]
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        for char in ("→", "·", "—"):
+            assert char not in text, f"{char!r} en {path}"
+
+
+def test_gui_reports_sdk_module_error_from_stdout(tmp_path: Path) -> None:
+    game = helpers.prepare_game(tmp_path)
+    sdk = tmp_path / "sdk_module"
+    sdk.mkdir()
+    launcher = sdk / "renpy.sh"
+    launcher.write_text(
+        "#!/bin/sh\n"
+        'if [ "$2" = "translate" ]; then\n'
+        "  printf 'Traceback (most recent call last):\\n'\n"
+        '  printf \'  File "game/src/+config.rpy", line 2\\n\'\n'
+        "  printf \"ModuleNotFoundError: No module named 'saga'\\n\"\n"
+        "  exit 1\n"
+        "fi\n"
+        'if [ "$2" = "--version" ]; then echo "Ren\'Py 8.4.1"; exit 0; fi\n'
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    launcher.chmod(0o755)
+    env = helpers.gui_env(tmp_path, game, sdk)
+    result = core.run_flow(GUI, env, timeout=300)
+    combined = "\n".join(event.line for event in result.events)
+    assert result.exit_code == 1
+    assert "módulos propios (saga)" in combined
+    assert "no es compatible" in combined
+    logs = list((tmp_path / "project" / "logs").glob("*.log"))
+    assert logs
+    log_text = logs[0].read_text(encoding="utf-8")
+    assert "No module named 'saga'" in log_text
+    assert "The vault door hums" not in log_text

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Pares de idioma soportados por el lanzador.
 # Formato: "source|target|renpy_language|label".
-# Solo se listan pares probados; hoy únicamente en→es.
+# Solo se listan pares probados; hoy únicamente en a es.
 # shellcheck disable=SC2034
 LF_LANG_PAIRS=(
-  "en|es|spanish|Inglés → Español"
+  "en|es|spanish|Inglés a Español"
 )
 
 lf_pair_label() {

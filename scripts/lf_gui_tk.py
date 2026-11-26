@@ -24,6 +24,7 @@ from lf_gui_core import (  # noqa: E402
     build_env,
     default_paths,
     exit_message,
+    filter_sdk_lines,
     install_command,
     is_game_folder,
     is_sdk_folder,
@@ -32,6 +33,7 @@ from lf_gui_core import (  # noqa: E402
     parse_eta_seconds,
     parse_event,
     read_conf,
+    sdk_failure_message,
     size_for,
     write_conf,
 )
@@ -89,6 +91,7 @@ class LinguaForgeApp:
         self.eta = EtaTracker()
         self.tooltip: tk.Toplevel | None = None
         self.details_visible = False
+        self.details_var = tk.BooleanVar(value=False)
         self._install_thread: threading.Thread | None = None
 
         self.game_var = tk.StringVar()
@@ -272,6 +275,7 @@ class LinguaForgeApp:
         self.details_toggle = ttk.Checkbutton(
             self.status_frame,
             text="Mostrar detalles",
+            variable=self.details_var,
             command=self.toggle_details,
         )
         self.details_toggle.grid(row=2, column=0, sticky="w")
@@ -463,12 +467,18 @@ class LinguaForgeApp:
             self.root.update_idletasks()
 
     def toggle_details(self) -> None:
-        self.details_visible = not self.details_visible
+        self.details_visible = bool(self.details_var.get())
         if self.details_visible:
             self.details_frame.grid()
             self.root.update_idletasks()
         else:
             self.details_frame.grid_remove()
+
+    def show_details(self) -> None:
+        self.details_visible = True
+        self.details_var.set(True)
+        self.details_frame.grid()
+        self.root.update_idletasks()
 
     def _lock_fields(self, locked: bool) -> None:
         state = "disabled" if locked else "normal"
@@ -596,6 +606,65 @@ class LinguaForgeApp:
         self.stage_var.set("Cancelando…")
         self.runner.cancel()
 
+    def _error_details(self) -> tuple[str, list[str]]:
+        log_text = ""
+        if self.last_log:
+            try:
+                log_text = Path(self.last_log).read_text(
+                    encoding="utf-8", errors="replace"
+                )
+            except OSError:
+                log_text = ""
+        if not log_text:
+            log_text = "\n".join(self.details_lines)
+        lines = filter_sdk_lines(log_text)
+        hint = sdk_failure_message(lines)
+        if hint:
+            reason = hint
+        elif self.last_error is not None and self.last_error.message:
+            reason = self.last_error.message
+        else:
+            reason = exit_message(self.last_error.code if self.last_error else 1)
+        return reason, lines
+
+    def _append_log_lines(self, lines: list[str]) -> None:
+        for line in lines:
+            if line not in self.details_lines:
+                self._append_details(line)
+
+    def _error_dialog(self, code: int, reason: str, lines: list[str]) -> None:
+        top = tk.Toplevel(self.root)
+        top.title(f"Error {code}")
+        top.transient(self.root)
+        top.grab_set()
+        frame = ttk.Frame(top, padding=self.pad)
+        frame.pack(fill="both", expand=True)
+        header = f"Error {code}: {reason}\n\nLog: {self.last_log or 'no disponible'}"
+        ttk.Label(
+            frame,
+            text=header,
+            wraplength=self.base_font.measure("M" * 70),
+            justify="left",
+        ).pack(anchor="w", pady=(0, self.pad))
+        body = tk.Text(
+            frame,
+            height=12,
+            wrap="word",
+            font=tkfont.nametofont("TkFixedFont"),
+        )
+        body.pack(side="left", fill="both", expand=True)
+        scrollbar = ttk.Scrollbar(
+            frame, orient="vertical", command=body.yview
+        )
+        scrollbar.pack(side="right", fill="y")
+        body.configure(yscrollcommand=scrollbar.set)
+        body.insert("1.0", "\n".join(lines) if lines else "Sin detalles técnicos.")
+        body.configure(state="disabled")
+        buttons = ttk.Frame(top, padding=(self.pad, 0, self.pad, self.pad))
+        buttons.pack(fill="x")
+        ttk.Button(buttons, text="Cerrar", command=top.destroy).pack(anchor="e")
+        top.wait_window()
+
     def _finish(self, code: int) -> None:
         self.running = False
         self.cancel_button.configure(state="disabled")
@@ -621,16 +690,11 @@ class LinguaForgeApp:
                 "Cancelado por el usuario. El progreso se guardó y se puede reanudar.",
             )
         elif code == 8:
-            reason = (
-                self.last_error.message
-                if self.last_error is not None
-                else exit_message(8)
-            )
+            reason, lines = self._error_details()
+            self.show_details()
+            self._append_log_lines(lines)
             self.stage_var.set("Reinicio bloqueado.")
-            messagebox.showerror(
-                "LinguaForge",
-                f"Error 8: {reason}\n\nLog: {self.last_log or 'no disponible'}",
-            )
+            self._error_dialog(8, reason, lines)
             if messagebox.askyesno(
                 "Forzar reinicio",
                 "El proyecto contiene trabajo y reiniciarlo perdería datos "
@@ -639,16 +703,11 @@ class LinguaForgeApp:
             ):
                 self.start_flow(force_reset=True)
         else:
-            reason = (
-                self.last_error.message
-                if self.last_error is not None
-                else exit_message(code)
-            )
+            reason, lines = self._error_details()
+            self.show_details()
+            self._append_log_lines(lines)
             self.stage_var.set(f"Error {code}.")
-            messagebox.showerror(
-                "LinguaForge",
-                f"Error {code}: {reason}\n\nLog: {self.last_log or 'no disponible'}",
-            )
+            self._error_dialog(code, reason, lines)
 
     def _show_success(self) -> None:
         copy = self.result.get("copy", "")
