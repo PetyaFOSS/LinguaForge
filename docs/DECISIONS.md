@@ -41,6 +41,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 10.6 — Flag game-path en inject](#fase-106--flag-game-path-en-inject)
 - [Fase 10.7 — Errores reales en la GUI](#fase-107--errores-reales-en-la-gui)
 - [Fase 10.7b — Reinicio seguro](#fase-107b--reinicio-seguro)
+- [Fase 10.8 — Ventana única Tkinter](#fase-108--ventana-única-tkinter)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -3012,3 +3013,112 @@ marca de tiempo se añade `-1`, `-2`, etc.
 `pytest -q -ra`: **340 passed, 2 skipped**.
 `shellcheck -x scripts/*.sh scripts/lib/*.sh`: sin avisos.
 `git diff --stat -- src`: vacío.
+
+## Fase 10.8 — Ventana única Tkinter
+
+### Verificación previa
+
+```
+$ python3 -c "import tkinter; print(tkinter.TkVersion)"
+ImportError: libtk8.6.so: cannot open shared object file
+
+$ .venv/bin/python -c "import tkinter; print(tkinter.TkVersion)"
+9.0
+
+$ which xvfb-run
+xvfb-run no encontrado
+
+$ echo "$XDG_SESSION_TYPE $XDG_CURRENT_DESKTOP"
+wayland KDE
+
+$ grep -E '^(ID|ID_LIKE)=' /etc/os-release
+ID=cachyos
+ID_LIKE=arch
+```
+
+El Python del sistema no tiene Tk utilizable, pero el del `.venv` sí (Tk 9.0).
+`xvfb-run` no está instalado, así que el humo de la ventana quedó omitido con
+motivo explícito.
+
+### Por qué Tk y por qué un frontal fino
+
+- Es la única interfaz gráfica de la biblioteca estándar: no añade
+  dependencias ni empaqueta un runtime web.
+- La ventana **no reimplementa** el pipeline: lanza
+  `scripts/linguaforge_gui.sh --headless` con
+  `subprocess.Popen(..., start_new_session=True)`, lee stdout/stderr en un
+  hilo y entrega eventos a Tk mediante una cola y `after()`. Así la ventana
+  nunca se bloquea y se conserva todo el comportamiento ya probado del flujo.
+
+### Banderas nuevas
+
+- `--wizard`: conserva el asistente zenity anterior.
+- `--list-pairs`: una línea por par, formato `src|tgt|idioma|etiqueta`.
+- `--list-engines`: una línea por motor, formato
+  `id|nombre|estado`, con estado `instalado`, `no instalado` o
+  `no disponible`.
+
+Sin banderas, el lanzador intenta Tk si hay un Python con `tkinter` (prefiere
+`$LF_TK_PYTHON`, luego `.venv/bin/python`, luego `python3`) y un entorno
+gráfico. Si no, muestra el comando de instalación según `/etc/os-release`
+(pacman, apt, dnf o zypper) **sin ejecutarlo** y cae al asistente. `--headless`
+sigue funcionando igual.
+
+### Ventana
+
+- Una sola ventana `ttk` con secciones «Propiedades del juego» y «Opciones de
+  traducción».
+- Juego, SDK, idioma y motor con validación inmediata (✔/✘). EMPEZAR está
+  deshabilitado hasta que todo es válido y el motor está instalado.
+- Iconos «!» con tooltip al pasar el ratón y diálogo de ayuda al pulsarlos.
+- Confirmación con la ruta de la copia y tamaño estimado vía `du -sh`.
+- Sección «Estado» que aparece al arrancar y hace crecer la ventana, sin
+  geometría fija: etapa, barra, ETA y registro desplegable.
+- CANCELAR envía SIGINT al grupo del proceso; cerrar durante la ejecución
+  pide confirmación.
+- Al terminar ofrece «Abrir juego» y «Abrir carpeta» con `xdg-open`/el
+  lanzador, nunca abre nada sin preguntar.
+- Código 8: muestra el error real y ofrece relanzar con `LF_FORCE_RESET=1`.
+  Código 130: «Cancelado por el usuario».
+- Configuración en `~/.config/linguaforge/launcher.conf` con
+  `GAME`, `SDK`, `PAIR`, `ENGINE`, validando cada valor antes de guardarlo.
+
+### Lógica pura y pruebas
+
+`scripts/lib/lf_gui_core.py` no importa Tk e incluye validación de carpetas,
+parseo de `PROGRESS`/`RESULT`/`ERROR`/`LOG`, construcción de entorno y orden,
+ETA, configuración y `HeadlessRunner`. `scripts/lf_gui_tk.py` es la capa Tk.
+
+- Tests de core: validación, conf, eventos, ETA, entorno, banderas.
+- Integración sin ventana: flujo completo con SDK falso, código 8 +
+  `LF_FORCE_RESET=1`, error de extracción con código 1 y cancelación con
+  reanudación usando el lanzador interno.
+- Humo Tk: `pytest` lo omite porque no hay `xvfb-run`.
+- Los tests zenity existentes ahora invocan `--wizard`; su lógica no cambió.
+- `pytest -q -ra`: **349 passed, 3 skipped**.
+- `shellcheck -x scripts/*.sh scripts/lib/*.sh`: sin avisos.
+- `git diff --stat -- src`: vacío.
+
+### Captura de texto del flujo (fixture + SDK falso)
+
+```
+PROGRESS 5 Etapa 1 de 5: copiando juego
+PROGRESS 10 Etapa 1 de 5: iniciando proyecto
+PROGRESS 15 Etapa 2 de 5: extrayendo
+PROGRESS 40 Etapa 3 de 5: traduciendo
+PROGRESS 43 Etapa 3 de 5: traduciendo · Traducidas 32 de 334 · quedan ~00:28
+PROGRESS 59 Etapa 3 de 5: traduciendo · Traducidas 160 de 334 · quedan ~00:04
+PROGRESS 78 Etapa 3 de 5: traduciendo · Traducidas 320 de 334 · quedan ~00:00
+PROGRESS 80 Etapa 3 de 5: traducción terminada
+PROGRESS 85 Etapa 4 de 5: inyectando
+PROGRESS 95 Etapa 5 de 5: verificando
+PROGRESS 100 Etapa 5 de 5: listo
+RESULT game=... copy=... project=... wrapper=.../jugar_es.sh
+```
+
+### No probado
+
+- La ventana real en pantalla: no hay `xvfb-run` y el humo Tk quedó omitido.
+- KDE, GNOME y Wayland: no se afirma compatibilidad; solo se comprobó el
+  entorno (`wayland KDE`) y el código.
+- La instalación real de modelos desde el botón Tk y los diálogos nativos.

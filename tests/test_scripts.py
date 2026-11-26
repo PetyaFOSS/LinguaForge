@@ -334,7 +334,7 @@ def test_fake_zenity_folder_validation(tmp_path: Path) -> None:
     game, sdk, env, log, config_dir = fake_zenity_flow(tmp_path)
     before = tree_hash(game)
     completed = subprocess.run(
-        [str(GUI)],
+        [str(GUI), "--wizard"],
         cwd=ROOT,
         env=env,
         capture_output=True,
@@ -378,7 +378,7 @@ def test_fake_zenity_selects_opus_base(tmp_path: Path) -> None:
     game, _sdk, env, log, _config = fake_zenity_flow(tmp_path, engine="opus_base")
     before = tree_hash(game)
     completed = subprocess.run(
-        [str(GUI)],
+        [str(GUI), "--wizard"],
         cwd=ROOT,
         env=env,
         capture_output=True,
@@ -401,7 +401,7 @@ def test_fake_zenity_offers_opus_install(tmp_path: Path) -> None:
     )
     before = tree_hash(game)
     completed = subprocess.run(
-        [str(GUI)],
+        [str(GUI), "--wizard"],
         cwd=ROOT,
         env=env,
         capture_output=True,
@@ -513,7 +513,9 @@ def fake_cli_flow(tmp_path: Path, mode: str = "ok") -> tuple[Path, dict[str, str
         "    printf 'translate spanish start:\\n    \\\"x\\\" \\\"\\\"\\n' > \"$proj/workspace/tl_generated/spanish/script.rpy\"\n"
         "    printf '{\"schema\":1,\"engine\":\"renpy\",\"units\":[{\"id\":\"u1\",\"source\":\"x\",\"target\":null,\"status\":\"pending\"}]}\\n' > \"$proj/units.json\"\n"
         "    exit 0 ;;\n"
-        "  translate) printf 'unidades: 1; con target: 1\\n'; exit 0 ;;\n"
+        "  translate)\n"
+        '    if [ "${FAKE_MODE:-ok}" = "slow" ]; then sleep "${FAKE_TRANSLATE_SLEEP:-3}"; fi\n'
+        "    printf 'unidades: 1; con target: 1\\n'; exit 0 ;;\n"
         "  inject) mkdir -p \"$FAKE_COPY/game/tl/spanish\"; printf 'archivos: 1\\n'; exit 0 ;;\n"
         "esac\n"
         "exit 0\n",
@@ -602,7 +604,7 @@ def test_cancel_sdk_selector_exits_nonzero(tmp_path: Path) -> None:
         tmp_path, sdk_cancel=True
     )
     completed = subprocess.run(
-        [str(GUI)],
+        [str(GUI), "--wizard"],
         cwd=ROOT,
         env=env,
         capture_output=True,
@@ -790,7 +792,7 @@ def test_interactive_reset_asks_and_backs_up_work(tmp_path: Path) -> None:
     )
     project = _project_with_work(tmp_path)
     completed = subprocess.run(
-        [str(GUI)],
+        [str(GUI), "--wizard"],
         cwd=ROOT,
         env=env,
         capture_output=True,

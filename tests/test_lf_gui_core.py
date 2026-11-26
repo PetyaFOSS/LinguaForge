@@ -1,0 +1,197 @@
+"""Pruebas de la lógica pura y del lanzador interno del frontal Tk."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "scripts"
+GUI = SCRIPTS / "linguaforge_gui.sh"
+TK = SCRIPTS / "lf_gui_tk.py"
+sys.path.insert(0, str(SCRIPTS / "lib"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import lf_gui_core as core  # noqa: E402
+import test_scripts as helpers  # noqa: E402
+
+
+def test_folder_validation(tmp_path: Path) -> None:
+    game = tmp_path / "juego"
+    (game / "game").mkdir(parents=True)
+    assert core.is_game_folder(game) is True
+    assert core.is_game_folder(tmp_path) is False
+    sdk = tmp_path / "sdk"
+    sdk.mkdir()
+    assert core.is_sdk_folder(sdk) is False
+    launcher = sdk / "renpy.sh"
+    launcher.write_text("#!/bin/sh\n", encoding="utf-8")
+    launcher.chmod(0o755)
+    assert core.is_sdk_folder(sdk) is True
+
+
+def test_conf_roundtrip_and_format(tmp_path: Path) -> None:
+    path = tmp_path / "launcher.conf"
+    core.write_conf(
+        path,
+        {"GAME": "/a b", "SDK": "/sdk", "PAIR": "en|es", "ENGINE": "argos"},
+    )
+    assert path.read_text(encoding="utf-8") == (
+        "GAME=/a b\nSDK=/sdk\nPAIR=en|es\nENGINE=argos\n"
+    )
+    values = core.read_conf(path)
+    assert values["GAME"] == "/a b"
+    assert values["PAIR"] == "en|es"
+
+
+def test_events_and_eta() -> None:
+    progress = core.parse_event(
+        "PROGRESS 42 Etapa 3 de 5: traduciendo · quedan ~01:05"
+    )
+    assert progress.kind == "progress"
+    assert progress.pct == 42
+    assert core.parse_eta_seconds(progress.message) == 65
+    result = core.parse_event(
+        "RESULT game=/tmp/a b copy=/tmp/c d project=/tmp/p wrapper=/tmp/w"
+    )
+    assert result.kind == "result"
+    assert result.data["copy"] == "/tmp/c d"
+    error = core.parse_event("ERROR 8 Reinicio bloqueado")
+    assert error.kind == "error"
+    assert error.code == 8
+    log = core.parse_event("LOG /tmp/linguaforge.log")
+    assert log.log == "/tmp/linguaforge.log"
+    assert core.format_eta(None) == "--:--"
+    assert core.format_eta(0) == "00:00"
+    assert core.format_eta(125) == "02:05"
+
+
+def test_build_env_and_command(tmp_path: Path) -> None:
+    pair = core.Pair("en", "es", "spanish", "Inglés → Español")
+    env = core.build_env(
+        {"KEEP": "1", "LF_FORCE_RESET": "1"},
+        game=tmp_path / "juego",
+        sdk=tmp_path / "sdk",
+        engine="opus_base",
+        pair=pair,
+        project=tmp_path / "proj",
+        copy=tmp_path / "copy",
+        force_reset=False,
+    )
+    assert env["KEEP"] == "1"
+    assert env["LF_ENGINE"] == "opus_base"
+    assert env["LF_TARGET"] == "es"
+    assert "LF_FORCE_RESET" not in env
+    assert core.build_command(GUI) == ["bash", str(GUI), "--headless"]
+
+
+def test_list_flags() -> None:
+    pairs = subprocess.run(
+        ["bash", str(GUI), "--list-pairs"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert pairs.stdout.strip() == "en|es|spanish|Inglés → Español"
+    engines = subprocess.run(
+        ["bash", str(GUI), "--list-engines"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    lines = [line for line in engines.stdout.splitlines() if line]
+    assert len(lines) == 3
+    parsed = core.parse_engines(engines.stdout)
+    assert {engine.id for engine in parsed} == {"argos", "opus_base", "opus_big"}
+    assert all(engine.state in {"instalado", "no instalado", "no disponible"} for engine in parsed)
+
+
+def test_full_flow_with_fake_sdk(tmp_path: Path) -> None:
+    game = helpers.prepare_game(tmp_path)
+    sdk = helpers.fake_sdk(tmp_path)
+    env = helpers.gui_env(tmp_path, game, sdk)
+    result = core.run_flow(GUI, env, timeout=900)
+    assert result.exit_code == 0
+    assert result.result["copy"] == str(tmp_path / "copy")
+    assert Path(result.result["wrapper"]).is_file()
+    assert result.error is None
+
+
+def test_code_8_and_force_reset(tmp_path: Path) -> None:
+    _cli, env, _calls, _tee = helpers.fake_cli_flow(tmp_path)
+    helpers._project_with_work(tmp_path)
+    result = core.run_flow(GUI, env, timeout=120)
+    assert result.exit_code == 8
+    assert result.error is not None
+    assert result.error.code == 8
+    assert not list(tmp_path.glob("project.bak-*"))
+
+    forced = dict(env)
+    forced["LF_FORCE_RESET"] = "1"
+    result = core.run_flow(GUI, forced, timeout=120)
+    assert result.exit_code == 0
+    backups = list(tmp_path.glob("project.bak-*"))
+    assert len(backups) == 1
+    assert (backups[0] / "units.json").is_file()
+
+
+def test_extract_error_has_real_code(tmp_path: Path) -> None:
+    _cli, env, calls, _tee = helpers.fake_cli_flow(tmp_path, mode="fail")
+    result = core.run_flow(GUI, env, timeout=120)
+    assert result.exit_code == 1
+    assert result.error is not None
+    assert result.error.code == 1
+    stages = calls.read_text(encoding="utf-8").split()
+    assert "translate" not in stages
+    assert "inject" not in stages
+
+
+def test_cancel_and_resume_through_frontend(tmp_path: Path) -> None:
+    _cli, env, calls, _tee = helpers.fake_cli_flow(tmp_path, mode="slow")
+    env["FAKE_TRANSLATE_SLEEP"] = "4"
+    runner = core.HeadlessRunner(GUI, env)
+    runner.start()
+    started = False
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        for kind, payload in runner.poll():
+            if kind == "line":
+                event = core.parse_event(str(payload))
+                if event.kind == "progress" and (event.pct or 0) >= 40:
+                    started = True
+        if started:
+            runner.cancel()
+            break
+        time.sleep(0.1)
+    code = runner.wait(timeout=30)
+    assert started is True
+    assert code == 130
+
+    resumed_env = dict(env)
+    resumed_env["FAKE_TRANSLATE_SLEEP"] = "0"
+    result = core.run_flow(GUI, resumed_env, timeout=120)
+    assert result.exit_code == 0
+    stages = calls.read_text(encoding="utf-8").split()
+    assert stages.count("init") == 1
+    assert stages.count("extract") == 1
+
+
+@pytest.mark.skipif(
+    shutil.which("xvfb-run") is None,
+    reason="xvfb-run no instalado; no se puede probar la ventana sin pantalla",
+)
+def test_tk_smoke_under_xvfb() -> None:
+    completed = subprocess.run(
+        ["xvfb-run", "-a", sys.executable, str(TK)],
+        env={**os.environ, "LF_UI_SMOKE": "1"},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert completed.returncode == 0, completed.stderr

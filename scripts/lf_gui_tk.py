@@ -1,0 +1,725 @@
+#!/usr/bin/env python3
+"""Frontal Tkinter de LinguaForge.
+
+Ventana única y fina sobre `scripts/linguaforge_gui.sh --headless`.
+No reimplementa el pipeline: solo recoge opciones, valida y muestra eventos.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import threading
+import tkinter as tk
+from pathlib import Path
+from tkinter import filedialog, font as tkfont, messagebox, ttk
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPT_DIR / "lib"))
+
+from lf_gui_core import (  # noqa: E402
+    EtaTracker,
+    HeadlessRunner,
+    build_env,
+    default_paths,
+    exit_message,
+    install_command,
+    is_game_folder,
+    is_sdk_folder,
+    load_engines,
+    load_pairs,
+    parse_eta_seconds,
+    parse_event,
+    read_conf,
+    size_for,
+    write_conf,
+)
+
+GUI_SCRIPT = SCRIPT_DIR / "linguaforge_gui.sh"
+
+HELP_GAME = (
+    'Elige la carpeta que contiene la carpeta "game". Es el juego original: '
+    "nunca se modifica."
+)
+HELP_SDK = (
+    "Carpeta del SDK de Ren'Py, la que contiene el archivo renpy.sh. "
+    "Se recuerda para la próxima vez."
+)
+HELP_PAIR = (
+    "Idioma del juego y al que se traducirá. Solo aparecen pares probados."
+)
+HELP_ENGINE = (
+    "Argos: rápido y simple. OPUS-MT: suele traducir mejor. "
+    '"big" tarda más y pesa más.'
+)
+HELP_OPEN = "Al terminar, ofrece abrir la copia jugable ya traducida."
+
+
+class LinguaForgeApp:
+    def __init__(self, root: tk.Tk) -> None:
+        self.root = root
+        self.root.title("LinguaForge")
+        self.root.protocol("WM_DELETE_WINDOW", self.on_close)
+
+        self.base_font = tkfont.nametofont("TkDefaultFont")
+        self.pad = max(4, self.base_font.metrics("linespace") // 2)
+        self.root.minsize(
+            self.base_font.measure("M" * 78),
+            self.base_font.metrics("linespace") * 27,
+        )
+
+        self.conf_path = (
+            Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+            / "linguaforge"
+            / "launcher.conf"
+        )
+        self.pairs = load_pairs(GUI_SCRIPT)
+        self.engines = load_engines(GUI_SCRIPT)
+        self.engine_by_display = {engine.display: engine for engine in self.engines}
+        self.pair_by_label = {pair.label: pair for pair in self.pairs}
+
+        self.runner: HeadlessRunner | None = None
+        self.poll_job: str | None = None
+        self.running = False
+        self.result: dict[str, str] = {}
+        self.last_error = None
+        self.last_log = ""
+        self.details_lines: list[str] = []
+        self.eta = EtaTracker()
+        self.tooltip: tk.Toplevel | None = None
+        self.details_visible = False
+        self._install_thread: threading.Thread | None = None
+
+        self.game_var = tk.StringVar()
+        self.sdk_var = tk.StringVar()
+        self.pair_var = tk.StringVar()
+        self.engine_var = tk.StringVar()
+        self.open_var = tk.BooleanVar(value=True)
+        self.stage_var = tk.StringVar(value="Preparado.")
+        self.eta_var = tk.StringVar(value="--:--")
+
+        self._build_ui()
+        self._load_conf()
+        self._validate()
+        self.game_var.trace_add("write", lambda *_: self._validate())
+        self.sdk_var.trace_add("write", lambda *_: self._validate())
+
+    # ----------------------------------------------------------- interfaz
+
+    def _section(self, parent: ttk.Frame, title: str, row: int) -> ttk.LabelFrame:
+        frame = ttk.LabelFrame(parent, text=title, padding=self.pad)
+        frame.grid(row=row, column=0, sticky="ew", pady=(0, self.pad))
+        frame.columnconfigure(1, weight=1)
+        return frame
+
+    def _help_button(
+        self, parent: ttk.Frame, row: int, text: str, title: str
+    ) -> None:
+        button = ttk.Button(
+            parent,
+            text="!",
+            width=2,
+            command=lambda: messagebox.showinfo(title, text),
+        )
+        button.grid(row=row, column=4, sticky="w", padx=(self.pad, 0))
+        self._attach_tooltip(button, text)
+
+    def _attach_tooltip(self, widget: tk.Widget, text: str) -> None:
+        def show(_event: tk.Event) -> None:
+            if self.tooltip is not None:
+                return
+            tip = tk.Toplevel(widget)
+            tip.wm_overrideredirect(True)
+            try:
+                tip.attributes("-topmost", True)
+            except tk.TclError:
+                pass
+            ttk.Label(tip, text=text, justify="left", padding=self.pad).pack()
+            x = widget.winfo_rootx() + widget.winfo_width() + self.pad
+            y = widget.winfo_rooty()
+            tip.geometry(f"+{x}+{y}")
+            self.tooltip = tip
+
+        def hide(_event: tk.Event) -> None:
+            if self.tooltip is not None:
+                self.tooltip.destroy()
+                self.tooltip = None
+
+        widget.bind("<Enter>", show, add="+")
+        widget.bind("<Leave>", hide, add="+")
+
+    def _build_ui(self) -> None:
+        self.root.columnconfigure(0, weight=1)
+        self.root.rowconfigure(0, weight=1)
+        main = ttk.Frame(self.root, padding=self.pad)
+        main.grid(row=0, column=0, sticky="nsew")
+        main.columnconfigure(0, weight=1)
+
+        properties = self._section(main, "Propiedades del juego", 0)
+        ttk.Label(properties, text="Carpeta del juego:").grid(
+            row=0, column=0, sticky="w", pady=(0, self.pad)
+        )
+        self.game_entry = ttk.Entry(properties, textvariable=self.game_var)
+        self.game_entry.grid(
+            row=0, column=1, sticky="ew", pady=(0, self.pad)
+        )
+        ttk.Button(
+            properties, text="Seleccionar", command=self.pick_game
+        ).grid(row=0, column=2, padx=self.pad, pady=(0, self.pad))
+        self.game_status = ttk.Label(properties, text="✘")
+        self.game_status.grid(row=0, column=3, sticky="w", pady=(0, self.pad))
+        self._help_button(properties, 0, HELP_GAME, "Carpeta del juego")
+
+        ttk.Label(properties, text="Carpeta del SDK:").grid(
+            row=1, column=0, sticky="w", pady=(0, self.pad)
+        )
+        self.sdk_entry = ttk.Entry(properties, textvariable=self.sdk_var)
+        self.sdk_entry.grid(row=1, column=1, sticky="ew", pady=(0, self.pad))
+        ttk.Button(properties, text="Seleccionar", command=self.pick_sdk).grid(
+            row=1, column=2, padx=self.pad, pady=(0, self.pad)
+        )
+        self.sdk_status = ttk.Label(properties, text="✘")
+        self.sdk_status.grid(row=1, column=3, sticky="w", pady=(0, self.pad))
+        self._help_button(properties, 1, HELP_SDK, "Carpeta del SDK")
+
+        ttk.Label(properties, text="Idioma:").grid(
+            row=2, column=0, sticky="w", pady=(0, self.pad)
+        )
+        self.pair_combo = ttk.Combobox(
+            properties,
+            textvariable=self.pair_var,
+            state="readonly",
+            values=[pair.label for pair in self.pairs],
+        )
+        self.pair_combo.grid(
+            row=2, column=1, sticky="ew", pady=(0, self.pad)
+        )
+        self.pair_combo.bind("<<ComboboxSelected>>", lambda _e: self._validate())
+        self._help_button(properties, 2, HELP_PAIR, "Idioma")
+
+        options = self._section(main, "Opciones de traducción", 1)
+        ttk.Label(options, text="Motor:").grid(
+            row=0, column=0, sticky="w", pady=(0, self.pad)
+        )
+        self.engine_combo = ttk.Combobox(
+            options,
+            textvariable=self.engine_var,
+            state="readonly",
+            values=[engine.display for engine in self.engines],
+        )
+        self.engine_combo.grid(
+            row=0, column=1, sticky="ew", pady=(0, self.pad)
+        )
+        self.engine_combo.bind(
+            "<<ComboboxSelected>>", lambda _e: self._validate()
+        )
+        self.install_button = ttk.Button(
+            options, text="Instalar", command=self.install_selected
+        )
+        self.install_button.grid(
+            row=0, column=2, padx=self.pad, pady=(0, self.pad)
+        )
+        self.engine_status = ttk.Label(options, text="✘")
+        self.engine_status.grid(row=0, column=3, sticky="w", pady=(0, self.pad))
+        self._help_button(options, 0, HELP_ENGINE, "Motor")
+
+        open_row = ttk.Frame(options)
+        open_row.grid(row=1, column=0, columnspan=4, sticky="w", pady=(0, self.pad))
+        ttk.Checkbutton(
+            open_row,
+            text="Abrir el juego al terminar",
+            variable=self.open_var,
+        ).grid(row=0, column=0, sticky="w")
+        help_button = ttk.Button(
+            open_row,
+            text="!",
+            width=2,
+            command=lambda: messagebox.showinfo("Abrir juego", HELP_OPEN),
+        )
+        help_button.grid(row=0, column=1, padx=(self.pad, 0))
+        self._attach_tooltip(help_button, HELP_OPEN)
+
+        actions = ttk.Frame(main)
+        actions.grid(row=2, column=0, sticky="ew", pady=(0, self.pad))
+        actions.columnconfigure(0, weight=1)
+        self.start_button = ttk.Button(
+            actions, text="EMPEZAR", command=self.start_flow
+        )
+        self.start_button.grid(row=0, column=1, padx=(self.pad, 0))
+        self.cancel_button = ttk.Button(
+            actions, text="CANCELAR", command=self.cancel_flow, state="disabled"
+        )
+        self.cancel_button.grid(row=0, column=2, padx=(self.pad, 0))
+        ttk.Button(actions, text="Cerrar", command=self.on_close).grid(
+            row=0, column=3, padx=(self.pad, 0)
+        )
+
+        self.status_frame = ttk.LabelFrame(
+            main, text="Estado", padding=self.pad
+        )
+        self.status_frame.columnconfigure(0, weight=1)
+        ttk.Label(
+            self.status_frame, textvariable=self.stage_var
+        ).grid(row=0, column=0, sticky="w")
+        self.progress = ttk.Progressbar(
+            self.status_frame, orient="horizontal", mode="determinate", maximum=100
+        )
+        self.progress.grid(row=1, column=0, sticky="ew", pady=self.pad)
+        ttk.Label(
+            self.status_frame, textvariable=self.eta_var
+        ).grid(row=1, column=1, sticky="e", padx=(self.pad, 0))
+        self.details_toggle = ttk.Checkbutton(
+            self.status_frame,
+            text="Mostrar detalles",
+            command=self.toggle_details,
+        )
+        self.details_toggle.grid(row=2, column=0, sticky="w")
+        self.details_frame = ttk.Frame(self.status_frame)
+        self.details_frame.grid(row=3, column=0, columnspan=2, sticky="nsew")
+        self.details_frame.columnconfigure(0, weight=1)
+        self.details_text = tk.Text(
+            self.details_frame,
+            height=8,
+            wrap="word",
+            state="disabled",
+            font=tkfont.nametofont("TkFixedFont"),
+        )
+        self.details_text.grid(row=0, column=0, sticky="nsew")
+        scrollbar = ttk.Scrollbar(
+            self.details_frame, orient="vertical", command=self.details_text.yview
+        )
+        scrollbar.grid(row=0, column=1, sticky="ns")
+        self.details_text.configure(yscrollcommand=scrollbar.set)
+        self.details_frame.grid_remove()
+
+        self.status_frame.grid_remove()
+
+    # --------------------------------------------------------- validación
+
+    def _selected_pair(self):
+        return self.pair_by_label.get(self.pair_var.get().strip())
+
+    def _selected_engine(self):
+        return self.engine_by_display.get(self.engine_var.get().strip())
+
+    def _validate(self) -> None:
+        game_ok = is_game_folder(self.game_var.get().strip())
+        sdk_ok = is_sdk_folder(self.sdk_var.get().strip())
+        pair = self._selected_pair()
+        engine = self._selected_engine()
+        engine_ok = bool(engine and engine.installed)
+        self.game_status.configure(
+            text="✔" if game_ok else "✘", foreground="#1b7f3a" if game_ok else "#b00020"
+        )
+        self.sdk_status.configure(
+            text="✔" if sdk_ok else "✘", foreground="#1b7f3a" if sdk_ok else "#b00020"
+        )
+        self.engine_status.configure(
+            text="✔" if engine_ok else "✘",
+            foreground="#1b7f3a" if engine_ok else "#b00020",
+        )
+        can_install = bool(
+            engine
+            and not engine.installed
+            and install_command(SCRIPT_DIR, engine.id) is not None
+        )
+        self.install_button.configure(state="normal" if can_install else "disabled")
+        valid = bool(game_ok and sdk_ok and pair and engine_ok)
+        self.start_button.configure(state="normal" if valid else "disabled")
+
+    def _all_valid(self) -> bool:
+        return all(
+            [
+                is_game_folder(self.game_var.get().strip()),
+                is_sdk_folder(self.sdk_var.get().strip()),
+                self._selected_pair() is not None,
+                self._selected_engine() is not None,
+                bool(self._selected_engine() and self._selected_engine().installed),
+            ]
+        )
+
+    # ------------------------------------------------------------- rutas
+
+    def pick_game(self) -> None:
+        selected = filedialog.askdirectory(
+            title="Carpeta del juego (la que contiene game/)",
+            initialdir=self.game_var.get().strip() or str(Path.home()),
+        )
+        if selected:
+            self.game_var.set(selected)
+
+    def pick_sdk(self) -> None:
+        selected = filedialog.askdirectory(
+            title="Carpeta del SDK (la que contiene renpy.sh)",
+            initialdir=self.sdk_var.get().strip() or str(Path.home()),
+        )
+        if selected:
+            self.sdk_var.set(selected)
+
+    # -------------------------------------------------------- configuración
+
+    def _load_conf(self) -> None:
+        values = read_conf(self.conf_path)
+        if is_game_folder(values.get("GAME", "")):
+            self.game_var.set(values["GAME"])
+        if is_sdk_folder(values.get("SDK", "")):
+            self.sdk_var.set(values["SDK"])
+        pair_key = values.get("PAIR", "")
+        for pair in self.pairs:
+            if pair.key == pair_key:
+                self.pair_var.set(pair.label)
+                break
+        engine_id = values.get("ENGINE", "")
+        for engine in self.engines:
+            if engine.id == engine_id:
+                self.engine_var.set(engine.display)
+                break
+        if not self.pair_var.get() and self.pairs:
+            self.pair_var.set(self.pairs[0].label)
+        if not self.engine_var.get() and self.engines:
+            installed = next((e for e in self.engines if e.installed), self.engines[0])
+            self.engine_var.set(installed.display)
+
+    def _save_conf(self) -> None:
+        pair = self._selected_pair()
+        engine = self._selected_engine()
+        values = {}
+        if is_game_folder(self.game_var.get().strip()):
+            values["GAME"] = self.game_var.get().strip()
+        if is_sdk_folder(self.sdk_var.get().strip()):
+            values["SDK"] = self.sdk_var.get().strip()
+        if pair is not None:
+            values["PAIR"] = pair.key
+        if engine is not None:
+            values["ENGINE"] = engine.id
+        write_conf(self.conf_path, values)
+
+    # --------------------------------------------------------- instalación
+
+    def install_selected(self) -> None:
+        engine = self._selected_engine()
+        if engine is None:
+            return
+        command = install_command(SCRIPT_DIR, engine.id)
+        if command is None:
+            messagebox.showinfo(
+                "Instalar motor",
+                "Este motor no se instala desde aquí. Para Argos usa:\n"
+                "linguaforge models install argos",
+            )
+            return
+        if not messagebox.askyesno(
+            "Instalar modelo",
+            f"Se instalará {engine.label}. Puede tardar y requiere red.\n\n¿Continuar?",
+        ):
+            return
+        self.install_button.configure(state="disabled")
+        self.stage_var.set(f"Instalando {engine.label}…")
+        self._show_status()
+        self._install_thread = threading.Thread(
+            target=self._run_install, args=(command,), daemon=True
+        )
+        self._install_thread.start()
+
+    def _run_install(self, command: list[str]) -> None:
+        completed = subprocess.run(
+            command, capture_output=True, text=True, check=False
+        )
+        self.root.after(0, lambda: self._after_install(completed))
+
+    def _after_install(self, completed: subprocess.CompletedProcess[str]) -> None:
+        self.engines = load_engines(GUI_SCRIPT)
+        self.engine_by_display = {
+            engine.display: engine for engine in self.engines
+        }
+        current = self._selected_engine()
+        current_id = current.id if current else ""
+        self.engine_combo.configure(
+            values=[engine.display for engine in self.engines]
+        )
+        for engine in self.engines:
+            if engine.id == current_id:
+                self.engine_var.set(engine.display)
+                break
+        self._validate()
+        if completed.returncode == 0:
+            messagebox.showinfo(
+                "Instalación",
+                "La instalación terminó. Revisa el estado del motor.",
+            )
+        else:
+            tail = (completed.stderr or completed.stdout or "").strip().splitlines()[-8:]
+            messagebox.showerror(
+                "Instalación fallida",
+                "No se pudo instalar el modelo.\n\n" + "\n".join(tail),
+            )
+
+    # --------------------------------------------------------------- flujo
+
+    def _show_status(self) -> None:
+        if not self.status_frame.winfo_ismapped():
+            self.status_frame.grid(row=3, column=0, sticky="ew", pady=(0, self.pad))
+            self.root.update_idletasks()
+
+    def toggle_details(self) -> None:
+        self.details_visible = not self.details_visible
+        if self.details_visible:
+            self.details_frame.grid()
+            self.root.update_idletasks()
+        else:
+            self.details_frame.grid_remove()
+
+    def _lock_fields(self, locked: bool) -> None:
+        state = "disabled" if locked else "normal"
+        for widget in (self.game_entry, self.sdk_entry):
+            widget.configure(state=state)
+        for widget in (self.pair_combo, self.engine_combo):
+            widget.configure(state="disabled" if locked else "readonly")
+        self.start_button.configure(state="disabled")
+        self.cancel_button.configure(state="normal" if locked else "disabled")
+        self.install_button.configure(state="disabled")
+        if not locked:
+            self._validate()
+
+    def _clear_details(self) -> None:
+        self.details_lines.clear()
+        self.details_text.configure(state="normal")
+        self.details_text.delete("1.0", "end")
+        self.details_text.configure(state="disabled")
+
+    def _append_details(self, line: str) -> None:
+        self.details_lines.append(line)
+        if len(self.details_lines) > 250:
+            self.details_lines = self.details_lines[-250:]
+            self.details_text.configure(state="normal")
+            self.details_text.delete("1.0", "end")
+            self.details_text.insert("end", "\n".join(self.details_lines))
+            self.details_text.see("end")
+            self.details_text.configure(state="disabled")
+        else:
+            self.details_text.configure(state="normal")
+            self.details_text.insert("end", line + "\n")
+            self.details_text.see("end")
+            self.details_text.configure(state="disabled")
+
+    def start_flow(self, force_reset: bool = False) -> None:
+        if self.running or not self._all_valid():
+            return
+        game = self.game_var.get().strip()
+        sdk = self.sdk_var.get().strip()
+        pair = self._selected_pair()
+        engine = self._selected_engine()
+        if pair is None or engine is None:
+            return
+        copy, project = default_paths(game)
+        if not force_reset:
+            size = size_for(game)
+            if not messagebox.askyesno(
+                "Confirmar traducción",
+                "Se creará una copia jugable en:\n"
+                f"{copy}\n\n"
+                f"Tamaño estimado del juego: {size}\n\n¿Continuar?",
+            ):
+                return
+        self._save_conf()
+        self.result = {}
+        self.last_error = None
+        self.last_log = ""
+        self._clear_details()
+        self.eta = EtaTracker()
+        self.progress.configure(value=0)
+        self.stage_var.set("Preparando…")
+        self.eta_var.set("--:--")
+        self._lock_fields(True)
+        self._show_status()
+        env = build_env(
+            os.environ,
+            game=game,
+            sdk=sdk,
+            engine=engine.id,
+            pair=pair,
+            project=project,
+            copy=copy,
+            force_reset=force_reset,
+        )
+        self.runner = HeadlessRunner(GUI_SCRIPT, env)
+        try:
+            self.runner.start()
+        except Exception as exc:
+            self._lock_fields(False)
+            self.runner = None
+            messagebox.showerror("LinguaForge", f"No se pudo iniciar el flujo:\n{exc}")
+            return
+        self.running = True
+        self.poll_job = self.root.after(100, self._poll)
+
+    def _poll(self) -> None:
+        if self.runner is None:
+            return
+        for kind, payload in self.runner.poll():
+            if kind == "line":
+                self._handle_line(str(payload))
+            elif kind == "exit":
+                self._finish(int(payload))
+                return
+        if self.running:
+            self.poll_job = self.root.after(100, self._poll)
+
+    def _handle_line(self, line: str) -> None:
+        if not line:
+            return
+        self._append_details(line)
+        event = parse_event(line)
+        if event.kind == "progress":
+            if event.pct is not None:
+                self.progress.configure(value=event.pct)
+            self.stage_var.set(event.message)
+            seconds = parse_eta_seconds(event.message)
+            self.eta_var.set(
+                self.eta.update(event.pct or 0)
+                if seconds is None
+                else f"{seconds // 60:02d}:{seconds % 60:02d}"
+            )
+        elif event.kind == "result":
+            self.result = event.data
+        elif event.kind == "error":
+            self.last_error = event
+            self.stage_var.set(event.message)
+        elif event.kind == "log":
+            self.last_log = event.log
+
+    def cancel_flow(self) -> None:
+        if not self.running or self.runner is None:
+            return
+        self.cancel_button.configure(state="disabled")
+        self.stage_var.set("Cancelando…")
+        self.runner.cancel()
+
+    def _finish(self, code: int) -> None:
+        self.running = False
+        self.cancel_button.configure(state="disabled")
+        self._lock_fields(False)
+        self._save_conf()
+        self.runner = None
+        if code == 0:
+            self.progress.configure(value=100)
+            self.stage_var.set("Terminado.")
+            self._show_success()
+            if self.open_var.get() and messagebox.askyesno(
+                "Abrir juego",
+                "¿Abrir la copia jugable ahora?",
+            ):
+                self.open_game(
+                    self.result.get("copy", ""),
+                    self.result.get("wrapper", ""),
+                )
+        elif code == 130:
+            self.stage_var.set("Cancelado por el usuario")
+            messagebox.showinfo(
+                "Cancelado",
+                "Cancelado por el usuario. El progreso se guardó y se puede reanudar.",
+            )
+        elif code == 8:
+            reason = (
+                self.last_error.message
+                if self.last_error is not None
+                else exit_message(8)
+            )
+            self.stage_var.set("Reinicio bloqueado.")
+            messagebox.showerror(
+                "LinguaForge",
+                f"Error 8: {reason}\n\nLog: {self.last_log or 'no disponible'}",
+            )
+            if messagebox.askyesno(
+                "Forzar reinicio",
+                "El proyecto contiene trabajo y reiniciarlo perdería datos "
+                "sin copia.\n\n¿Quieres forzar el reinicio? Se hará una copia "
+                "de seguridad antes.",
+            ):
+                self.start_flow(force_reset=True)
+        else:
+            reason = (
+                self.last_error.message
+                if self.last_error is not None
+                else exit_message(code)
+            )
+            self.stage_var.set(f"Error {code}.")
+            messagebox.showerror(
+                "LinguaForge",
+                f"Error {code}: {reason}\n\nLog: {self.last_log or 'no disponible'}",
+            )
+
+    def _show_success(self) -> None:
+        copy = self.result.get("copy", "")
+        wrapper = self.result.get("wrapper", "")
+        top = tk.Toplevel(self.root)
+        top.title("Traducción completada")
+        top.transient(self.root)
+        frame = ttk.Frame(top, padding=self.pad)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text="La copia jugable está lista.").pack(anchor="w")
+        ttk.Label(frame, text=f"Copia: {copy}", wraplength=self.base_font.measure("M" * 70)).pack(anchor="w", pady=(self.pad, 0))
+        ttk.Label(frame, text=f"Lanzador: {wrapper}", wraplength=self.base_font.measure("M" * 70)).pack(anchor="w")
+        buttons = ttk.Frame(frame)
+        buttons.pack(anchor="e", pady=(self.pad, 0))
+        ttk.Button(
+            buttons, text="Abrir juego", command=lambda: self.open_game(copy, wrapper)
+        ).pack(side="left", padx=(0, self.pad))
+        ttk.Button(
+            buttons, text="Abrir carpeta", command=lambda: self.open_folder(copy)
+        ).pack(side="left", padx=(0, self.pad))
+        ttk.Button(buttons, text="Cerrar", command=top.destroy).pack(side="left")
+
+    def open_game(self, copy: str, wrapper: str) -> None:
+        if wrapper and Path(wrapper).is_file():
+            subprocess.Popen(
+                [wrapper], cwd=copy or None, start_new_session=True
+            )
+        elif copy:
+            subprocess.Popen(["xdg-open", copy], start_new_session=True)
+
+    def open_folder(self, copy: str) -> None:
+        if copy:
+            subprocess.Popen(["xdg-open", copy], start_new_session=True)
+
+    # ------------------------------------------------------------- cierre
+
+    def on_close(self) -> None:
+        if self.running:
+            if not messagebox.askyesno(
+                "Cerrar LinguaForge",
+                "Hay una traducción en curso. ¿Cancelar y cerrar?",
+            ):
+                return
+            if self.runner is not None:
+                self.runner.cancel()
+            self.root.after(1000, self._force_close)
+            return
+        self.root.destroy()
+
+    def _force_close(self) -> None:
+        if self.runner is not None:
+            self.runner.cancel()
+        self.root.destroy()
+
+
+def main() -> int:
+    smoke = os.environ.get("LF_UI_SMOKE") == "1"
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        print(f"No se pudo abrir Tkinter: {exc}", file=sys.stderr)
+        return 1
+    app = LinguaForgeApp(root)
+    if smoke:
+        root.after(500, root.destroy)
+    try:
+        root.mainloop()
+    except KeyboardInterrupt:
+        app.on_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

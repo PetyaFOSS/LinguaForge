@@ -7,18 +7,36 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 source "$SCRIPT_DIR/lib/langs.sh"
 
 HEADLESS=0
+WIZARD=0
+LIST_ENGINES=0
+LIST_PAIRS=0
 while (($#)); do
   case "$1" in
     --headless)
       HEADLESS=1
       shift
       ;;
+    --wizard)
+      WIZARD=1
+      shift
+      ;;
+    --list-engines)
+      LIST_ENGINES=1
+      shift
+      ;;
+    --list-pairs)
+      LIST_PAIRS=1
+      shift
+      ;;
     -h|--help)
       cat <<'EOF'
-Uso: linguaforge_gui.sh [--headless]
+Uso: linguaforge_gui.sh [--wizard] [--headless] [--list-engines] [--list-pairs]
 
-  --headless  Ejecuta sin zenity usando LF_GAME, LF_SDK, LF_ENGINE y
-              LF_TARGET (opcionales: LF_PROJECT, LF_COPY, LF_CLI).
+  --wizard         Usa el asistente zenity clásico (sin ventana Tk).
+  --headless       Ejecuta sin interfaz usando LF_GAME, LF_SDK, LF_ENGINE y
+                   LF_TARGET (opcionales: LF_PROJECT, LF_COPY, LF_CLI).
+  --list-engines   Lista motores y estado (id|nombre|estado).
+  --list-pairs     Lista pares probados (src|tgt|idioma|etiqueta).
 EOF
       exit 0
       ;;
@@ -534,6 +552,69 @@ engine_available() {
       opus_model_installed "${engine#opus_}"
       ;;
     *) return 1 ;;
+  esac
+}
+
+list_engines() {
+  local cli doctor argos_state opus_state variant
+  cli=$(find_cli) || {
+    printf 'error: no se encontró linguaforge\n' >&2
+    return 1
+  }
+  doctor=$("$cli" doctor 2>/dev/null) || doctor=""
+  if grep -q "Argos en→es: sí" <<<"$doctor"; then
+    argos_state="instalado"
+  elif grep -q "Argos en→es: no" <<<"$doctor"; then
+    argos_state="no instalado"
+  else
+    argos_state="no disponible"
+  fi
+  printf 'argos|Argos (local, CPU)|%s\n' "$argos_state"
+  if grep -q "opus_mt(" <<<"$doctor"; then
+    for variant in base big; do
+      if opus_model_installed "$variant"; then
+        opus_state="instalado"
+      else
+        opus_state="no instalado"
+      fi
+      printf 'opus_%s|OPUS-MT %s|%s\n' "$variant" "$variant" "$opus_state"
+    done
+  else
+    printf 'opus_base|OPUS-MT base|no disponible\n'
+    printf 'opus_big|OPUS-MT big|no disponible\n'
+  fi
+}
+
+has_graphical_env() {
+  [[ -n "${DISPLAY:-}" || -n "${WAYLAND_DISPLAY:-}" ]]
+}
+
+tk_python() {
+  local candidate
+  for candidate in "${LF_TK_PYTHON:-}" "$SCRIPT_DIR/../.venv/bin/python" python3; do
+    [[ -n "$candidate" ]] || continue
+    if "$candidate" -c 'import tkinter' >/dev/null 2>&1; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+tk_missing_hint() {
+  local os_id="" os_like="" id_line like_line
+  if [[ -r /etc/os-release ]]; then
+    id_line=$(sed -n 's/^ID=//p' /etc/os-release | head -n 1 | tr -d '"')
+    like_line=$(sed -n 's/^ID_LIKE=//p' /etc/os-release | head -n 1 | tr -d '"')
+    os_id="$id_line"
+    os_like="$like_line"
+  fi
+  case " $os_id $os_like " in
+    *" arch "*|*" cachyos "*) printf '%s\n' "sudo pacman -S tk" ;;
+    *" debian "*|*" ubuntu "*) printf '%s\n' "sudo apt install python3-tk" ;;
+    *" fedora "*|*" rhel "*) printf '%s\n' "sudo dnf install python3-tkinter" ;;
+    *" suse "*|*" opensuse "*) printf '%s\n' "sudo zypper install python3-tk" ;;
+    *) printf '%s\n' "instala Tkinter (paquete python3-tk o tk de tu distribución)" ;;
   esac
 }
 
@@ -1073,5 +1154,28 @@ main() {
     fi
   fi
 }
+
+if ((LIST_PAIRS)); then
+  lf_lang_tags
+  exit 0
+fi
+
+if ((LIST_ENGINES)); then
+  list_engines
+  exit $?
+fi
+
+if (( ! HEADLESS && ! WIZARD )); then
+  if has_graphical_env; then
+    if tk_py=$(tk_python); then
+      exec "$tk_py" "$SCRIPT_DIR/lf_gui_tk.py"
+    fi
+    hint=$(tk_missing_hint)
+    printf 'Tkinter no está disponible. Instálalo con: %s\n' "$hint" >&2
+    printf 'El comando no se ejecuta automáticamente. Se usará el asistente --wizard.\n' >&2
+  else
+    printf 'Sin entorno gráfico; se usará el asistente --wizard.\n' >&2
+  fi
+fi
 
 main "$@"

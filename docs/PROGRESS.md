@@ -1246,3 +1246,24 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
   proyecto vacío reinicia sin copia, interactivo pregunta y respalda.
 - `pytest -q -ra`: **340 passed, 2 skipped**; `shellcheck` limpio;
   `git diff --stat -- src` vacío.
+
+---
+
+## Fase 10.8 — Ventana única Tkinter ✅
+
+- Nuevo frontal Tk (`scripts/lf_gui_tk.py`) y lógica pura
+  (`scripts/lib/lf_gui_core.py`), sin dependencias externas.
+- La ventana lanza `linguaforge_gui.sh --headless` con
+  `start_new_session=True`, lee la salida en un hilo y actualiza con
+  `after()`; no reimplementa el pipeline.
+- Banderas nuevas: `--wizard` (zenity), `--list-pairs` y `--list-engines`.
+  Sin banderas se usa Tk si hay `tkinter` y entorno gráfico; si no, asistente.
+- Secciones, validación ✔/✘, ayuda «!», confirmación con ruta/tamaño,
+  estado con barra/ETA/detalles, cancelar con SIGINT, cierre con confirmación,
+  éxito con Abrir juego/carpeta, error real y reintento con código 8.
+- Configuración `GAME`, `SDK`, `PAIR`, `ENGINE` validada antes de guardar.
+- Tests de core e integración sin ventana; humo Tk omitido por falta de
+  `xvfb-run`. `pytest -q -ra`: **349 passed, 3 skipped**; shellcheck limpio;
+  `git diff --stat -- src` vacío.
+- No probado: ventana real en pantalla, KDE/GNOME/Wayland, instalación real
+  desde el botón y diálogos nativos.
