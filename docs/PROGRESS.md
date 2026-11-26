@@ -1187,3 +1187,24 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - Arranque real: menú y botones de interfaz en español (`Atrás`, `Pases`,
   `Guardar`, `Opciones`), sin `traceback.txt`.
 - Original intacto (hash `e6d6a148…c3a5`).
+
+---
+
+## Fase 10.6 — Flag game-path en inject ✅
+
+- `inject --game-path <ruta>` inyecta en esa carpeta en lugar del `game_path`
+  del proyecto, sin tocar `core/`: se asigna temporalmente
+  `project.config.project.game_path` y se restaura al terminar.
+- Validación previa: existe, contiene `game/`, `detect` reconoce el motor y
+  coincide con el del proyecto cuando está fijado. Fallo → código 2.
+- Si la ruta es la misma que el original del proyecto, avisa y pide
+  confirmación; `--yes` la omite. Rechazo → código 2, original intacto. Como
+  el proyecto no guarda un hash de origen, ninguna escritura sobre el original
+  puede ser silenciosa.
+- `--dry-run` lista `destino:` y cada `archivo:` sin escribir.
+- GUI sin cambios: ya crea el proyecto sobre la copia (`init "$COPY"`).
+- Tests nuevos: copia + hash intacto, ruta inválida, motor no reconocido,
+  confirmación del original y dry-run.
+- `pytest -q -ra`: **330 passed, 2 skipped**; `compileall` 0.
+- Log real sobre copia del fixture: 5 archivos inyectados, hash del original
+  idéntico antes/después.

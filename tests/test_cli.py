@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import shutil
 import types
 from pathlib import Path
 
@@ -12,6 +13,9 @@ from linguaforge.cli import main
 from linguaforge.core.models import TranslationUnit, UnitStatus
 from linguaforge.core.project import Project
 from linguaforge.core.translation_memory import TMEntry
+from linguaforge.plugins.renpy.tl_parser import parse
+
+GOLDEN = Path(__file__).resolve().parent / "fixtures" / "golden" / "tl_spanish"
 
 
 def _project(tmp_path: Path, sample_game: Path) -> Project:
@@ -232,3 +236,148 @@ def test_doctor_never_raises(capsys) -> None:
     assert "Apertium:" in out
     assert "motores:" in out
     assert "proveedores:" in out
+
+
+def _injectable_project(tmp_path: Path, game: Path) -> Path:
+    """Proyecto mínimo con tl_generated y unidades listas para inyectar."""
+    project = Project.create(tmp_path / "proj", game)
+    generated = project.workspace / "tl_generated" / "spanish"
+    shutil.copytree(GOLDEN, generated)
+    entries = parse(
+        (generated / "script.rpy").read_text(encoding="utf-8")
+    ).entries
+    units = [
+        TranslationUnit(
+            id=entry.unit_id,
+            source=entry.source,
+            kind=entry.kind,
+            status=UnitStatus.REVIEWED,
+            target=f"ES {index}",
+        )
+        for index, entry in enumerate(entries)
+    ]
+    project.save_units(units, engine="renpy")
+    project.close()
+    return project.path
+
+
+def test_inject_game_path_writes_copy_and_keeps_original(
+    tmp_path: Path, sample_game: Path, hash_tree, capsys
+) -> None:
+    project = _injectable_project(tmp_path, sample_game)
+    copy = tmp_path / "copia"
+    shutil.copytree(sample_game, copy)
+    before = hash_tree(sample_game)
+
+    code = main(
+        [
+            "inject",
+            "--project",
+            str(project),
+            "--game-path",
+            str(copy),
+            "--overwrite",
+        ]
+    )
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "destino:" in out
+    assert str(copy.resolve()) in out
+    assert (copy / "game" / "tl" / "spanish" / "script.rpy").is_file()
+    assert not (sample_game / "game" / "tl").exists()
+    assert hash_tree(sample_game) == before
+
+
+def test_inject_game_path_invalid_path_exit_2(
+    tmp_path: Path, sample_game: Path, hash_tree, capsys
+) -> None:
+    project = _injectable_project(tmp_path, sample_game)
+    before = hash_tree(sample_game)
+    bad = tmp_path / "sin_game"
+    bad.mkdir()
+    code = main(
+        ["inject", "--project", str(project), "--game-path", str(bad)]
+    )
+    err = capsys.readouterr().err
+    assert code == 2
+    assert "game/" in err
+    assert hash_tree(sample_game) == before
+
+
+def test_inject_game_path_not_detected_exit_2(
+    tmp_path: Path, sample_game: Path, capsys
+) -> None:
+    project = _injectable_project(tmp_path, sample_game)
+    bad = tmp_path / "no_juego"
+    (bad / "game").mkdir(parents=True)
+    (bad / "game" / "keep.txt").write_text("x", encoding="utf-8")
+    code = main(
+        ["inject", "--project", str(project), "--game-path", str(bad)]
+    )
+    err = capsys.readouterr().err
+    assert code == 2
+    assert "no es un juego reconocido" in err
+
+
+def test_inject_game_path_same_as_original_asks_confirmation(
+    tmp_path: Path, sample_game: Path, hash_tree, monkeypatch, capsys
+) -> None:
+    project = _injectable_project(tmp_path, sample_game)
+    before = hash_tree(sample_game)
+    monkeypatch.setattr("builtins.input", lambda _prompt: "n")
+    code = main(
+        [
+            "inject",
+            "--project",
+            str(project),
+            "--game-path",
+            str(sample_game),
+            "--overwrite",
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "juego original" in captured.err
+    assert "no se tocó" in captured.err
+    assert not (sample_game / "game" / "tl").exists()
+    assert hash_tree(sample_game) == before
+
+    code = main(
+        [
+            "inject",
+            "--project",
+            str(project),
+            "--game-path",
+            str(sample_game),
+            "--overwrite",
+            "--yes",
+        ]
+    )
+    assert code == 0
+    assert (sample_game / "game" / "tl" / "spanish" / "script.rpy").is_file()
+
+
+def test_inject_game_path_dry_run_lists_without_writing(
+    tmp_path: Path, sample_game: Path, hash_tree, capsys
+) -> None:
+    project = _injectable_project(tmp_path, sample_game)
+    copy = tmp_path / "copia_dry"
+    shutil.copytree(sample_game, copy)
+    before = hash_tree(sample_game)
+    code = main(
+        [
+            "inject",
+            "--project",
+            str(project),
+            "--game-path",
+            str(copy),
+            "--dry-run",
+        ]
+    )
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "destino:" in out
+    assert "archivo:" in out
+    assert "tl/spanish/script.rpy" in out
+    assert not (copy / "game" / "tl").exists()
+    assert hash_tree(sample_game) == before

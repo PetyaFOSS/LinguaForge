@@ -38,6 +38,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 10.3 — Deduplicación de strings en el inyector](#fase-103--deduplicación-de-strings-en-el-inyector)
 - [Fase 10.4 — Erradicación de duplicados de strings](#fase-104--erradicación-de-duplicados-de-strings)
 - [Fase 10.5 — Soporte ru→es y colisiones con el .rpa](#fase-105--soporte-rues-y-colisiones-con-el-rpa)
+- [Fase 10.6 — Flag game-path en inject](#fase-106--flag-game-path-en-inject)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -2779,3 +2780,83 @@ Solución en el inyector:
   (`Atrás`, `Pases`, `Guardar`, `Opciones`) y no se genera `traceback.txt`.
 - El original conserva su hash
   `e6d6a14842b8daf671bc9ad1f3afd2c4ca0a0c50463c58a070cc56d06909c3a5`.
+
+## Fase 10.6 — Flag game-path en inject
+
+### Cómo se pasa la ruta sin tocar core
+
+`Project.game_path` es una propiedad calculada a partir de
+`config.project.game_path`; `pipeline.inject` la lee al ejecutar. Por eso no
+hizo falta modificar `core/`: `_cmd_inject` guarda el valor original, asigna
+temporalmente `project.config.project.game_path` a la ruta validada y lo
+restaura en `finally`.
+
+### Validación
+
+Antes de escribir, `--game-path` se resuelve con `Path.resolve()` y se exige:
+
+1. que exista y sea un directorio;
+2. que contenga `game/`;
+3. que `select_engine()` (la misma detección que `linguaforge detect`)
+   reconozca el motor;
+4. que el motor detectado coincida con `project.engine` cuando el proyecto
+   fija uno distinto de `auto`.
+
+Cualquier fallo imprime `error: ...` en stderr y devuelve **código 2**, sin
+escribir nada.
+
+### Seguridad con el original
+
+- Si la ruta resuelta coincide con el `game_path` original del proyecto, se
+  avisa por stderr y se pide confirmación interactiva `[s/N]`.
+- `--yes` omite la pregunta.
+- Si se rechaza, se devuelve código 2 y el original no se toca.
+- El esquema actual del proyecto **no guarda un hash de origen**. Por eso la
+  regla es más estricta: cualquier inyección sobre la misma ruta del original
+  está siempre condicionada a confirmación, incluso si su contenido cambió
+  desde el `init`. No existe un camino silencioso hacia el original.
+- Inyectar en una copia (ruta resuelta distinta) no pide confirmación.
+
+### `--dry-run`
+
+`inject --dry-run --game-path <ruta>` imprime `destino: ...` y una línea
+`archivo: ...` por cada archivo previsto, y no escribe en el juego. Sin
+`--game-path`, el destino es el `game_path` del proyecto.
+
+### GUI
+
+`scripts/linguaforge_gui.sh` ya ejecuta `init "$COPY"` y después
+`inject --project "$PROJECT"`, por lo que el proyecto apunta a la copia desde
+el principio. No se modificó la GUI.
+
+### Tests
+
+- `inject --game-path` escribe en la copia y el hash del original no cambia.
+- Ruta sin `game/` → código 2.
+- Ruta con `game/` pero sin motor reconocido → código 2.
+- Ruta igual al original: con `n` se cancela (código 2, sin escrituras); con
+  `--yes` se permite.
+- `--dry-run` lista destino y archivos sin crear `game/tl`.
+
+`pytest -q -ra`: **330 passed, 2 skipped**; `compileall` sin errores.
+`git diff --stat -- src` solo muestra `cli.py`.
+
+### Log real sobre una copia del fixture
+
+```
+original: files=4 sha256=eac42de6df80...622e7c
+copia:    files=4 sha256=eac42de6df80...622e7c
+$ linguaforge inject --project proj --game-path copia --dry-run
+destino: /tmp/opencode/fase106/copia
+archivo: .../game/tl/spanish/common.rpy
+archivo: .../game/tl/spanish/options.rpy
+archivo: .../game/tl/spanish/screens.rpy
+archivo: .../game/tl/spanish/script.rpy
+archivo: .../game/tl/spanish/zz_linguaforge_strings.rpy
+archivos: 5
+$ linguaforge inject --project proj --game-path copia --overwrite
+destino: /tmp/opencode/fase106/copia
+archivos: 5
+original: files=4 sha256=eac42de6df80...622e7c  (intacto)
+copia:    files=9 sha256=8ccc26b60b4b...7bf4f8c
+```

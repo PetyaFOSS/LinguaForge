@@ -72,6 +72,8 @@ def _build_parser() -> _Parser:
     inject = sub.add_parser("inject")
     inject.add_argument("--project", required=True)
     inject.add_argument("--sdk")
+    inject.add_argument("--game-path")
+    inject.add_argument("--yes", action="store_true")
     inject.add_argument("--overwrite", action="store_true")
     inject.add_argument("--set-default-language", action="store_true")
     inject.add_argument("--dry-run", action="store_true")
@@ -178,9 +180,82 @@ def _cmd_translate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _validated_inject_path(project: Project, raw: str) -> Path | None:
+    """Valida `--game-path`: existe, contiene game/ y el motor se reconoce."""
+    target = Path(raw).expanduser()
+    try:
+        target = target.resolve()
+    except OSError as exc:
+        print(f"error: --game-path no se puede resolver: {exc}", file=sys.stderr)
+        return None
+    if not target.is_dir():
+        print(
+            f"error: --game-path no existe o no es un directorio: {target}",
+            file=sys.stderr,
+        )
+        return None
+    if not (target / "game").is_dir():
+        print(
+            f"error: --game-path no contiene una carpeta game/: {target}",
+            file=sys.stderr,
+        )
+        return None
+    try:
+        engines = discover_engine_plugins()
+        engine, _detected = select_engine(target, engines)
+    except Exception as exc:
+        print(
+            f"error: --game-path no es un juego reconocido: {target} ({exc})",
+            file=sys.stderr,
+        )
+        return None
+    expected = project.config.project.engine
+    if expected and expected != "auto" and engine.id != expected:
+        print(
+            f"error: --game-path detectó el motor {engine.id}, pero el "
+            f"proyecto usa {expected}",
+            file=sys.stderr,
+        )
+        return None
+    return target
+
+
+def _confirm_original(target: Path) -> bool:
+    """Pide confirmación explícita antes de escribir en el original."""
+    print(
+        "aviso: --game-path apunta al juego original del proyecto.",
+        file=sys.stderr,
+    )
+    print(
+        "aviso: los archivos se escribirán en el original, no en una copia.",
+        file=sys.stderr,
+    )
+    print(f"aviso: ruta: {target}", file=sys.stderr)
+    try:
+        answer = input("¿Inyectar en el juego original? [s/N] ")
+    except EOFError:
+        return False
+    return answer.strip().lower() in {"s", "si", "sí", "y", "yes"}
+
+
 def _cmd_inject(args: argparse.Namespace) -> int:
     project = _project(args.project)
+    original_value = project.config.project.game_path
+    original_path = project.game_path.expanduser().resolve()
+    target = original_path
     try:
+        if args.game_path:
+            target = _validated_inject_path(project, args.game_path)
+            if target is None:
+                return 2
+            if target == original_path and not args.yes:
+                if not _confirm_original(target):
+                    print(
+                        "error: inyección cancelada; el original no se tocó",
+                        file=sys.stderr,
+                    )
+                    return 2
+            project.config.project.game_path = str(target)
         report = pipeline.inject(
             project,
             sdk=args.sdk,
@@ -189,7 +264,14 @@ def _cmd_inject(args: argparse.Namespace) -> int:
             set_default_language=args.set_default_language,
         )
     finally:
+        project.config.project.game_path = original_value
         project.close()
+    if args.dry_run:
+        print(f"destino: {target}")
+        for path in report.written_files:
+            print(f"archivo: {path}")
+    elif args.game_path:
+        print(f"destino: {target}")
     print(f"archivos: {len(report.written_files)}")
     if report.backup_path is not None:
         print(f"respaldo: {report.backup_path}")
