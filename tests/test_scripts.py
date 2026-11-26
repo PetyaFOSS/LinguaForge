@@ -137,6 +137,7 @@ def test_install_models_dry_run(tmp_path: Path) -> None:
     assert "PROGRESS 100 " in completed.stdout
     assert "Helsinki-NLP/opus-mt-en-es" in completed.stderr
     assert "Helsinki-NLP/opus-mt-tc-big-en-es" in completed.stderr
+    assert "Helsinki-NLP/opus-mt-ru-es" in completed.stderr
     assert "CC-BY-4.0" in completed.stderr
     assert "desconocido" in completed.stderr
     assert not models.exists()

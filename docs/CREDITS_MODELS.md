@@ -33,3 +33,14 @@ Conclusión: según la model card, `opus-mt-tc-big-en-es` **no requiere** un tok
 de idioma destino para traducir en→es. El instalador, si no puede leer la
 tarjeta o no lo determina, prueba la prueba de humo sin token y, si falla, con
 `>>es<<`; el resultado se guarda en `model_info.json`.
+
+### Modelo ruso→español
+
+- `Helsinki-NLP/opus-mt-ru-es` (variante `ru`, instalable con
+  `scripts/install_models.sh --model ru`).
+- **Licencia:** CC-BY-4.0.
+- **Autoría:** Helsinki-NLP / proyecto OPUS-MT.
+- **Repositorio:** <https://huggingface.co/Helsinki-NLP/opus-mt-ru-es>
+- La prueba de humo del instalador usa una frase en ruso y verifica que la
+  salida no quede vacía ni sea idéntica a la entrada. `model_info.json`
+  guarda `target_token: null` cuando el modelo no requiere token.

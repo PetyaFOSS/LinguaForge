@@ -18,6 +18,7 @@ from linguaforge.cli import main
 from linguaforge.plugins.renpy.rpa_extractor import (
     RpaError,
     extract,
+    read_entry,
     read_header,
     read_index,
 )
@@ -74,6 +75,12 @@ def test_rpa3_header_and_index() -> None:
     assert index["script.rpy"].size == (SAMPLE / "game" / "script.rpy").stat().st_size
     assert index["script.rpyc"].size > 0
     assert "tl/spanish/priority.rpy" in index
+
+
+def test_rpa_read_entry_matches_source_file() -> None:
+    index = read_index(RPA)
+    content = read_entry(RPA, index["script.rpy"])
+    assert content == (SAMPLE / "game" / "script.rpy").read_bytes()
 
 
 def test_rpa3_extract_selected(tmp_path: Path) -> None:
@@ -186,11 +193,18 @@ def test_rpa_cli_flow_with_opus(
 
     assert main(["inject", "--project", str(project)]) == 0
     captured = capsys.readouterr()
-    assert "archivos: 5" in captured.out
-    tl = game / "game" / "tl" / "spanish"
+    assert "archivos: 7" in captured.out
+    tl = game / "game" / "tl" / "spanish_lf"
     assert tl.is_dir()
-    assert len(sorted(tl.glob("*.rpy"))) == 5
+    assert len(sorted(tl.glob("*.rpy"))) == 6
     assert (tl / "zz_linguaforge_strings.rpy").is_file()
+    assert (tl / "zz_linguaforge_lang.rpy").is_file()
+    forced = game / "game" / "zz_linguaforge_language.rpy"
+    assert forced.is_file()
+    assert 'os.environ["RENPY_LANGUAGE"] = "spanish_lf"' in forced.read_text(
+        encoding="utf-8"
+    )
+    assert not (game / "game" / "tl" / "spanish").exists()
     assert sha256(rpa) == before_copy
     assert sha256(RPA) == before_fixture
 

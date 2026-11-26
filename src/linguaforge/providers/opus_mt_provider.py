@@ -22,6 +22,13 @@ logger = logging.getLogger(__name__)
 _MODEL_NAMES = {
     "base": "opus-mt-en-es",
     "big": "opus-mt-tc-big-en-es",
+    "ru": "opus-mt-ru-es",
+}
+
+_MODEL_PAIRS = {
+    "base": ("en", "es"),
+    "big": ("en", "es"),
+    "ru": ("ru", "es"),
 }
 
 _MODEL_CACHE: dict[tuple[str, str, int], _Bundle] = {}
@@ -60,7 +67,7 @@ class _Bundle:
 
 
 class OpusMtProvider(TranslationProvider):
-    """Traducción local en→es con modelos OPUS-MT convertidos a CTranslate2."""
+    """Traducción local en→es y ru→es con modelos OPUS-MT en CTranslate2."""
 
     id = "opus_mt"
     requires_network = False
@@ -77,7 +84,9 @@ class OpusMtProvider(TranslationProvider):
         super().__init__(config, glossary)
         self.src_lang = src_lang or "en"
         self.tgt_lang = tgt_lang or "es"
-        self.variant = self._validate_variant(config.get("variant", "base"))
+        self.variant = self._resolve_variant(
+            config.get("variant"), self.src_lang, self.tgt_lang
+        )
         self.beam_size = self._validate_int(
             "beam_size", config.get("beam_size", 4), minimum=1
         )
@@ -95,11 +104,23 @@ class OpusMtProvider(TranslationProvider):
 
     # ------------------------------------------------------------ config
 
+    @classmethod
+    def _resolve_variant(
+        cls, value: Any, src_lang: str, tgt_lang: str
+    ) -> str:
+        """Elige el modelo por par de idiomas si `variant` es auto/None."""
+        if value is None or value == "auto":
+            for variant, pair in _MODEL_PAIRS.items():
+                if pair == (src_lang, tgt_lang):
+                    return variant
+            return "base"
+        return cls._validate_variant(value)
+
     @staticmethod
     def _validate_variant(value: Any) -> str:
         if not isinstance(value, str) or value not in _MODEL_NAMES:
             raise ConfigError(
-                "providers.opus_mt.variant debe ser 'base' o 'big'"
+                "providers.opus_mt.variant debe ser 'auto', 'base', 'big' o 'ru'"
             )
         return value
 
@@ -177,8 +198,8 @@ class OpusMtProvider(TranslationProvider):
         return True, ""
 
     def supports(self, src_lang: str, tgt_lang: str) -> bool:
-        """El modelo instalado es en→es."""
-        return src_lang == "en" and tgt_lang == "es"
+        """El modelo elegido cubre exactamente el par solicitado."""
+        return _MODEL_PAIRS.get(self.variant) == (src_lang, tgt_lang)
 
     # ---------------------------------------------------------- carga
 
@@ -241,9 +262,10 @@ class OpusMtProvider(TranslationProvider):
     ) -> list[ProviderResult]:
         """Traduce por lotes; un fallo se devuelve por unidad, sin excepción."""
         started = time.perf_counter()
-        if src_lang != "en" or tgt_lang != "es":
+        if not self.supports(src_lang, tgt_lang):
+            pair = "→".join(_MODEL_PAIRS.get(self.variant, ("?", "?")))
             message = (
-                "OPUS-MT solo soporta en→es, no "
+                f"OPUS-MT variante {self.variant} solo soporta {pair}, no "
                 f"{src_lang}→{tgt_lang}"
             )
             return [

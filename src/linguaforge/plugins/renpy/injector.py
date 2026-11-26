@@ -13,6 +13,7 @@ from typing import Any
 
 from linguaforge.core.errors import InjectionError
 from linguaforge.core.models import InjectionReport, TranslationUnit, UnitStatus
+from linguaforge.plugins.renpy.rpa_extractor import RpaError, read_index
 from linguaforge.plugins.renpy.tl_parser import (
     _HEADER_RE,
     _line_content,
@@ -33,8 +34,32 @@ def _read_text(path: Path) -> str:
         return handle.read()
 
 
+_LANGUAGE_MARKER = "# Archivo generado por LinguaForge: idioma forzado.\n"
+
+
+def _forced_language_file(language: str) -> str:
+    """Fuerza el idioma antes de `_init_language` (prioridad -1700)."""
+    return (
+        _LANGUAGE_MARKER
+        + "init -1700 python:\n"
+        + "    import os\n"
+        + f"    os.environ[\"RENPY_LANGUAGE\"] = {json.dumps(language)}\n"
+        + "\n"
+        + f"define config.language = {json.dumps(language)}\n"
+        + f"define config.default_language = {json.dumps(language)}\n"
+    )
+
+
+def _is_ours(path: Path) -> bool:
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as handle:
+            return handle.readline() == _LANGUAGE_MARKER
+    except OSError:
+        return False
+
+
 _FORBIDDEN_DIALOGUE_RE = re.compile(
-    r"^\s*(?:translate\s+\S+\s+strings:|old\b)",
+    r"^\ufeff?\s*(?:translate\s+\S+\s+strings:|old\b)",
     re.MULTILINE,
 )
 
@@ -49,7 +74,8 @@ def _strip_strings_blocks(text: str) -> str:
     starts = _line_starts(text)
     headers: list[tuple[int, str]] = []
     for index in range(len(starts)):
-        match = _HEADER_RE.match(_line_content(text, starts, index))
+        content = _line_content(text, starts, index).lstrip("\ufeff")
+        match = _HEADER_RE.match(content)
         if match is not None:
             headers.append((index, match.group(2)))
     if not headers:
@@ -110,6 +136,35 @@ def _quote_target(target: str, unit_id: str) -> str:
     return f'"{escaped}"'
 
 
+def _archive_has_language(game_root: Path, language: str) -> bool:
+    """Indica si algún .rpa del juego ya trae traducciones para `language`."""
+    prefix = f"tl/{language}/"
+    for archive in sorted((game_root / "game").glob("*.rpa")):
+        try:
+            index = read_index(archive)
+        except RpaError as exc:
+            raise InjectionError(
+                f"no se pudo leer el índice de {archive.name}: {exc}"
+            ) from exc
+        if any(name.startswith(prefix) for name in index):
+            return True
+    return False
+
+
+def _retarget_language(text: str, source: str, target: str) -> str:
+    """Cambia el idioma de las cabeceras `translate <idioma> ...`."""
+    if source == target:
+        return text
+    pattern = re.compile(
+        rf"(?m)^(\ufeff?\s*translate\s+){re.escape(source)}(\s+)"
+    )
+
+    def replace(match: re.Match[str]) -> str:
+        return f"{match.group(1)}{target}{match.group(2)}"
+
+    return pattern.sub(replace, text)
+
+
 def _unique_backup(base: Path) -> Path:
     candidate = base
     suffix = 1
@@ -124,7 +179,9 @@ def _build_outputs(
     units: Sequence[TranslationUnit],
     language: str,
     set_default_language: bool,
+    output_language: str | None = None,
 ) -> dict[Path, str | bytes]:
+    target_language = output_language or language
     dialogue_targets: dict[str, str] = {}
     string_targets: dict[str, tuple[str, float, str]] = {}
     for unit in units:
@@ -156,6 +213,7 @@ def _build_outputs(
         # en dos archivos de traducción. Los bloques strings: del origen se
         # eliminan para no duplicarlos.
         stripped = _strip_strings_blocks(_read_text(path))
+        stripped = _retarget_language(stripped, language, target_language)
         parsed = parse(stripped)
         for entry in parsed.entries:
             if entry.unit_id in dialogue_targets:
@@ -167,7 +225,7 @@ def _build_outputs(
     if string_targets:
         lines = [
             "# Archivo generado por LinguaForge: cadenas de interfaz únicas.",
-            f"translate {language} strings:",
+            f"translate {target_language} strings:",
             "",
         ]
         for old, (target, _confidence, unit_id) in string_targets.items():
@@ -181,7 +239,7 @@ def _build_outputs(
     if set_default_language:
         outputs[Path("zz_linguaforge_lang.rpy")] = (
             "# Archivo generado por LinguaForge.\n"
-            f"define config.default_language = {json.dumps(language)}\n"
+            f"define config.default_language = {json.dumps(target_language)}\n"
         )
     _validate_dialogue_outputs(outputs)
     return outputs
@@ -259,14 +317,23 @@ def inject(
     if not generated.is_dir():
         raise InjectionError("ejecuta extract primero")
 
+    # Si el .rpa ya trae traducciones para este idioma, Ren'Py carga ambas
+    # copias y cualquier `old` repetido aborta con "already exists". En ese
+    # caso se publica un idioma aislado y se fuerza al arrancar.
+    publish_language = language
+    if _archive_has_language(root, language):
+        publish_language = f"{language}_lf"
+    remapped = publish_language != language
+
     outputs = _build_outputs(
         generated,
         units,
         language,
-        bool(options.get("set_default_language", False)),
+        bool(options.get("set_default_language", False)) or remapped,
+        publish_language,
     )
 
-    output_dir = work / "tl_out" / language
+    output_dir = work / "tl_out" / publish_language
     if output_dir.exists():
         shutil.rmtree(output_dir)
     output_dir.mkdir(parents=True)
@@ -279,18 +346,31 @@ def inject(
         else:
             _write_text(destination, content)
 
+    forced_file = root / "game" / "zz_linguaforge_language.rpy"
     intended = sorted(
-        root / "game" / "tl" / language / relative
+        root / "game" / "tl" / publish_language / relative
         for relative in outputs
     )
 
     if options.get("dry_run", False):
+        if remapped:
+            intended.append(forced_file)
         return InjectionReport(written_files=intended)
 
     written, backup = _publish(
         root,
-        language,
+        publish_language,
         output_dir,
         bool(options.get("overwrite", False)),
     )
-    return InjectionReport(written_files=written, backup_path=backup)
+
+    if remapped:
+        _write_text(forced_file, _forced_language_file(publish_language))
+        written.append(forced_file)
+    elif forced_file.is_file() and _is_ours(forced_file):
+        forced_file.unlink()
+
+    return InjectionReport(
+        written_files=sorted(written),
+        backup_path=backup,
+    )

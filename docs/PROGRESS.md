@@ -1166,3 +1166,24 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 
 - Flujo completo sobre DEEP_VAULT real; se usó un fixture con su estructura.
 - GUI real completa.
+
+---
+
+## Fase 10.5 — Soporte ru→es y colisiones con el .rpa ✅
+
+- `OpusMtProvider` selecciona `base`/`big` (en→es) o `ru` (ru→es) según el par
+  y `variant = auto`; `supports()` ya no está fijado a en→es.
+- `install_models.sh --model ru` instala `opus-mt-ru-es` con smoke test en
+  ruso; `all` incluye las tres variantes.
+- El inyector detecta `tl/spanish/` dentro del `.rpa` y publica un idioma
+  aislado `tl/spanish_lf/`; reescribe las cabeceras y fuerza
+  `RENPY_LANGUAGE` en `init -1700` con `game/zz_linguaforge_language.rpy`.
+  Así se evitan las colisiones con la traducción empaquetada (1767
+  `already exists` en el `lint` real) y se usan nuestros `new` en lugar de
+  los `new` vacíos del `.rpa`.
+- DEEP_VAULT real: 27 745 unidades traducidas (27 739 MT, 6 avisos de
+  placeholders), 567 archivos inyectados (566 en `tl/spanish_lf/` + forzador),
+  1727 pares de strings, `lint` código 0 y **0** duplicados.
+- Arranque real: menú y botones de interfaz en español (`Atrás`, `Pases`,
+  `Guardar`, `Opciones`), sin `traceback.txt`.
+- Original intacto (hash `e6d6a148…c3a5`).

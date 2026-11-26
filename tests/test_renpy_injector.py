@@ -425,3 +425,115 @@ def test_invalid_dialogue_output_raises(tmp_path: Path) -> None:
     with pytest.raises(InjectionError, match="validación interna"):
         inject(game, [], workspace, {"overwrite": True})
     assert not (game / "game" / "tl").exists()
+
+
+def _build_rpa2(path: Path, files: dict[str, bytes]) -> None:
+    import pickle
+    import zlib
+
+    header = f"RPA-2.0 {'0' * 16}\n".encode("ascii")
+    data = bytearray()
+    index: dict[str, list[tuple[int, int]]] = {}
+    for name, content in files.items():
+        offset = len(header) + len(data)
+        data.extend(content)
+        index[name] = [(offset, len(content))]
+    index_offset = len(header) + len(data)
+    header = f"RPA-2.0 {index_offset:016x}\n".encode("ascii")
+    path.write_bytes(
+        header + bytes(data) + zlib.compress(pickle.dumps(index, protocol=4))
+    )
+
+
+def test_rpa_target_language_is_isolated(tmp_path: Path) -> None:
+    workspace = _workspace(tmp_path)
+    game = _game(tmp_path)
+    _build_rpa2(
+        game / "game" / "archive.rpa",
+        {
+            "tl/spanish/common.rpy": (
+                "translate spanish strings:\n"
+                "\n"
+                '    old "Back"\n'
+                '    new "Atrás"\n'
+            ).encode("utf-8"),
+        },
+    )
+    units = [
+        TranslationUnit(
+            id="strings#back",
+            source="Back",
+            target="Volver",
+            status=UnitStatus.MT,
+            kind="string",
+        ),
+        TranslationUnit(
+            id="strings#unique",
+            source="Unique",
+            target="Único",
+            status=UnitStatus.MT,
+            kind="string",
+        ),
+    ]
+    report = inject(game, units, workspace, {"overwrite": True})
+    base = game / "game" / "tl"
+    assert not (base / "spanish").exists()
+    zz = (base / "spanish_lf" / "zz_linguaforge_strings.rpy").read_text(
+        encoding="utf-8"
+    )
+    assert "translate spanish_lf strings:" in zz
+    assert 'old "Back"' in zz
+    assert 'old "Unique"' in zz
+    assert "Volver" in zz
+    script = (base / "spanish_lf" / "script.rpy").read_text(
+        encoding="utf-8"
+    )
+    assert "translate spanish_lf" in script
+    assert "translate spanish " not in script
+    forced = game / "game" / "zz_linguaforge_language.rpy"
+    assert forced in report.written_files
+    forced_text = forced.read_text(encoding="utf-8")
+    assert 'os.environ["RENPY_LANGUAGE"] = "spanish_lf"' in forced_text
+    assert 'define config.language = "spanish_lf"' in forced_text
+
+
+def test_dry_run_with_rpa_reports_isolated_language(tmp_path: Path) -> None:
+    workspace = _workspace(tmp_path)
+    game = _game(tmp_path)
+    _build_rpa2(
+        game / "game" / "archive.rpa",
+        {
+            "tl/spanish/common.rpy": (
+                "translate spanish strings:\n"
+                "\n"
+                '    old "Back"\n'
+                '    new ""\n'
+            ).encode("utf-8"),
+        },
+    )
+    units = [
+        TranslationUnit(
+            id="strings#back",
+            source="Back",
+            target="Volver",
+            status=UnitStatus.MT,
+            kind="string",
+        )
+    ]
+    report = inject(game, units, workspace, {"dry_run": True})
+    names = [path.name for path in report.written_files]
+    assert "zz_linguaforge_strings.rpy" in names
+    assert "zz_linguaforge_language.rpy" in names
+    assert all(
+        "spanish_lf" in str(path)
+        for path in report.written_files
+        if path.name != "zz_linguaforge_language.rpy"
+    )
+    forced = next(
+        path
+        for path in report.written_files
+        if path.name == "zz_linguaforge_language.rpy"
+    )
+    assert "spanish_lf" not in forced.name
+    assert not (game / "game" / "tl").exists()
+    assert not forced.exists()

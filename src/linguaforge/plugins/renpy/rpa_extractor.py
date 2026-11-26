@@ -149,6 +149,27 @@ def _safe_relative(name: str) -> Path | None:
     return Path(*parts)
 
 
+def read_entry(path: Path | str, entry: RpaEntry) -> bytes:
+    """Lee una entrada completa del RPA sin escribir en disco."""
+    rpa = Path(path)
+    chunks: list[bytes] = []
+    with rpa.open("rb") as source:
+        for offset, length, start in entry.chunks:
+            if start:
+                chunks.append(start)
+            source.seek(offset)
+            remaining = length
+            while remaining > 0:
+                data = source.read(min(1024 * 1024, remaining))
+                if not data:
+                    raise RpaError(
+                        f"el archivo RPA terminó antes de {entry.name}"
+                    )
+                chunks.append(data)
+                remaining -= len(data)
+    return b"".join(chunks)
+
+
 def extract(
     path: Path | str,
     destination: Path | str,
@@ -176,19 +197,6 @@ def extract(
             continue
         target = target_root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
-        with rpa.open("rb") as source, target.open("wb") as output:
-            for offset, length, start in entry.chunks:
-                if start:
-                    output.write(start)
-                source.seek(offset)
-                remaining = length
-                while remaining > 0:
-                    data = source.read(min(1024 * 1024, remaining))
-                    if not data:
-                        raise RpaError(
-                            f"el archivo RPA terminó antes de {name}"
-                        )
-                    output.write(data)
-                    remaining -= len(data)
+        target.write_bytes(read_entry(rpa, entry))
         extracted.append(target)
     return extracted

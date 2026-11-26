@@ -37,6 +37,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 10.2 — Soporte para .rpa](#fase-102--soporte-para-rpa)
 - [Fase 10.3 — Deduplicación de strings en el inyector](#fase-103--deduplicación-de-strings-en-el-inyector)
 - [Fase 10.4 — Erradicación de duplicados de strings](#fase-104--erradicación-de-duplicados-de-strings)
+- [Fase 10.5 — Soporte ru→es y colisiones con el .rpa](#fase-105--soporte-rues-y-colisiones-con-el-rpa)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -2722,3 +2723,59 @@ translate spanish strings:
 
 No se usó texto del juego real; el fixture simula la estructura de
 DEEP_VAULT. El flujo completo sobre el DEEP_VAULT real no se ejecutó.
+
+## Fase 10.5 — Soporte ru→es y colisiones con el .rpa
+
+### Modelo ru→es
+
+- `OpusMtProvider` elige la variante por par de idiomas cuando
+  `providers.opus_mt.variant` es `auto` o no existe:
+  `en→es` → `base`, `ru→es` → `ru`.
+- `supports()` y `translate_batch()` comparan el par contra el modelo elegido;
+  ya no está fijado a `en→es`.
+- `scripts/install_models.sh --model ru` instala
+  `Helsinki-NLP/opus-mt-ru-es`, con prueba de humo en ruso.
+- `--model all` incluye `base`, `big` y `ru`.
+
+### Colisión real con traducciones dentro de archive.rpa
+
+La prueba con DEEP_VAULT reveló que el juego **ya incluye** una traducción
+parcial al español dentro de `game/archive.rpa` (`tl/spanish/common.rpy` y
+otras 200 archivos). Se comprobó con un `.rpa` mínimo que Ren'Py carga esas
+entradas **además** de un archivo físico con el mismo nombre: el archivo
+físico no las sustituye. Por eso un `zz_linguaforge_strings.rpy` con los
+mismos `old` provocaba 1767 errores `already exists`. Además, muchos `new`
+del `.rpa` están vacíos, así que Ren'Py muestra el texto original ruso.
+
+Solución en el inyector:
+
+- Si algún `game/*.rpa` contiene `tl/<idioma>/`, se publica un idioma aislado
+  `tl/<idioma>_lf/` y se reescriben las cabeceras
+  `translate <idioma> ...` a `translate <idioma>_lf ...`.
+- Se escribe `game/zz_linguaforge_language.rpy` con
+  `init -1700 python: os.environ["RENPY_LANGUAGE"] = "<idioma>_lf"` y
+  `define config.language`. La prioridad `-1700` corre antes de
+  `_init_language` (`-1600`), por lo que gana incluso si el lanzador define
+  `RENPY_LANGUAGE=spanish`.
+- Al no compartir idioma con el `.rpa`, no hay colisiones de strings: el
+  consolidado incluye **todos** los pares únicos (1727 en DEEP_VAULT) y los
+  `new` vacíos del `.rpa` dejan de usarse.
+- Si un `.rpa` no se puede leer, el inyector lanza `InjectionError` en vez de
+  publicar un parche potencialmente roto.
+- Los archivos de diálogo siguen sin contener `strings:` ni `old`; la
+  validación estricta de la Fase 10.4 se mantiene.
+
+### Resultado real
+
+- `extract`: 27 745 unidades (26 017 diálogo, 1728 strings), `.rpa` de 2945
+  archivos `.rpy/.rpyc`.
+- `translate --chain opus_mt,manual`: 27 745 con target; 27 739 MT y 6 avisos
+  por placeholders alterados (se inyectan como pendientes, sin romper nada).
+- `inject`: 567 archivos (566 en `tl/spanish_lf/` más el forzador de idioma),
+  `zz_linguaforge_strings.rpy` con 1727 pares.
+- `renpy.sh lint`: código 0, **0** `already exists`.
+- Arranque real en la sesión gráfica: el juego carga el guion, inicializa la
+  traducción y abre el menú; los botones de interfaz aparecen en español
+  (`Atrás`, `Pases`, `Guardar`, `Opciones`) y no se genera `traceback.txt`.
+- El original conserva su hash
+  `e6d6a14842b8daf671bc9ad1f3afd2c4ca0a0c50463c58a070cc56d06909c3a5`.

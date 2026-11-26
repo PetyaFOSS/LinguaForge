@@ -203,10 +203,64 @@ def test_translate_error_per_unit(model_dir: Path, fake_modules) -> None:
     assert all(result.error for result in results)
 
 
+def test_variant_auto_selects_model_by_pair(model_dir: Path) -> None:
+    assert _provider(model_dir).variant == "base"
+    assert OpusMtProvider(
+        {"model_dir": str(model_dir)}, src_lang="ru", tgt_lang="es"
+    ).variant == "ru"
+    assert OpusMtProvider(
+        {"model_dir": str(model_dir)}, src_lang="en", tgt_lang="fr"
+    ).variant == "base"
+    assert OpusMtProvider(
+        {"model_dir": str(model_dir), "variant": "big"},
+        src_lang="ru",
+        tgt_lang="es",
+    ).variant == "big"
+
+
+def test_supports_model_pairs(model_dir: Path) -> None:
+    en_es = _provider(model_dir)
+    assert en_es.supports("en", "es") is True
+    assert en_es.supports("ru", "es") is False
+    ru_es = _provider(model_dir, variant="ru")
+    assert ru_es.supports("ru", "es") is True
+    assert ru_es.supports("en", "es") is False
+
+
+def test_translate_ru_es_uses_ru_model(
+    model_dir: Path, fake_modules
+) -> None:
+    ct2, _ = fake_modules
+    provider = OpusMtProvider(
+        {"model_dir": str(model_dir)}, src_lang="ru", tgt_lang="es"
+    )
+    results = provider.translate_batch(
+        [TranslationUnit(id="u1", source="Привет мир")], "ru", "es"
+    )
+    assert len(results) == 1
+    assert results[0].error is None
+    assert results[0].text
+    assert ct2.instances[0].model_path == str(model_dir)
+
+
+def test_translate_rejects_wrong_pair_for_variant(
+    model_dir: Path, fake_modules
+) -> None:
+    _ = fake_modules
+    provider = _provider(model_dir, variant="ru")
+    results = provider.translate_batch(
+        [TranslationUnit(id="u1", source="Hello")], "en", "es"
+    )
+    assert len(results) == 1
+    assert results[0].text is None
+    assert "ru→es" in (results[0].error or "")
+
+
 @pytest.mark.parametrize(
     ("config", "key"),
     [
         ({"variant": "mediano"}, "variant"),
+        ({"variant": "auto"}, None),
         ({"beam_size": 0}, "beam_size"),
         ({"max_batch_size": 0}, "max_batch_size"),
         ({"intra_threads": -1}, "intra_threads"),
@@ -214,7 +268,12 @@ def test_translate_error_per_unit(model_dir: Path, fake_modules) -> None:
         ({"model_dir": 5}, "model_dir"),
     ],
 )
-def test_config_validation(config: dict[str, object], key: str) -> None:
+def test_config_validation(
+    config: dict[str, object], key: str | None, model_dir: Path
+) -> None:
+    if key is None:
+        assert _provider(model_dir, **config).variant == "base"
+        return
     with pytest.raises(ConfigError, match=rf"providers\.opus_mt\.{key}"):
         OpusMtProvider(config)
 
@@ -296,5 +355,45 @@ def test_real_opus_base_twenty_sentences() -> None:
         assert result.status is UnitStatus.MT
     print(
         f"OPUS_MT_REAL total={elapsed:.4f}s "
+        f"avg_per_sentence={elapsed / len(sentences):.4f}s"
+    )
+
+
+@pytest.mark.opus
+def test_real_opus_ru_es_ten_sentences() -> None:
+    provider = OpusMtProvider({}, src_lang="ru", tgt_lang="es")
+    available, reason = provider.is_available()
+    if not available:
+        pytest.skip(reason)
+    sentences = [
+        "Доброе утро.",
+        "Кот спит.",
+        "Я голоден.",
+        "Где станция?",
+        "Она читает книгу.",
+        "Мы опаздываем.",
+        "Он работает в городе.",
+        "Дверь открыта.",
+        "До завтра.",
+        "Это мой дом.",
+    ]
+    units = [
+        TranslationUnit(id=f"ru{index}", source=sentence)
+        for index, sentence in enumerate(sentences)
+    ]
+    provider.translate_batch(
+        [TranslationUnit(id="warmup", source="Привет.")], "ru", "es"
+    )
+    started = time.perf_counter()
+    results = provider.translate_batch(units, "ru", "es")
+    elapsed = time.perf_counter() - started
+    assert len(results) == len(sentences)
+    for index, result in enumerate(results):
+        assert result.error is None
+        assert result.text
+        assert result.text.strip() != sentences[index].strip()
+        assert result.status is UnitStatus.MT
+    print(
+        f"OPUS_MT_RU_REAL total={elapsed:.4f}s "
         f"avg_per_sentence={elapsed / len(sentences):.4f}s"
     )

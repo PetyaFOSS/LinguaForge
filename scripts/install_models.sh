@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Instalador de modelos OPUS-MT en→es para LinguaForge.
+# Instalador de modelos OPUS-MT (en→es y ru→es) para LinguaForge.
 # Único script de la fase que usa red; siempre pide confirmación salvo --yes.
 set -Eeuo pipefail
 
@@ -16,7 +16,9 @@ usage() {
   cat <<'EOF'
 Uso: install_models.sh [opciones]
 
-  --model base|big|all   Modelo(s) a instalar (por defecto: base).
+  --model base|big|ru|all
+                         Modelo(s) a instalar (por defecto: base).
+                         base y big traducen en→es; ru traduce ru→es.
   --dir <destino>        Directorio destino (por defecto:
                          ${XDG_DATA_HOME:-$HOME/.local/share}/linguaforge/models/opus-mt).
   --yes                  No preguntar confirmación.
@@ -95,8 +97,8 @@ while (($#)); do
 done
 
 case "$MODEL" in
-  base|big|all) ;;
-  *) die 2 "--model debe ser base, big o all" ;;
+  base|big|ru|all) ;;
+  *) die 2 "--model debe ser base, big, ru o all" ;;
 esac
 
 if ((DRY_RUN)); then
@@ -116,13 +118,15 @@ MODELS=()
 case "$MODEL" in
   base) MODELS=(base) ;;
   big) MODELS=(big) ;;
-  all) MODELS=(base big) ;;
+  ru) MODELS=(ru) ;;
+  all) MODELS=(base big ru) ;;
 esac
 
 repo_for() {
   case "$1" in
     base) printf '%s\n' "Helsinki-NLP/opus-mt-en-es" ;;
     big) printf '%s\n' "Helsinki-NLP/opus-mt-tc-big-en-es" ;;
+    ru) printf '%s\n' "Helsinki-NLP/opus-mt-ru-es" ;;
   esac
 }
 
@@ -130,6 +134,14 @@ name_for() {
   case "$1" in
     base) printf '%s\n' "opus-mt-en-es" ;;
     big) printf '%s\n' "opus-mt-tc-big-en-es" ;;
+    ru) printf '%s\n' "opus-mt-ru-es" ;;
+  esac
+}
+
+source_for() {
+  case "$1" in
+    ru) printf '%s\n' "Привет, как дела?" ;;
+    *) printf '%s\n' "Hello, how are you?" ;;
   esac
 }
 
@@ -246,7 +258,7 @@ import sentencepiece as spm
 
 model_dir = sys.argv[1]
 token = sys.argv[2] if len(sys.argv) > 2 else ""
-source = "Hello, how are you?"
+source = sys.argv[3] if len(sys.argv) > 3 else "Hello, how are you?"
 source_sp = spm.SentencePieceProcessor(
     model_file=os.path.join(model_dir, "source.spm")
 )
@@ -307,16 +319,17 @@ setup_toolchain() {
 }
 
 smoke_test() {
-  local model_dir="$1" token="$2" log="$3"
-  "$VENV/bin/python" "$TMP_DIR/smoke.py" "$model_dir" "$token" >>"$log" 2>&1
+  local model_dir="$1" token="$2" log="$3" source="$4"
+  "$VENV/bin/python" "$TMP_DIR/smoke.py" "$model_dir" "$token" "$source" >>"$log" 2>&1
 }
 
 install_one() {
   local model="$1"
-  local repo name final size hint token log smoke_log
+  local repo name final size hint token log smoke_log source
   repo=$(repo_for "$model")
   name=$(name_for "$model")
   final="$DEST/$name"
+  source=$(source_for "$model")
 
   if valid_installed "$final"; then
     say "$name: ya instalado"
@@ -352,7 +365,7 @@ install_one() {
   smoke_log="$TMP_DIR/smoke_${name}.log"
   progress 80 "$name: prueba de humo"
   if [[ "$hint" == ">>es<<" ]]; then
-    if smoke_test "$model_out" ">>es<<" "$smoke_log"; then
+    if smoke_test "$model_out" ">>es<<" "$smoke_log" "$source"; then
       token=">>es<<"
     else
       say "smoke test con >>es<< falló:"
@@ -360,9 +373,9 @@ install_one() {
       die 1 "el modelo $name no superó la prueba de humo"
     fi
   elif [[ "$hint" == "unknown" ]]; then
-    if smoke_test "$model_out" "" "$smoke_log"; then
+    if smoke_test "$model_out" "" "$smoke_log" "$source"; then
       token=""
-    elif smoke_test "$model_out" ">>es<<" "$smoke_log"; then
+    elif smoke_test "$model_out" ">>es<<" "$smoke_log" "$source"; then
       token=">>es<<"
     else
       say "smoke test falló (sin token y con >>es<<):"
@@ -370,7 +383,7 @@ install_one() {
       die 1 "el modelo $name no superó la prueba de humo"
     fi
   else
-    if smoke_test "$model_out" "" "$smoke_log"; then
+    if smoke_test "$model_out" "" "$smoke_log" "$source"; then
       token=""
     else
       say "smoke test falló:"
