@@ -1397,3 +1397,21 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - Limpieza verificada de `/tmp/opencode/f1015_*`.
 - No probado: abrir el juego en pantalla, flujo completo de 40 780 unidades y
   lint con todos los recursos.
+
+---
+
+## Fase 10.16 — Unidades largas y marcadores en Stormside ✅
+
+- Stormside: 40 780 unidades; solo 2 >512 tokens (619 y 3 060), ambas
+  `string`, sin saltos de línea y con 41/4 etiquetas. DEEP no tiene ninguna.
+- La unidad larga contaminaba el lote: 32 pendientes antes; con aislamiento,
+  1 pendiente y 999/1 000 traducidas.
+- Marcadores: 0 alteraciones en unidades traducidas de Stormside y DEEP con
+  análisis que respeta `[[`/`{{`; las 7 previas eran pendientes.
+- Lint antes/después: 118 screen parameter y 21 446 not loadable en ambos;
+  0 parse. Los 118 ya existían antes.
+- Fix: OPUS-MT aísla >512 tokens y las deja pendientes con nota; no se toca
+  el enmascarado ni DEEP/Bloom.
+- `pytest -q -ra`: **378 passed, 3 skipped**; shellcheck limpio.
+- Limpieza verificada de `/tmp/opencode/f1016_*`.
+- No probado: flujo completo de 40 780, abrir el juego, lint con recursos.

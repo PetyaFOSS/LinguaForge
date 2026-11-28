@@ -49,6 +49,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 10.13 — Verificar doctor y arreglos de .rpa anidado y avisos](#fase-1013--verificar-doctor-y-arreglos-de-rpa-anidado-y-avisos)
 - [Fase 10.14 — Selección de SDK por versión de motor](#fase-1014--selección-de-sdk-por-versión-de-motor)
 - [Fase 10.15 — Espacio libre y Stormside con muestra](#fase-1015--espacio-libre-y-stormside-con-muestra)
+- [Fase 10.16 — Unidades largas y marcadores en Stormside](#fase-1016--unidades-largas-y-marcadores-en-stormside)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -3687,3 +3688,85 @@ ejecución, comprobando el prefijo antes de cada `rm -rf`.
 - Traducción/inyección de las 40 780 unidades completas; solo la muestra.
 - El lint completo de una copia con imágenes/audio; la copia ligera produce
   las 21 446 ausencias de recursos esperadas.
+
+## Fase 10.16 — Unidades largas y marcadores en Stormside
+
+### A. Diagnóstico
+
+Proyecto temporal nuevo de Stormside con `--game-engine`: **40 780 unidades**.
+Histograma de tokens (SentencePiece en→es):
+
+| rango | unidades |
+|---|---:|
+| <=128 | 40 691 |
+| 129-256 | 81 |
+| 257-512 | 6 |
+| 513-1024 | 1 |
+| >1024 | 1 |
+
+Solo **2 unidades** superan 512 tokens:
+
+- `strings#f7bfb05ec4`: 1 733 caracteres, 619 tokens, 41 etiquetas `{…}`,
+  sin saltos de línea, sin origen;
+- `strings#b6b4d74b0f`: 8 747 caracteres, 3 060 tokens, 4 etiquetas,
+  `game/options.rpy`, sin saltos de línea.
+
+Ambas son `string`; ninguna es diálogo. DEEP_VAULT no tiene ninguna >512
+(máximo 258 tokens; 506 caracteres), así que el problema es específico de
+Stormside.
+
+El fallo de una unidad larga **contamina el lote**: en la muestra anterior 32
+unidades quedaban pendientes aunque solo una fuera larga. Tras aislarla, en
+una muestra nueva de 1 000 quedó **1 pendiente** (la larga) y **999 con
+target**.
+
+Marcadores: con un analizador que respeta `[[`/`{{` como escapes, la muestra
+traducida tiene **0 alteraciones** en Stormside (999 unidades) y **0** en
+DEEP_VAULT (1 000). Las 7 alteraciones observadas antes eran unidades
+pendientes por el lote largo, no un fallo del enmascarado. No se tocó el
+enmascarado.
+
+Lint con motor propio sobre copia ligera:
+
+| momento | screen parameter | not loadable | parse |
+|---|---:|---:|---:|
+| antes de inyectar | 118 | 21 446 | 0 |
+| después de inyectar | 118 | 21 446 | 0 |
+
+Los 118 «screen … parameter list» ya estaban antes; no los introduce la
+inyección.
+
+### B. Corrección aplicada
+
+Causa clara y acotada: unidades >512 tokens. En
+`providers/opus_mt_provider.py`:
+
+- se tokeniza antes de agrupar;
+- las unidades >512 se separan del lote;
+- se marcan con `notes = "unidad demasiado larga (N tokens > 512); pendiente
+  de traducción"` y no se traducen;
+- el resto del lote se traduce normalmente.
+
+No se dividen por frases porque las dos unidades no tienen saltos de línea y
+contienen 41/4 etiquetas; hacerlo no era seguro. No se cambió el manejo de
+marcadores porque A no mostró un fallo en unidades traducidas.
+
+Test nuevo: 600 palabras + una unidad normal; la larga queda pendiente con
+nota y la normal se traduce sin arrastrar el lote.
+
+### Limpieza
+
+Se eliminaron solo las rutas `/tmp/opencode/f1016_*` creadas en esta
+ejecución, comprobando el prefijo antes de cada `rm -rf`.
+
+### Tests
+
+- `pytest -q -ra`: **378 passed, 3 skipped**.
+- `shellcheck -x scripts/*.sh scripts/lib/*.sh`: sin avisos.
+
+### No probado
+
+- Traducción de las 40 780 unidades completas; solo muestras.
+- Abrir el juego en pantalla.
+- Lint con todos los recursos presentes; la copia ligera mantiene las
+  ausencias esperadas.

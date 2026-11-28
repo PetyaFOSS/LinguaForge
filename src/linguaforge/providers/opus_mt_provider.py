@@ -31,6 +31,10 @@ _MODEL_PAIRS = {
     "ru": ("ru", "es"),
 }
 
+#: Posiciones máximas del modelo; por encima CTranslate2 falla y, si la unidad
+#: comparte lote, arrastra a las demás.
+_MAX_SOURCE_TOKENS = 512
+
 _MODEL_CACHE: dict[tuple[str, str, int], _Bundle] = {}
 _MODEL_LOCK = threading.Lock()
 
@@ -306,17 +310,35 @@ class OpusMtProvider(TranslationProvider):
 
         pending = [unit for unit in units if unit.source.strip()]
         results: list[ProviderResult] = []
-        for start in range(0, len(pending), self.max_batch_size):
-            chunk = pending[start : start + self.max_batch_size]
-            source_tokens: list[list[str]] = []
-            for unit in chunk:
-                tokens = bundle.source_sp.encode(unit.source, out_type=str)
-                if bundle.target_token:
-                    tokens = [bundle.target_token, *tokens]
-                # El modelo convertido necesita el EOS explícito; sin él la
-                # salida degenera. Verificado con opus-mt-en-es real.
-                tokens = [*tokens, "</s>"]
-                source_tokens.append(tokens)
+        prepared: list[tuple[TranslationUnit, list[str]]] = []
+        for unit in pending:
+            tokens = bundle.source_sp.encode(unit.source, out_type=str)
+            if bundle.target_token:
+                tokens = [bundle.target_token, *tokens]
+            # El modelo convertido necesita el EOS explícito; sin él la
+            # salida degenera. Verificado con opus-mt-en-es real.
+            tokens = [*tokens, "</s>"]
+            if len(tokens) > _MAX_SOURCE_TOKENS:
+                unit.notes = (
+                    "unidad demasiado larga "
+                    f"({len(tokens)} tokens > {_MAX_SOURCE_TOKENS}); "
+                    "pendiente de traducción"
+                )
+                results.append(
+                    ProviderResult(
+                        unit_id=unit.id,
+                        text=None,
+                        confidence=0.0,
+                        error=unit.notes,
+                    )
+                )
+                continue
+            prepared.append((unit, tokens))
+
+        for start in range(0, len(prepared), self.max_batch_size):
+            chunk_rows = prepared[start : start + self.max_batch_size]
+            chunk = [unit for unit, _tokens in chunk_rows]
+            source_tokens = [tokens for _unit, tokens in chunk_rows]
 
             try:
                 translated = bundle.translator.translate_batch(

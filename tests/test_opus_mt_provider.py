@@ -397,3 +397,20 @@ def test_real_opus_ru_es_ten_sentences() -> None:
         f"OPUS_MT_RU_REAL total={elapsed:.4f}s "
         f"avg_per_sentence={elapsed / len(sentences):.4f}s"
     )
+
+
+def test_long_unit_is_isolated_and_marked_pending(
+    model_dir: Path, fake_modules
+) -> None:
+    ct2, _ = fake_modules
+    provider = _provider(model_dir)
+    long_unit = TranslationUnit(id="long", source="word " * 600)
+    normal = TranslationUnit(id="normal", source="Hello world")
+    results = provider.translate_batch([long_unit, normal], "en", "es")
+    by_id = {result.unit_id: result for result in results}
+    assert by_id["long"].text is None
+    assert "demasiado larga" in (by_id["long"].error or "")
+    assert "demasiado larga" in (long_unit.notes or "")
+    assert by_id["normal"].text
+    assert len(ct2.instances[0].calls) == 1
+    assert ct2.instances[0].calls[0][0] == [["Hello", "world", "</s>"]]
