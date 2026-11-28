@@ -1447,3 +1447,20 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - Sin cambios de comportamiento para Bloom/DEEP/Stormside.
 - No probado: traducción completa, menús, `rpa_solo_rpyc` sin módulo propio,
   abrir en pantalla.
+
+---
+
+## Fase 12.1 — Validar traducción de juegos solo .rpyc y menús ✅
+
+- Norika: 300 diálogos estratificados; 299/300 (99,7 %) resuelven a una
+  traducción distinta con el idioma español activo; 1 queda igual al original,
+  0 perdidos/errores. Un `Say` sin identificador queda fuera (13 477 con ID).
+- Lint antes/después: 13 478 diálogos, 116 menús, 0 parse; después añade 13 477
+  bloques españoles, sin avisos nuevos.
+- Menús: captions extraídos como strings (198 únicos); evidencia SDK de
+  `translate spanish strings:`; inyección en `zz_linguaforge_strings.rpy`.
+- Pantallas SL2: no expuestas de forma estable; no implementadas y documentado.
+- Tabla corregida: Stormside soportado con `--game-engine`.
+- `pytest -q -ra`: **386 passed, 3 skipped**; shellcheck limpio.
+- No probado: traducción completa, pantallas, Summertime sin módulo propio,
+  abrir el juego.

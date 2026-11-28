@@ -76,6 +76,13 @@ def test_ast_dump_creates_units_and_translation_file(
                         }
                     ],
                     "menus": 1,
+                    "menu_items": [
+                        {
+                            "source": "Synthetic Menu Choice",
+                            "origin": "game/script.rpyc",
+                            "line": 3,
+                        }
+                    ],
                 }
             ),
             encoding="utf-8",
@@ -86,10 +93,14 @@ def test_ast_dump_creates_units_and_translation_file(
     units = _extract_rpyc_units(
         root, tmp_path / "sdk", workspace, "spanish", 30, []
     )
-    assert len(units) == 1
-    assert units[0].id == "start_abc#0"
-    assert units[0].source == "Hello"
-    assert units[0].kind == "dialogue"
+    assert len(units) == 2
+    dialogue = [unit for unit in units if unit.kind == "dialogue"]
+    menu = [unit for unit in units if unit.kind == "string"]
+    assert len(dialogue) == 1
+    assert dialogue[0].id == "start_abc#0"
+    assert dialogue[0].source == "Hello"
+    assert menu[0].source == "Synthetic Menu Choice"
+    assert menu[0].id.startswith("strings#")
     generated = workspace / "tl_generated" / "spanish" / "rpyc_dump.rpy"
     text = generated.read_text(encoding="utf-8")
     assert "translate spanish start_abc:" in text
@@ -105,13 +116,23 @@ def test_ast_dump_creates_units_and_translation_file(
             target="Hola",
             status=extractor.UnitStatus.MT,
             kind="dialogue",
-        )
+        ),
+        extractor.TranslationUnit(
+            id=menu[0].id,
+            source=menu[0].source,
+            target="Elección sintética",
+            status=extractor.UnitStatus.MT,
+            kind="string",
+        ),
     ]
     inject(target, target_units, workspace, {"overwrite": True})
     injected = (
         target / "game" / "tl" / "spanish" / "rpyc_dump.rpy"
     ).read_text(encoding="utf-8")
     assert "Hola" in injected
+    zz = (target / "game" / "tl" / "spanish" / "zz_linguaforge_strings.rpy")
+    assert zz.is_file()
+    assert "Elección sintética" in zz.read_text(encoding="utf-8")
 
 
 @pytest.mark.sdk
@@ -122,7 +143,11 @@ def test_real_sdk_compiled_rpyc_extraction(
     game = root / "game"
     game.mkdir(parents=True)
     (game / "script.rpy").write_text(
-        'label start:\n    "Hello from the AST."\n    return\n',
+        'label start:\n'
+        '    "Hello from the AST."\n'
+        '    menu:\n'
+        '        "Synthetic Menu Choice":\n'
+        '            return\n',
         encoding="utf-8",
     )
     completed = subprocess.run(
@@ -149,4 +174,12 @@ def test_real_sdk_compiled_rpyc_extraction(
     dialogue = [unit for unit in result.units if unit.kind == "dialogue"]
     assert dialogue
     assert all("#" in unit.id for unit in dialogue)
+    menus = [
+        unit
+        for unit in result.units
+        if unit.kind == "string"
+        and "menú" in (unit.notes or "")
+    ]
+    assert menus
+    assert all(unit.id.startswith("strings#") for unit in menus)
     assert (workspace / "tl_generated" / "spanish" / "rpyc_dump.rpy").is_file()

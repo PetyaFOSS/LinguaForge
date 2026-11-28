@@ -52,6 +52,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 10.16 — Unidades largas y marcadores en Stormside](#fase-1016--unidades-largas-y-marcadores-en-stormside)
 - [Fase 11.0 — Banco de calidad a ciegas](#fase-110--banco-de-calidad-a-ciegas)
 - [Fase 12.0 — Extracción de juegos solo .rpyc](#fase-120--extracción-de-juegos-solo-rpyc)
+- [Fase 12.1 — Validar traducción de juegos solo .rpyc y menús](#fase-121--validar-traducción-de-juegos-solo-rpyc-y-menús)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -3918,4 +3919,85 @@ diálogos vienen del AST. La inyección usa IDs como `<label_hash>#0`.
   recursos; solo extracción y una inyección sintética.
 - Menús y elecciones de menú desde `.rpyc`.
 - Juegos `rpa_solo_rpyc` sin módulo propio; Summertime falla por `saga`.
+- Abrir el juego en pantalla.
+
+## Fase 12.1 — Validar traducción de juegos solo .rpyc y menús
+
+### A. Validación de que el motor aplica la traducción
+
+Proyecto temporal de Norika con la ruta `.rpyc` de 12.0. Muestra de **300
+diálogos** estratificada por archivo (15 archivos), traducida con OPUS-MT
+base: 300/300 con target, 22,44 s. Inyección en copia ligera `/tmp` (motor
+propio + scripts): **2 archivos**.
+
+Un `init 999 python` en la copia, con idioma activo `spanish`, resolvió los
+ids de la muestra mediante `translator.lookup_translate`:
+
+```
+total: 300
+resolved: 299
+same: 1
+missing: 0
+errors: 0
+```
+
+**99,7 %** de los ids resolvió a un texto distinto del original (≥ 95 %). El
+único `same` es `agnescall_a20cefa7#0`: OPUS devolvió la misma cadena que el
+original. No hubo ids perdidos ni errores de resolución.
+
+Lint con motor propio:
+
+| momento | diálogo | menús | español | parse |
+|---|---:|---:|---:|---:|
+| antes | 13 478 | 116 | — | 0 |
+| después | 13 478 | 116 | 13 477 bloques | 0 |
+
+Las únicas líneas nuevas del lint después fueron el resumen de la traducción
+española y el timestamp; no aparecieron avisos nuevos.
+
+Nodos `Say` sin identificador: **1** (`game/script.rpyc`, línea 735,
+`who=kaid_nvl`). Es un nodo sin `identifier` en el AST; no se puede mapear a
+un bloque `translate` y queda fuera de la extracción. Con identificador:
+13 477.
+
+### B. Menús y pantallas
+
+**Menús:** se comprobó con un fixture sintético y el SDK real que los captions
+de `Menu` acaban en un bloque `translate spanish strings:` (`old`/`new`), no
+en un `translate <label>`. El volcado añade los captions como unidades
+`string` (198 únicos en Norika) y el inyector los consolida en
+`zz_linguaforge_strings.rpy`. En Norika: 316 strings de motor + 13 477
+diálogos + 198 captions = **13 991 unidades**. El archivo
+`rpyc_dump.rpy` contiene solo diálogo; los captions van por la vía de strings.
+
+**Pantallas:** los `Screen` del AST envuelven `SLScreen` de SL2; sus
+`text`/`textbutton` no se exponen como nodos `Say`/`Menu` ni mediante la API
+de traducción de nodos. Volcarlos exigiría recorrer SL2 y fabricar IDs de
+cadena sin una vía estable; no se implementó. Queda documentado como
+pendiente, no silencioso.
+
+### Tabla corregida
+
+| Juego | Etiqueta doctor | Soporte actual |
+| --- | --- | --- |
+| BloomAgain | directo | soportado |
+| DEEP_VAULT | rpa_con_rpy | soportado |
+| Summertime Saga | rpa_solo_rpyc | no soportado: módulo propio (`saga`) |
+| Stormside | rpa_con_rpy | **soportado con `--game-engine`** (10.14/10.15); sin él, `box_wrap` |
+| Norika's Case | solo_rpyc | **parcial-alto**: diálogo + menús vía AST; pantallas pendientes |
+
+### Tests
+
+- Muestra de 300, inyección y resolución real de IDs (299/300).
+- Menús como strings e inyección en `zz_linguaforge_strings.rpy`.
+- Extracción real de `.rpyc` compilado con SDK, incluyendo menú.
+- Tests existentes sin cambios.
+- `pytest -q -ra`: **386 passed, 3 skipped**.
+- `shellcheck -x scripts/*.sh scripts/lib/*.sh`: sin avisos.
+
+### No probado
+
+- Traducción y lint de los 13 477 diálogos completos.
+- Captions de pantallas SL2.
+- `rpa_solo_rpyc` sin módulo propio; Summertime falla por `saga`.
 - Abrir el juego en pantalla.

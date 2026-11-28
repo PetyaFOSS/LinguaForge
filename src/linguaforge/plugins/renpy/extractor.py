@@ -22,7 +22,7 @@ from linguaforge.plugins.renpy.sdk import (
     run,
     version_text,
 )
-from linguaforge.plugins.renpy.tl_parser import parse
+from linguaforge.plugins.renpy.tl_parser import _unit_id_strings, parse
 from linguaforge.plugins.renpy.workspace import build_game_copy
 
 FONT_WARNING = (
@@ -66,16 +66,29 @@ init 999 python:
     import renpy.ast
 
     _lf_units = []
+    _lf_menu_items = []
     _lf_menus = 0
     for _lf_node in renpy.game.script.all_stmts:
         _lf_fn = str(getattr(_lf_node, "filename", "") or "")
         _lf_norm = _lf_fn.replace("\\", "/")
         if "/tl/" in _lf_norm or _lf_norm.startswith("tl/"):
             continue
+        _lf_origin = _lf_norm
+        try:
+            _lf_origin = os.path.relpath(_lf_fn, os.getcwd())
+        except Exception:
+            pass
         if "/game/" not in _lf_norm and not _lf_norm.startswith("game/"):
             continue
         if isinstance(_lf_node, renpy.ast.Menu):
             _lf_menus += 1
+            for _lf_caption, _lf_condition, _lf_block in _lf_node.items:
+                if isinstance(_lf_caption, str) and _lf_caption:
+                    _lf_menu_items.append({
+                        "source": _lf_caption,
+                        "origin": _lf_origin if '_lf_origin' in locals() else _lf_norm,
+                        "line": int(getattr(_lf_node, "linenumber", 0) or 0),
+                    })
             continue
         if not isinstance(_lf_node, renpy.ast.Say):
             continue
@@ -83,11 +96,6 @@ init 999 python:
         _lf_what = getattr(_lf_node, "what", None)
         if not _lf_id or not _lf_what:
             continue
-        _lf_origin = _lf_norm
-        try:
-            _lf_origin = os.path.relpath(_lf_fn, os.getcwd())
-        except Exception:
-            pass
         _lf_units.append({
             "id": str(_lf_id),
             "source": str(_lf_what),
@@ -96,7 +104,7 @@ init 999 python:
             "line": int(getattr(_lf_node, "linenumber", 0) or 0),
         })
     with open(os.environ["LF_DUMP_PATH"], "w", encoding="utf-8") as _lf_out:
-        json.dump({"say": _lf_units, "menus": _lf_menus}, _lf_out, ensure_ascii=False)
+        json.dump({"say": _lf_units, "menus": _lf_menus, "menu_items": _lf_menu_items}, _lf_out, ensure_ascii=False)
 """
 
 
@@ -199,15 +207,37 @@ def _extract_rpyc_units(
             )
         )
     menus = int(data.get("menus") or 0)
+    menu_items = data.get("menu_items") or []
+    for item in menu_items:
+        source = str(item.get("source") or "")
+        if not source:
+            continue
+        unit_id = _unit_id_strings(source)
+        if unit_id in seen:
+            continue
+        seen.add(unit_id)
+        units.append(
+            TranslationUnit(
+                id=unit_id,
+                source=source,
+                status=UnitStatus.PENDING,
+                kind="string",
+                origin=str(item.get("origin") or ""),
+                notes="captión de menú extraída de .rpyc",
+            )
+        )
     if menus:
         warnings.append(
-            f"rpyc: {menus} menús detectados; solo se extraen nodos Say"
+            f"rpyc: {menus} menús detectados; captions como strings, "
+            "sin IDs de diálogo"
         )
     if units:
         generated = work / "tl_generated" / language
         generated.mkdir(parents=True, exist_ok=True)
         lines: list[str] = []
         for unit in units:
+            if unit.kind != "dialogue":
+                continue
             who = f"{unit.speaker} " if unit.speaker else ""
             source = json.dumps(unit.source, ensure_ascii=False)
             lines.extend(
