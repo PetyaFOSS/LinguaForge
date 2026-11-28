@@ -48,6 +48,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 10.12 — doctor-game: informe de estructura](#fase-1012--doctor-game-informe-de-estructura)
 - [Fase 10.13 — Verificar doctor y arreglos de .rpa anidado y avisos](#fase-1013--verificar-doctor-y-arreglos-de-rpa-anidado-y-avisos)
 - [Fase 10.14 — Selección de SDK por versión de motor](#fase-1014--selección-de-sdk-por-versión-de-motor)
+- [Fase 10.15 — Espacio libre y Stormside con muestra](#fase-1015--espacio-libre-y-stormside-con-muestra)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -3610,3 +3611,79 @@ y terminó con código 0. La copia temporal se eliminó.
   instalado.
 - Traducción/inyección completas con el motor propio; solo se probó `extract`.
 - El juego completo de Stormside no se copió (7,4 GB); se usó una copia ligera.
+
+## Fase 10.15 — Espacio libre y Stormside con muestra
+
+### A. Comprobación de espacio
+
+Antes de crear la copia jugable completa, `check_copy_space()` calcula:
+
+- `du -sk` del juego original;
+- 10 % de margen;
+- `du -sk` del proyecto;
+- espacio libre del destino con `df -Pk` (o `LF_FAKE_FREE_KB` en tests).
+
+Si no alcanza, no se crea `COPY`; se registra:
+
+```
+espacio insuficiente: necesario X GB, libre Y GB, destino /ruta
+ERROR 10 Espacio insuficiente
+```
+
+Código **10** añadido junto a 7, 8, 9 y 130. Tk muestra la cabecera «Espacio
+insuficiente».
+
+Tests: `LF_FAKE_FREE_KB=0` → código 10, sin copia, sin `inject`; con espacio
+simulado suficiente → flujo normal y copia creada.
+
+### B. Stormside con muestra
+
+El CLI `translate` no tiene límite/filtro de unidades (`--help` solo muestra
+`--chain`, `--force`, `--offline`). Se creó un proyecto temporal `/tmp` con
+`extract --game-engine` (40 780 unidades) y se recortó `units.json` a **300
+unidades** agrupadas por archivo de `origin` y repartidas en round-robin por
+los 32 archivos presentes. El proyecto es desechable y el original no se tocó.
+
+Traducción de la muestra con OPUS-MT base:
+
+| métrica | valor |
+|---|---:|
+| unidades | 300 |
+| con target | 268 |
+| pendientes por secuencia larga (>512) | 32 |
+| tiempo | 3,059 s |
+| velocidad | 98,1 unidades/s |
+| memoria máxima (RSS) | 328 536 KB (~321 MiB) |
+
+Estimación para 40 780 unidades: **~416 s (6 min 56 s)** a 98,1 u/s; si se
+cuenta solo las 268 traducidas, ~466 s (7 min 46 s). Es una **estimación**,
+no una medición del juego completo.
+
+Inyección sobre la copia ligera `/tmp` (motor propio 7.5.3 + 301 `.rpy`
+extraídos de `scripts.rpa`, sin el `.rpa` de 7,4 GB): **98 archivos**.
+
+Lint con el motor propio sobre esa copia: código 0. Categorías:
+
+- 21 446 líneas «not loadable» (imágenes/audio ausentes en la copia ligera);
+- 118 «screen ... has not been given a parameter list»;
+- 0 errores de parseo.
+
+Marcadores alterados en la muestra: **7 de 300**. No se encontró un bug de
+`src/`; no se tocó `src/`.
+
+### Limpieza
+
+Se eliminaron solo las rutas `/tmp/opencode/f1015_*` creadas en esta
+ejecución, comprobando el prefijo antes de cada `rm -rf`.
+
+### Tests
+
+- `pytest -q -ra`: **377 passed, 3 skipped**.
+- `shellcheck -x scripts/*.sh scripts/lib/*.sh`: sin avisos.
+
+### No probado
+
+- Abrir el juego en pantalla.
+- Traducción/inyección de las 40 780 unidades completas; solo la muestra.
+- El lint completo de una copia con imágenes/audio; la copia ligera produce
+  las 21 446 ausencias de recursos esperadas.

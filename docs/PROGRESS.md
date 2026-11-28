@@ -1377,3 +1377,23 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - `pytest -q -ra`: **375 passed, 3 skipped**; shellcheck limpio.
 - No probado: SDK 7.5.3 real, flujo completo con motor propio, ventana Tk real,
   juego completo (7,4 GB) no copiado.
+
+---
+
+## Fase 10.15 — Espacio libre y Stormside con muestra ✅
+
+- Comprobación de espacio antes de copiar: juego + 10 % + proyecto frente al
+  destino; código 10 «Espacio insuficiente» y cabecera propia en Tk.
+- Tests con `LF_FAKE_FREE_KB`: sin espacio no crea copia ni inyecta; con
+  espacio completa el flujo.
+- Stormside con motor propio: 40 780 unidades extraídas; muestra de 300
+  unidades por archivo; OPUS-MT base 3,059 s, 98,1 u/s, RSS 321 MiB; estimación
+  ~6 min 56 s para el total.
+- Inyección en copia ligera `/tmp`: 98 archivos. Lint motor propio: código 0,
+  21 446 recursos ausentes, 118 pantallas, 0 parseos, 7 marcadores alterados
+  en la muestra.
+- Sin cambios en `src/`; no se encontró bug.
+- `pytest -q -ra`: **377 passed, 3 skipped**; shellcheck limpio.
+- Limpieza verificada de `/tmp/opencode/f1015_*`.
+- No probado: abrir el juego en pantalla, flujo completo de 40 780 unidades y
+  lint con todos los recursos.

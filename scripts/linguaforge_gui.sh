@@ -61,6 +61,7 @@ FIFO=""
 ZENITY_PID=""
 LAST_PCT=0
 LAST_PROGRESS_LINE=""
+SPACE_DETAIL=""
 LOG_FILE=""
 STATE_LOG_DIR=""
 GAME=""
@@ -145,6 +146,7 @@ exit_message() {
     7) printf '%s\n' "El extractor no obtuvo unidades" ;;
     8) printf '%s\n' "Reinicio bloqueado: hay trabajo sin respaldar" ;;
     9) printf '%s\n' "Juego no compatible" ;;
+    10) printf '%s\n' "Espacio insuficiente" ;;
     *) printf 'Error desconocido (%s)\n' "$1" ;;
   esac
 }
@@ -266,6 +268,9 @@ handle_error() {
     code=9
   fi
   msg=$(exit_message "$code")
+  if [[ "$code" == "10" && -n "$SPACE_DETAIL" ]]; then
+    msg="$msg: $SPACE_DETAIL"
+  fi
   detail=$(clean_sdk_detail)
   if [[ -n "$detail" ]]; then
     tail15="$detail"
@@ -861,6 +866,29 @@ remove_created_copy() {
   COPY_CREATED=0
 }
 
+check_copy_space() {
+  local game_kb project_kb needed_kb free_kb destination need_gb free_gb
+  game_kb=$(du -sk "$GAME" 2>/dev/null | awk '{print $1}')
+  project_kb=$(du -sk "$PROJECT" 2>/dev/null | awk '{print $1}')
+  game_kb=${game_kb:-0}
+  project_kb=${project_kb:-0}
+  needed_kb=$(( (game_kb * 11 + 9) / 10 + project_kb ))
+  destination=$(dirname "$COPY")
+  if [[ "${LF_FAKE_FREE_KB:-}" =~ ^[0-9]+$ ]]; then
+    free_kb=$LF_FAKE_FREE_KB
+  else
+    free_kb=$(df -Pk "$destination" 2>/dev/null | awk 'NR == 2 {print $4}')
+    free_kb=${free_kb:-0}
+  fi
+  if ((free_kb < needed_kb)); then
+    need_gb=$(awk -v k="$needed_kb" 'BEGIN {printf "%.1f", k / 1048576}')
+    free_gb=$(awk -v k="$free_kb" 'BEGIN {printf "%.1f", k / 1048576}')
+    SPACE_DETAIL="necesario ${need_gb} GB, libre ${free_gb} GB, destino ${destination}"
+    say "espacio insuficiente: $SPACE_DETAIL"
+    handle_error 10
+  fi
+}
+
 reset_project() {
   local backup="" message
   if project_has_valuable_work; then
@@ -1210,6 +1238,7 @@ main() {
     if [[ -e "$COPY" ]]; then
       die 2 "el destino de la copia ya existe: $COPY"
     fi
+    check_copy_space
     mkdir -p "$COPY"
     COPY_CREATED=1
     run_stage 82 "Etapa 4 de 5: copiando juego" cp -a "$GAME"/. "$COPY"/

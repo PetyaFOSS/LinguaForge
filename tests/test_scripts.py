@@ -811,3 +811,42 @@ def test_interactive_reset_asks_and_backs_up_work(tmp_path: Path) -> None:
     assert "trabajo" in text
     assert "Copia de seguridad" in text or "copia de seguridad" in text
     assert not (project / "units.json").exists()
+
+
+def test_no_space_aborts_before_copy(tmp_path: Path) -> None:
+    _cli, env, calls, _tee = fake_cli_flow(tmp_path)
+    env["LF_FAKE_FREE_KB"] = "0"
+    completed = subprocess.run(
+        [str(GUI), "--headless"],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode == 10
+    assert "ERROR 10" in completed.stderr
+    assert "Espacio insuficiente" in completed.stderr
+    assert "necesario" in completed.stderr
+    assert "libre" in completed.stderr
+    assert not (tmp_path / "copy").exists()
+    stages = calls.read_text(encoding="utf-8").split()
+    assert "translate" in stages
+    assert "inject" not in stages
+
+
+def test_space_available_completes_flow(tmp_path: Path) -> None:
+    _cli, env, calls, _tee = fake_cli_flow(tmp_path)
+    env["LF_FAKE_FREE_KB"] = "999999999"
+    completed = subprocess.run(
+        [str(GUI), "--headless"],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert (tmp_path / "copy" / "game").is_dir()
+    stages = calls.read_text(encoding="utf-8").split()
+    assert "inject" in stages

@@ -703,7 +703,13 @@ class LinguaForgeApp:
 
     def _error_dialog(self, code: int, reason: str, lines: list[str]) -> None:
         top = tk.Toplevel(self.root)
-        title = "Juego no compatible" if code == 9 else f"Error {code}"
+        title = (
+            "Juego no compatible"
+            if code == 9
+            else "Espacio insuficiente"
+            if code == 10
+            else f"Error {code}"
+        )
         top.title(title)
         top.transient(self.root)
         top.grab_set()
@@ -712,6 +718,11 @@ class LinguaForgeApp:
         if code == 9:
             header = (
                 f"Juego no compatible\n\n{reason}\n\n"
+                f"Log: {self.last_log or 'no disponible'}"
+            )
+        elif code == 10:
+            header = (
+                f"Espacio insuficiente\n\n{reason}\n\n"
                 f"Log: {self.last_log or 'no disponible'}"
             )
         else:
@@ -786,7 +797,11 @@ class LinguaForgeApp:
             self.show_details()
             self._append_log_lines(lines)
             self.stage_var.set(
-                "Juego no compatible." if code == 9 else f"Error {code}."
+                "Juego no compatible."
+                if code == 9
+                else "Espacio insuficiente."
+                if code == 10
+                else f"Error {code}."
             )
             self._error_dialog(code, reason, lines)
 

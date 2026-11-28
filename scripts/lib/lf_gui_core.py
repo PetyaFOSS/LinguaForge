@@ -294,6 +294,7 @@ def exit_message(code: int) -> str:
         7: "El extractor no obtuvo unidades",
         8: "Reinicio bloqueado: hay trabajo sin respaldar",
         9: "Juego no compatible",
+        10: "Espacio insuficiente",
         130: "Cancelado por el usuario",
     }
     return messages.get(code, f"Error desconocido ({code})")
