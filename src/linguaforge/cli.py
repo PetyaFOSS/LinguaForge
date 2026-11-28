@@ -122,6 +122,12 @@ def _build_parser() -> _Parser:
 
     doctor = sub.add_parser("doctor")
     doctor.set_defaults(func=_cmd_doctor)
+
+    doctor_game = sub.add_parser("doctor-game")
+    doctor_game.add_argument("path")
+    doctor_game.add_argument("--json", action="store_true")
+    doctor_game.add_argument("--sdk")
+    doctor_game.set_defaults(func=_cmd_doctor_game)
     return parser
 
 
@@ -502,6 +508,31 @@ def _cmd_models_install(args: argparse.Namespace) -> int:
     if args.model == "argos":
         return _install_argos(args.src, args.tgt)
     return 2
+
+
+def _cmd_doctor_game(args: argparse.Namespace) -> int:
+    path = Path(args.path).expanduser()
+    if not path.is_dir():
+        print(
+            f"error: no existe o no es una carpeta: {path}",
+            file=sys.stderr,
+        )
+        return 2
+    from linguaforge.plugins.renpy.game_report import build_report, render_text
+
+    report = build_report(path, sdk=args.sdk)
+    if args.json:
+        print(
+            json.dumps(
+                report,
+                ensure_ascii=False,
+                sort_keys=True,
+                indent=2,
+            )
+        )
+    else:
+        print(render_text(report))
+    return 0
 
 
 def _cmd_doctor(args: argparse.Namespace) -> int:

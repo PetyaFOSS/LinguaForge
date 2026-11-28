@@ -45,6 +45,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 10.9 — Causa real de errores y etiquetas portables](#fase-109--causa-real-de-errores-y-etiquetas-portables)
 - [Fase 10.10 — Salida del SDK en el error](#fase-1010--salida-del-sdk-en-el-error)
 - [Fase 10.11 — Fallar rápido con juegos no compatibles](#fase-1011--fallar-rápido-con-juegos-no-compatibles)
+- [Fase 10.12 — doctor-game: informe de estructura](#fase-1012--doctor-game-informe-de-estructura)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -3363,3 +3364,86 @@ mostrando el diálogo con scroll y «Mostrar detalles» automático.
 - KDE, GNOME y Wayland no se validaron visualmente.
 - La limpieza de una copia parcial por fallo de disco o de inyección no se
   reprodujo con un fallo real de disco.
+
+## Fase 10.12 — doctor-game: informe de estructura
+
+### Comando
+
+`linguaforge doctor-game <ruta> [--json] [--sdk <ruta>]`
+
+- Solo lee. No copia, no extrae y no escribe dentro del juego.
+- Código 2 si la ruta no existe o no es carpeta.
+- Código 0 siempre que pueda informar; la compatibilidad va en el veredicto.
+- JSON con `schema: 1`, claves ordenadas y salida byte a byte determinista.
+
+### Informe
+
+Incluye raíz, candidatas de scripts, conteos sueltos, `.rpyc` sin `.rpy`,
+`.rpa/.rpi` (versión y entradas por extensión), traducciones sueltas y
+empaquetadas, código propio/imports desconocidos, `config.force_archives`,
+idioma por defecto, BOM/CRLF, fuentes y versión del motor comparada con
+`--sdk`.
+
+El veredicto puede ser `directo`, `rpa_con_rpy`, `rpa_solo_rpyc`,
+`solo_rpyc`, `modulos_propios_sospechosos` o `desconocido`, con el soporte
+actual: soportado, parcial o no soportado.
+
+### Hallazgos de diagnóstico
+
+a) `_archive_has_language` usa `(game_root / "game").glob("*.rpa")`, por lo
+que **solo mira el primer nivel**. Fixture sintética con
+`game/sub/archive.rpa` que contiene `tl/spanish`:
+
+```
+a) nested rpa: False
+```
+
+b) `partial_extraction_warnings` considera origen de juego solo si empieza
+por `game/`. Con una carpeta `data/` y scripts compilados da falso positivo:
+
+```
+b) warning: ["Solo se extrajeron cadenas de interfaz del motor; ..."]
+```
+
+No se tocaron `injector.py` ni `archives.py`; quedan anotados como hallazgos.
+
+### Tabla real (solo lectura)
+
+| Juego | Carpeta de scripts | Etiqueta | Soporte actual |
+| --- | --- | --- | --- |
+| BloomAgain 0.8 | game | directo | soportado |
+| DEEP_VAULT 69 | game | rpa_con_rpy | soportado |
+| Summertime Saga (original) | game | rpa_solo_rpyc | parcial |
+| Stormside 0.23.1.4 | game | modulos_propios_sospechosos | no soportado |
+| Norika's Case 1.1 | game | directo | soportado |
+
+En Summertime Saga el `src.rpa` de esa copia solo contiene `.rpyc`. Stormside
+tiene `game/rpatool.py` propio, lo que activa la etiqueta de código propio.
+
+### Stormside: causa del fallo anterior
+
+Log de la GUI filtrado, sin texto del juego:
+
+```
+ModuleNotFoundError: No module named 'saga'
+```
+
+El veredicto estructural de `doctor-game` es `modulos_propios_sospechosos`
+(no soportado). No se intentó arreglar.
+
+### Tests
+
+- Fixtures sintéticas: `.rpy` sueltos, RPA-3 con `.rpy`, RPA-3 solo `.rpyc`,
+  solo `.rpyc`, carpeta `data/`, import propio, BOM+CRLF y `.rpa` anidado.
+- Determinismo de JSON y árbol del juego sin cambios.
+- Ruta inválida → código 2.
+- `pytest -q -ra`: **366 passed, 3 skipped**.
+- `shellcheck -x scripts/*.sh scripts/lib/*.sh`: sin avisos.
+- `git diff --stat` solo contiene los archivos permitidos.
+
+### Limitaciones
+
+- RPA-1 se detecta por cabecera pero no se parsea (el lector existente solo
+  soporta RPA-2/3); se informa como versión conocida sin entradas.
+- `.rpi` no estándar se informa como desconocido.
+- No se validaron visualmente los juegos reales ni se modificó ninguno.

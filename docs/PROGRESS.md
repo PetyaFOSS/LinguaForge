@@ -1324,3 +1324,21 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - `pytest -q -ra`: **358 passed, 3 skipped**; shellcheck limpio;
   `git diff --stat -- src` vacío.
 - No probado: ventana Tk real, KDE/GNOME/Wayland y fallo real de disco.
+
+---
+
+## Fase 10.12 — doctor-game: informe de estructura ✅
+
+- Nuevo `linguaforge doctor-game <ruta> [--json] [--sdk]`, solo lectura,
+  con código 2 para rutas inválidas y código 0 para cualquier informe.
+- Informe de raíz/candidatas, scripts sueltos, `.rpa/.rpi`, traducciones,
+  código propio/imports, configuración, codificación, fuentes y versión del
+  motor; veredicto con soporte actual.
+- Hallazgos: `_archive_has_language` solo mira `game/*.rpa` de primer nivel;
+  `partial_extraction_warnings` da falso positivo con carpeta `data/`.
+- Tabla real: BloomAgain directo, DEEP_VAULT rpa_con_rpy, Summertime
+  rpa_solo_rpyc, Stormside módulos propios, Norika directo.
+- Stormside: log con `ModuleNotFoundError: No module named 'saga'`.
+- Tests sintéticos, determinismo JSON, árbol intacto y ruta inválida.
+- `pytest -q -ra`: **366 passed, 3 skipped**; shellcheck limpio.
+- No probado: RPA-1 real, `.rpi` no estándar y validación visual.
