@@ -50,6 +50,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 10.14 — Selección de SDK por versión de motor](#fase-1014--selección-de-sdk-por-versión-de-motor)
 - [Fase 10.15 — Espacio libre y Stormside con muestra](#fase-1015--espacio-libre-y-stormside-con-muestra)
 - [Fase 10.16 — Unidades largas y marcadores en Stormside](#fase-1016--unidades-largas-y-marcadores-en-stormside)
+- [Fase 11.0 — Banco de calidad a ciegas](#fase-110--banco-de-calidad-a-ciegas)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -3770,3 +3771,66 @@ ejecución, comprobando el prefijo antes de cada `rm -rf`.
 - Abrir el juego en pantalla.
 - Lint con todos los recursos presentes; la copia ligera mantiene las
   ausencias esperadas.
+
+## Fase 11.0 — Banco de calidad a ciegas
+
+### Procedimiento
+
+Nuevos scripts:
+
+- `scripts/bench_blind.py`: genera muestra estratificada, traduce directamente
+  con Argos y OPUS-MT (sin glosario ni TM) y escribe CSV + clave separada.
+- `scripts/bench_score.py`: valida los puntajes y calcula métricas por motor.
+
+La muestra es por `kind` (diálogo/string), tramo de longitud (≤40, ≤160,
+≤512 tokens) y archivo de `origin`; reserva 10 unidades con marcadores
+`[x]`, `{tag}`, `%s`, `[[` o `{{`. Excluye unidades con target previo, vacías
+y >512 tokens. El CSV baraja A/B/C por unidad y nunca contiene nombres de
+motor; la clave JSON guarda el orden, semilla y versiones.
+
+El CSV usa `puntaje` y `errores` separados por `;` en el orden A/B/C. La
+puntuación calcula media, % de 0/1/2 y códigos `PH/NOM/LIT/GEN/REG/OMI/ING/OTR`.
+No revela la clave hasta validar todos los puntajes.
+
+Documentación de uso: `docs/BENCHMARK_BLIND.md`.
+
+### Generación en seco (sin puntuar)
+
+Proyectos temporales:
+
+- BloomAgain: `/tmp/opencode/f110_bloom`
+- Stormside: `/tmp/opencode/f110_storm` (extraído con `--game-engine`)
+
+| juego | candidatas | muestra | marcadores | tipos | motores |
+|---|---:|---:|---:|---|---|
+| BloomAgain | 7 025 | 100 | 38 | dialogue=46, string=54 | argos + opus_base |
+| Stormside | 40 776 | 100 | 37 | dialogue=58, string=42 | argos + opus_base |
+
+`OPUS-MT big: no instalado` en ambos casos.
+
+Salidas:
+
+```
+/tmp/opencode/f110_bloom/bench/bench_BloomAgain_blind.csv
+/tmp/opencode/f110_bloom/bench/bench_BloomAgain_key.json
+/tmp/opencode/f110_storm/bench/bench_Stormside_blind.csv
+/tmp/opencode/f110_storm/bench/bench_Stormside_key.json
+```
+
+No se puntuaron; el CSV tiene `puntaje` y `errores` vacíos.
+
+### Tests
+
+- Misma semilla → misma muestra; estratos de tipo/archivo.
+- Reparto equilibrado de motores por posición A/B.
+- CSV sin nombres de motor y clave en archivo distinto.
+- Scoring sintético con medias, porcentajes y códigos; falla con puntajes
+  faltantes o fuera de 0/1/2.
+- `pytest -q -ra`: **383 passed, 3 skipped**.
+- `shellcheck -x scripts/*.sh scripts/lib/*.sh`: sin avisos.
+
+### No probado
+
+- Puntuación humana real; solo datos sintéticos.
+- OPUS-MT big (no instalado).
+- Lectura del CSV en una hoja de cálculo distinta de la estándar.

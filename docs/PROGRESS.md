@@ -1415,3 +1415,18 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - `pytest -q -ra`: **378 passed, 3 skipped**; shellcheck limpio.
 - Limpieza verificada de `/tmp/opencode/f1016_*`.
 - No probado: flujo completo de 40 780, abrir el juego, lint con recursos.
+
+---
+
+## Fase 11.0 — Banco de calidad a ciegas ✅
+
+- `bench_blind.py`: muestra 100 unidades estratificada por tipo, longitud y
+  archivo, con ≥10 marcadores; traducción directa Argos/OPUS sin TM/glosario.
+- CSV con A/B barajados y key JSON separada; no contiene nombres de motor.
+- `bench_score.py`: valida 0/1/2 por columna, calcula media, % y códigos
+  PH/NOM/LIT/GEN/REG/OMI/ING/OTR; no revela la clave si faltan puntajes.
+- Generación en seco: BloomAgain 7 025 candidatas / 38 marcadores; Stormside
+  40 776 / 37. Ambos con Argos + OPUS base; big no instalado.
+- Salidas en `/tmp/opencode/f110_{bloom,storm}/bench/`.
+- `pytest -q -ra`: **383 passed, 3 skipped**; shellcheck limpio.
+- No probado: puntuación humana real, OPUS big, hojas de cálculo externas.
