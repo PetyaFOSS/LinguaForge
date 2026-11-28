@@ -1430,3 +1430,20 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - Salidas en `/tmp/opencode/f110_{bloom,storm}/bench/`.
 - `pytest -q -ra`: **383 passed, 3 skipped**; shellcheck limpio.
 - No probado: puntuación humana real, OPUS big, hojas de cálculo externas.
+
+---
+
+## Fase 12.0 — Extracción de juegos solo .rpyc ✅
+
+- Diagnóstico: el SDK `translate` ignora `.rpyc`; el motor sí los carga. AST
+  de Norika: 13 478 `Say` (13 477 con ID), 116 `Menu`.
+- Ruta elegida A: copia ligera + script temporal `init python` que vuelca
+  `Say`; sin decompilador. Ruta B (lector RPC2 propio) descartada por riesgo.
+- Extractor adicional solo para `solo_rpyc`/`rpa_solo_rpyc`, con IDs Ren'Py y
+  `tl_generated/.../rpyc_dump.rpy`; menús avisados y no extraídos.
+- Norika real: 13 793 unidades (316 strings + 13 477 diálogos).
+- Tests: fake AST, inyección, SDK real compilado; `pytest`: **386 passed,
+  3 skipped**; shellcheck limpio.
+- Sin cambios de comportamiento para Bloom/DEEP/Stormside.
+- No probado: traducción completa, menús, `rpa_solo_rpyc` sin módulo propio,
+  abrir en pantalla.

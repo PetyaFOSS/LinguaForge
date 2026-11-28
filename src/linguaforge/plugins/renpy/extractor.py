@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 from collections.abc import Mapping
 from pathlib import Path
@@ -55,6 +56,174 @@ def _count_loose_scripts(game_dir: Path) -> int:
             continue
         count += 1
     return count
+
+
+
+_DUMP_SCRIPT = r"""
+init 999 python:
+    import json
+    import os
+    import renpy.ast
+
+    _lf_units = []
+    _lf_menus = 0
+    for _lf_node in renpy.game.script.all_stmts:
+        _lf_fn = str(getattr(_lf_node, "filename", "") or "")
+        _lf_norm = _lf_fn.replace("\\", "/")
+        if "/tl/" in _lf_norm or _lf_norm.startswith("tl/"):
+            continue
+        if "/game/" not in _lf_norm and not _lf_norm.startswith("game/"):
+            continue
+        if isinstance(_lf_node, renpy.ast.Menu):
+            _lf_menus += 1
+            continue
+        if not isinstance(_lf_node, renpy.ast.Say):
+            continue
+        _lf_id = getattr(_lf_node, "identifier", None)
+        _lf_what = getattr(_lf_node, "what", None)
+        if not _lf_id or not _lf_what:
+            continue
+        _lf_origin = _lf_norm
+        try:
+            _lf_origin = os.path.relpath(_lf_fn, os.getcwd())
+        except Exception:
+            pass
+        _lf_units.append({
+            "id": str(_lf_id),
+            "source": str(_lf_what),
+            "who": None if getattr(_lf_node, "who", None) is None else str(_lf_node.who),
+            "origin": _lf_origin.replace("\\", "/"),
+            "line": int(getattr(_lf_node, "linenumber", 0) or 0),
+        })
+    with open(os.environ["LF_DUMP_PATH"], "w", encoding="utf-8") as _lf_out:
+        json.dump({"say": _lf_units, "menus": _lf_menus}, _lf_out, ensure_ascii=False)
+"""
+
+
+def _loose_rpyc_primary(game_dir: Path, archives: list[Path]) -> bool:
+    """Detecta el caso solo_rpyc/rpa_solo_rpyc sin depender del informe."""
+    rpy = rpyc = 0
+    if game_dir.is_dir():
+        for path in game_dir.rglob("*"):
+            if not path.is_file():
+                continue
+            if "tl" in path.relative_to(game_dir).parts[:-1]:
+                continue
+            if path.suffix.lower() in {".rpy", ".rpym"}:
+                rpy += 1
+            elif path.suffix.lower() in {".rpyc", ".rpymc"}:
+                rpyc += 1
+    packed_rpy = packed_rpyc = 0
+    for archive in archives:
+        try:
+            index = rpa_extractor.read_index(archive)
+        except (rpa_extractor.RpaError, OSError):
+            continue
+        for name in index:
+            if name.endswith(".rpy"):
+                packed_rpy += 1
+            elif name.endswith(".rpyc"):
+                packed_rpyc += 1
+    if packed_rpy:
+        return False
+    if rpyc and rpy < 2:
+        return True
+    if packed_rpyc:
+        return True
+    return False
+
+
+def _extract_rpyc_units(
+    root: Path,
+    sdk: Path,
+    work: Path,
+    language: str,
+    timeout: float,
+    warnings: list[str],
+) -> list[TranslationUnit]:
+    """Carga .rpyc con el SDK y vuelca los nodos Say con su identifier."""
+    dump_root = work / "rpyc_dump"
+    if dump_root.exists():
+        shutil.rmtree(dump_root)
+    game_copy = build_game_copy(root, dump_root, mode="scripts")
+    copy_root = game_copy.parent
+    dump_json = work / "rpyc_nodes.json"
+    dump_json.unlink(missing_ok=True)
+    (game_copy / "zz_linguaforge_dump.rpy").write_text(
+        _DUMP_SCRIPT, encoding="utf-8"
+    )
+    try:
+        try:
+            run(
+                sdk,
+                copy_root,
+                ["lint"],
+                timeout=timeout,
+                env_extra={
+                    **_HEADLESS_ENV,
+                    "LF_DUMP_PATH": str(dump_json),
+                },
+            )
+        except Exception:
+            if not dump_json.is_file():
+                raise
+        if not dump_json.is_file():
+            raise RuntimeError("el motor no generó el volcado de nodos .rpyc")
+        data = json.loads(dump_json.read_text(encoding="utf-8"))
+    finally:
+        shutil.rmtree(dump_root, ignore_errors=True)
+        dump_json.unlink(missing_ok=True)
+
+    units: list[TranslationUnit] = []
+    seen: set[str] = set()
+    for item in data.get("say", []):
+        identifier = str(item.get("id") or "")
+        source = str(item.get("source") or "")
+        if not identifier or not source:
+            continue
+        safe_id = identifier.replace(".", "_")
+        unit_id = f"{safe_id}#0"
+        if unit_id in seen:
+            continue
+        seen.add(unit_id)
+        who = item.get("who")
+        units.append(
+            TranslationUnit(
+                id=unit_id,
+                source=source,
+                status=UnitStatus.PENDING,
+                kind="dialogue",
+                speaker=str(who) if who else None,
+                origin=str(item.get("origin") or ""),
+                notes="extraído de .rpyc con el motor",
+            )
+        )
+    menus = int(data.get("menus") or 0)
+    if menus:
+        warnings.append(
+            f"rpyc: {menus} menús detectados; solo se extraen nodos Say"
+        )
+    if units:
+        generated = work / "tl_generated" / language
+        generated.mkdir(parents=True, exist_ok=True)
+        lines: list[str] = []
+        for unit in units:
+            who = f"{unit.speaker} " if unit.speaker else ""
+            source = json.dumps(unit.source, ensure_ascii=False)
+            lines.extend(
+                [
+                    f"# {unit.origin}",
+                    f"translate {language} {unit.id.split('#', 1)[0]}:",
+                    "",
+                    f"    # {who}{source}",
+                    f"    {who}{source}",
+                    "",
+                ]
+            )
+        (generated / "rpyc_dump.rpy").write_text(
+            "\n".join(lines).rstrip("\n") + "\n", encoding="utf-8"
+        )
+    return units
 
 
 def _extract_from_rpa(
@@ -203,6 +372,20 @@ def extract(
                         origin=entry.origin,
                     )
                 )
+
+    if _loose_rpyc_primary(game_dir, archives):
+        try:
+            extra_units = _extract_rpyc_units(
+                root, sdk, work, language, timeout, warnings
+            )
+        except Exception as exc:
+            warnings.append(f"rpyc: no se pudo volcar el AST: {exc}")
+        else:
+            for unit in extra_units:
+                if unit.id in seen:
+                    continue
+                seen.add(unit.id)
+                units.append(unit)
 
     warnings.extend(
         warnings_for_archives(warning_game_dir, generated)

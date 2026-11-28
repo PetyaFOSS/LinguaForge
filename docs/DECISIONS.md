@@ -51,6 +51,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 10.15 — Espacio libre y Stormside con muestra](#fase-1015--espacio-libre-y-stormside-con-muestra)
 - [Fase 10.16 — Unidades largas y marcadores en Stormside](#fase-1016--unidades-largas-y-marcadores-en-stormside)
 - [Fase 11.0 — Banco de calidad a ciegas](#fase-110--banco-de-calidad-a-ciegas)
+- [Fase 12.0 — Extracción de juegos solo .rpyc](#fase-120--extracción-de-juegos-solo-rpyc)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -3834,3 +3835,87 @@ No se puntuaron; el CSV tiene `puntaje` y `errores` vacíos.
 - Puntuación humana real; solo datos sintéticos.
 - OPUS-MT big (no instalado).
 - Lectura del CSV en una hoja de cálculo distinta de la estándar.
+
+## Fase 12.0 — Extracción de juegos solo .rpyc
+
+### A. Diagnóstico
+
+Norika's Case ocupa 3,6 GB, así que no se copió completo. Se usó una copia
+ligera de 105 MB: motor propio (`renpy/` 11 MB, `lib/` 83 MB) y solo scripts
+(`.rpyc`, `.rpy`, `tl/`, 7 MB). `Summertime` queda como caso RPA solo-`.rpyc`
+con módulo propio.
+
+a) `renpy/translation/generation.py::translate_list_files()` solo acepta
+`.rpy`, `.rpym` y `_ren.py`, y descarta paths `tl/`. Los `.rpyc` no se leen.
+Por eso el SDK generó las **316 cadenas de `renpy/common`** y no el diálogo.
+
+b) El motor **sí carga los `.rpyc`**: `lint` sobre la copia reporta 13 478
+bloques de diálogo y 116 menús. Un `init 999 python` temporal que recorrió
+`renpy.game.script.all_stmts` encontró **13 478 nodos `Say`** (13 477 con
+`identifier`) y **116 `Menu`**. El AST está disponible; no hace falta
+decompilar.
+
+c) Los `.rpyc` empiezan por `RENPY RPC2` (RPC2). El índice/pickle contiene
+clases del AST; el unpickler restringido de `.rpa` prohíbe clases, así que un
+lector propio exigiría replicar/deserializar el AST con whitelist y tiene
+riesgo alto. No se implementó.
+
+Conclusión: **ruta A viable**: un script temporal dentro de una copia puede
+volcar los nodos `Say` con su `identifier` de Ren'Py. La ruta B (lector
+propio) queda descartada por riesgo. Los menús no se extraen en esta primera
+versión; se avisa.
+
+### B. Implementación
+
+En `plugins/renpy/extractor.py`:
+
+- `_loose_rpyc_primary()` activa la ruta solo si no hay `.rpy` suficientes y
+  el contenido empaquetado no incluye `.rpy` (equivalente a `solo_rpyc` /
+  `rpa_solo_rpyc`). Nunca se activa para Bloom, DEEP ni Stormside.
+- `_extract_rpyc_units()` construye una copia de scripts en el workspace,
+  añade `zz_linguaforge_dump.rpy`, ejecuta el SDK (`lint`) y lee un JSON con
+  `Say.identifier`, texto, speaker y origen. No toca el original.
+- Genera `tl_generated/<idioma>/rpyc_dump.rpy` con bloques
+  `translate <idioma> <identifier>:` y comentario de origen, para que el
+  inyector ya probado encuentre la unidad y escriba el target.
+- Los menús detectados se cuentan y se emite un aviso; no se inventan IDs.
+
+Resultado real con Norika:
+
+```
+unidades: 13793
+kinds: string=316, dialogue=13477
+aviso: rpyc: 116 menús detectados; solo se extraen nodos Say
+```
+
+Los 316 strings de motor se conservan desde la extracción normal; los 13 477
+diálogos vienen del AST. La inyección usa IDs como `<label_hash>#0`.
+
+### Tabla actualizada
+
+| Juego | Etiqueta doctor | Soporte actual |
+| --- | --- | --- |
+| BloomAgain | directo | soportado |
+| DEEP_VAULT | rpa_con_rpy | soportado |
+| Summertime Saga | rpa_solo_rpyc | no soportado: módulo propio (`saga`) |
+| Stormside | rpa_con_rpy | estructural; runtime `box_wrap` |
+| Norika's Case | solo_rpyc | **parcial**: diálogo vía AST; menús no |
+
+### Tests
+
+- `_loose_rpyc_primary` para `.rpyc` suelto y exclusión cuando el `.rpa`
+  contiene `.rpy`.
+- Volcado AST simulado: unidad `Say` con ID, archivo `rpyc_dump.rpy` e
+  inyección del target.
+- SDK real: compila un `.rpy` a `.rpyc`, borra el `.rpy` y extrae diálogo;
+  `@pytest.mark.sdk` con skip si falta SDK.
+- `pytest -q -ra`: **386 passed, 3 skipped**.
+- `shellcheck -x scripts/*.sh scripts/lib/*.sh`: sin avisos.
+
+### No probado
+
+- Traducción completa de los 13 477 diálogos de Norika y lint con todos los
+  recursos; solo extracción y una inyección sintética.
+- Menús y elecciones de menú desde `.rpyc`.
+- Juegos `rpa_solo_rpyc` sin módulo propio; Summertime falla por `saga`.
+- Abrir el juego en pantalla.

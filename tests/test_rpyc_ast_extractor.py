@@ -1,0 +1,152 @@
+"""Extracción de diálogo desde .rpyc mediante el AST del motor."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from linguaforge.plugins.renpy import extractor
+from linguaforge.plugins.renpy.injector import inject
+from linguaforge.plugins.renpy.extractor import (
+    _extract_rpyc_units,
+    _loose_rpyc_primary,
+)
+
+
+def _rpa(path: Path, files: dict[str, bytes]) -> None:
+    import pickle
+    import zlib
+
+    key = 0x12345678
+    header = f"RPA-3.0 {'0' * 16} {key:08x}\n".encode("ascii")
+    data = bytearray()
+    index: dict[str, list[tuple[int, int]]] = {}
+    for name, content in files.items():
+        offset = len(header) + len(data)
+        data.extend(content)
+        index[name] = [(offset ^ key, len(content) ^ key)]
+    index_offset = len(header) + len(data)
+    header = f"RPA-3.0 {index_offset:016x} {key:08x}\n".encode("ascii")
+    path.write_bytes(
+        header + bytes(data) + zlib.compress(pickle.dumps(index, protocol=4))
+    )
+
+
+def test_loose_rpyc_primary_and_packed_rpy_exclusion(tmp_path: Path) -> None:
+    game = tmp_path / "juego" / "game"
+    game.mkdir(parents=True)
+    (game / "script.rpyc").write_bytes(b"x")
+    assert _loose_rpyc_primary(game, []) is True
+
+    with_rpy = tmp_path / "juego2" / "game"
+    with_rpy.mkdir(parents=True)
+    (with_rpy / "script.rpyc").write_bytes(b"x")
+    _rpa(with_rpy / "archive.rpa", {"script.rpy": b"x"})
+    assert _loose_rpyc_primary(with_rpy, [with_rpy / "archive.rpa"]) is False
+
+
+def test_ast_dump_creates_units_and_translation_file(
+    tmp_path: Path, monkeypatch
+) -> None:
+    root = tmp_path / "juego"
+    (root / "game").mkdir(parents=True)
+    (root / "game" / "script.rpyc").write_bytes(b"x")
+    workspace = tmp_path / "work"
+
+    def fake_run(sdk, basedir, args, **kwargs):
+        env = kwargs.get("env_extra") or {}
+        target = Path(env["LF_DUMP_PATH"])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            json.dumps(
+                {
+                    "say": [
+                        {
+                            "id": "start_abc",
+                            "source": "Hello",
+                            "who": "e",
+                            "origin": "game/script.rpyc",
+                            "line": 2,
+                        }
+                    ],
+                    "menus": 1,
+                }
+            ),
+            encoding="utf-8",
+        )
+        return SimpleNamespace(stderr="")
+
+    monkeypatch.setattr(extractor, "run", fake_run)
+    units = _extract_rpyc_units(
+        root, tmp_path / "sdk", workspace, "spanish", 30, []
+    )
+    assert len(units) == 1
+    assert units[0].id == "start_abc#0"
+    assert units[0].source == "Hello"
+    assert units[0].kind == "dialogue"
+    generated = workspace / "tl_generated" / "spanish" / "rpyc_dump.rpy"
+    text = generated.read_text(encoding="utf-8")
+    assert "translate spanish start_abc:" in text
+    assert "e \"Hello\"" in text
+    assert not (workspace / "rpyc_dump").exists()
+
+    target = tmp_path / "inyectado"
+    (target / "game").mkdir(parents=True)
+    target_units = [
+        extractor.TranslationUnit(
+            id=units[0].id,
+            source=units[0].source,
+            target="Hola",
+            status=extractor.UnitStatus.MT,
+            kind="dialogue",
+        )
+    ]
+    inject(target, target_units, workspace, {"overwrite": True})
+    injected = (
+        target / "game" / "tl" / "spanish" / "rpyc_dump.rpy"
+    ).read_text(encoding="utf-8")
+    assert "Hola" in injected
+
+
+@pytest.mark.sdk
+def test_real_sdk_compiled_rpyc_extraction(
+    tmp_path: Path, sdk_path: Path
+) -> None:
+    root = tmp_path / "juego"
+    game = root / "game"
+    game.mkdir(parents=True)
+    (game / "script.rpy").write_text(
+        'label start:\n    "Hello from the AST."\n    return\n',
+        encoding="utf-8",
+    )
+    completed = subprocess.run(
+        [str(sdk_path / "renpy.sh"), str(root), "lint"],
+        env={
+            **os.environ,
+            "SDL_VIDEODRIVER": "dummy",
+            "SDL_AUDIODRIVER": "dummy",
+        },
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode == 0, completed.stderr
+    compiled = game / "script.rpyc"
+    assert compiled.is_file()
+    (game / "script.rpy").unlink()
+    workspace = tmp_path / "work"
+    result = extractor.extract(
+        root,
+        workspace,
+        {"sdk": str(sdk_path), "language_name": "spanish"},
+    )
+    dialogue = [unit for unit in result.units if unit.kind == "dialogue"]
+    assert dialogue
+    assert all("#" in unit.id for unit in dialogue)
+    assert (workspace / "tl_generated" / "spanish" / "rpyc_dump.rpy").is_file()
