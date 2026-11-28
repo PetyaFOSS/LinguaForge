@@ -47,6 +47,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 10.11 — Fallar rápido con juegos no compatibles](#fase-1011--fallar-rápido-con-juegos-no-compatibles)
 - [Fase 10.12 — doctor-game: informe de estructura](#fase-1012--doctor-game-informe-de-estructura)
 - [Fase 10.13 — Verificar doctor y arreglos de .rpa anidado y avisos](#fase-1013--verificar-doctor-y-arreglos-de-rpa-anidado-y-avisos)
+- [Fase 10.14 — Selección de SDK por versión de motor](#fase-1014--selección-de-sdk-por-versión-de-motor)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -3526,3 +3527,86 @@ informe.
 - Extracción de Stormside con un SDK distinto; el fallo `box_wrap` es del
   juego/SDK actual.
 - Validación visual de los juegos reales; no se modificó ninguno.
+
+## Fase 10.14 — Selección de SDK por versión de motor
+
+### A. Diagnóstico
+
+| Juego | Versión del juego | SDK instalado | ¿Misma serie? |
+| --- | --- | --- | --- |
+| BloomAgain 0.8 | 8.3.4.24120703 | 8.5.3.26051504 | no (8.3 vs 8.5) |
+| DEEP_VAULT 69 | 8.5.2.26010301 | 8.5.3.26051504 | sí (8.5) |
+| Summertime original | no incluida | 8.5.3.26051504 | desconocida |
+| Stormside 0.23.1.4 | 7.5.3 (rama PY2) | 8.5.3.26051504 | no (7.5 vs 8.5) |
+| Norika's Case 1.1 | 8.3.2.24090902 | 8.5.3.26051504 | no (8.3 vs 8.5) |
+
+Solo hay instalado `~/sdks/renpy-8.5.3-sdk`. Stormside incluye `renpy/`
+(8,4 MB) y `lib/` (55 MB); el juego completo pesa 7,4 GB, así que **no se
+copió completo**. Se hizo una copia ligera de motor + `scripts.rpa` (120 MB)
+en `/tmp`; con ella:
+
+- `./Stormside.sh . lint` sobre la copia: código 0, sin `box_wrap`.
+- Extrayendo los 301 `.rpy` de `scripts.rpa` y eliminando el `.rpa` de la
+  copia, el motor propio 7.5.3 carga `Phone.rpy` sin el error.
+
+Conclusión: **(a)** el desajuste de versión explica el fallo; el SDK 8.5.3 es
+más estricto que el motor 7.5.3 del juego.
+
+### B. Cambios
+
+- `sdk.py`:
+  - `discover_sdks()` lista `~/sdks`, `RENPY_SDK` y rutas extra;
+  - `recommend_sdk()` prefiere la misma serie mayor.menor y, si no existe,
+    elige el más cercano con aviso;
+  - `detect_game_engine_version()` lee también `version_tuple`;
+  - `sdk_download_url()` y `sdk_install_command()` generan la sugerencia;
+  - `materialize_game_engine_sdk()` copia `renpy/`, `lib/` y el lanzador a un
+    destino temporal y crea `renpy.sh`.
+- `cli.py`:
+  - `extract` sin `--sdk` usa el SDK recomendado cuando conoce la versión del
+    juego; si el usuario pasa `--sdk`, lo respeta y solo avisa;
+  - `--game-engine` es opt-in, copia el motor a `/tmp` y lo elimina al
+    terminar; nunca ejecuta el motor del original.
+- `game_report.py` añade `available_sdks` y `recommended_sdk`; el texto muestra
+  «SDK recomendado».
+- `scripts/lf_gui_tk.py` muestra el SDK recomendado y ofrece la casilla opt-in
+  «Usar el motor del propio juego»; `linguaforge_gui.sh` traduce
+  `LF_GAME_ENGINE=1` a `extract --game-engine`.
+- El mensaje de fallo de `sdk.run` añade, si hay parseo fallido y series
+  distintas:
+
+```
+El juego usa Ren'Py 7.5.3; el SDK es 8.5.3.26051504. Prueba el SDK de la
+serie 7.5.3: https://www.renpy.org/dl/7.5.3/renpy-7.5.3-sdk.tar.bz2.
+Extrae con: tar xjf renpy-7.5.3-sdk.tar.bz2 -C ~/sdks
+```
+
+Comprobación real de `extract` sin `--sdk` sobre Stormside:
+
+```
+aviso: El juego usa Ren'Py 7.5.3; el SDK es 8.5.3.26051504. Puede fallar.
+error: El SDK falló con código 1. ... box_wrap ...
+... Prueba el SDK de la serie 7.5.3: https://www.renpy.org/dl/7.5.3/...
+```
+
+La opción opt-in con el motor propio de Stormside extrajo **40 780 unidades**
+y terminó con código 0. La copia temporal se eliminó.
+
+### Tests
+
+- SDK falsos 7.5.3/8.0.3/8.5.3: se elige la serie exacta y, sin coincidencia,
+  el más cercano con aviso.
+- `--sdk` explícito se respeta.
+- Fallo con `box_wrap` y versiones distintas: incluye URL y comando.
+- `--game-engine` crea una copia temporal, la usa y la elimina.
+- `pytest -q -ra`: **375 passed, 3 skipped**.
+- `shellcheck -x scripts/*.sh scripts/lib/*.sh`: sin avisos.
+
+### No probado
+
+- No hay SDK 7.5.3 real instalado; la extracción completa con ese SDK no se
+  ejecutó.
+- La ventana Tk real y el aviso visual del SDK recomendado; `xvfb-run` no está
+  instalado.
+- Traducción/inyección completas con el motor propio; solo se probó `extract`.
+- El juego completo de Stormside no se copió (7,4 GB); se usó una copia ligera.

@@ -381,3 +381,113 @@ def test_inject_game_path_dry_run_lists_without_writing(
     assert "tl/spanish/script.rpy" in out
     assert not (copy / "game" / "tl").exists()
     assert hash_tree(sample_game) == before
+
+
+def test_extract_respects_explicit_sdk(
+    tmp_path: Path, sample_game: Path, monkeypatch
+) -> None:
+    project = Project.create(tmp_path / "proj_extract", sample_game)
+    fake_sdk = tmp_path / "sdk"
+    fake_sdk.mkdir()
+    launcher = fake_sdk / "renpy.sh"
+    launcher.write_text("#!/bin/sh\necho \"Ren'Py 8.5.3.1\"\n", encoding="utf-8")
+    launcher.chmod(0o755)
+    called: dict[str, object] = {}
+
+    def fake_extract(project_obj, sdk=None):
+        called["sdk"] = sdk
+        return types.SimpleNamespace(units=[], warnings=[])
+
+    monkeypatch.setattr("linguaforge.cli.pipeline.extract", fake_extract)
+    code = main(
+        [
+            "extract",
+            "--project",
+            str(project.path),
+            "--sdk",
+            str(fake_sdk),
+        ]
+    )
+    project.close()
+    assert code == 0
+    assert called["sdk"] == str(fake_sdk)
+
+
+def test_extract_uses_recommended_sdk(
+    tmp_path: Path, sample_game: Path, monkeypatch
+) -> None:
+    project = Project.create(tmp_path / "proj_recommend", sample_game)
+    (sample_game / "renpy").mkdir(exist_ok=True)
+    (sample_game / "renpy" / "__init__.py").write_text(
+        "version_tuple = (8, 5, 3, 1)\n", encoding="utf-8"
+    )
+    recommended = tmp_path / "renpy-8.5.3-sdk"
+    recommended.mkdir()
+    launcher = recommended / "renpy.sh"
+    launcher.write_text("#!/bin/sh\necho \"Ren'Py 8.5.3.1\"\n", encoding="utf-8")
+    launcher.chmod(0o755)
+    called: dict[str, object] = {}
+
+    def fake_extract(project_obj, sdk=None):
+        called["sdk"] = sdk
+        return types.SimpleNamespace(units=[], warnings=[])
+
+    monkeypatch.setattr("linguaforge.cli.pipeline.extract", fake_extract)
+    monkeypatch.setattr(
+        "linguaforge.plugins.renpy.sdk.discover_sdks",
+        lambda _paths: [
+            {
+                "path": str(recommended),
+                "version": "8.5.3.1",
+                "version_tuple": (8, 5, 3, 1),
+            }
+        ],
+    )
+    code = main(["extract", "--project", str(project.path)])
+    project.close()
+    assert code == 0
+    assert called["sdk"] == str(recommended)
+
+
+def test_extract_game_engine_is_opt_in_and_temporary(
+    tmp_path: Path, sample_game: Path, monkeypatch
+) -> None:
+    project = Project.create(tmp_path / "proj_engine", sample_game)
+    called: dict[str, object] = {}
+
+    def fake_materialize(game_root, destination):
+        path = Path(destination)
+        path.mkdir(parents=True, exist_ok=True)
+        (path / "renpy.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        return path
+
+    def fake_extract(project_obj, sdk=None):
+        called["sdk"] = sdk
+        called["exists"] = Path(str(sdk)).is_dir() if sdk else False
+        return types.SimpleNamespace(units=[], warnings=[])
+
+    monkeypatch.setattr(
+        "linguaforge.plugins.renpy.sdk.materialize_game_engine_sdk",
+        fake_materialize,
+    )
+    monkeypatch.setattr("linguaforge.cli.pipeline.extract", fake_extract)
+    assert (
+        main(
+            [
+                "extract",
+                "--project",
+                str(project.path),
+                "--game-engine",
+                "--sdk",
+                str(tmp_path / "otro"),
+            ]
+        )
+        == 2
+    )
+    code = main(
+        ["extract", "--project", str(project.path), "--game-engine"]
+    )
+    project.close()
+    assert code == 0
+    assert called["exists"] is True
+    assert not Path(str(called["sdk"])).exists()

@@ -210,6 +210,7 @@ def build_env(
     project: str | Path | None = None,
     copy: str | Path | None = None,
     force_reset: bool = False,
+    game_engine: bool = False,
     cli: str | Path | None = None,
 ) -> dict[str, str]:
     """Entorno del subproceso; no modifica el entorno del proceso actual."""
@@ -228,6 +229,10 @@ def build_env(
         env["LF_FORCE_RESET"] = "1"
     else:
         env.pop("LF_FORCE_RESET", None)
+    if game_engine:
+        env["LF_GAME_ENGINE"] = "1"
+    else:
+        env.pop("LF_GAME_ENGINE", None)
     return env
 
 

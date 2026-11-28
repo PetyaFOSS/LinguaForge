@@ -88,7 +88,17 @@ def test_build_env_and_command(tmp_path: Path) -> None:
     assert env["LF_ENGINE"] == "opus_base"
     assert env["LF_TARGET"] == "es"
     assert "LF_FORCE_RESET" not in env
+    assert "LF_GAME_ENGINE" not in env
     assert core.build_command(GUI) == ["bash", str(GUI), "--headless"]
+    engine_env = core.build_env(
+        {},
+        game=tmp_path / "juego",
+        sdk=tmp_path / "sdk",
+        engine="argos",
+        pair=pair,
+        game_engine=True,
+    )
+    assert engine_env["LF_GAME_ENGINE"] == "1"
 
 
 def test_list_flags() -> None:

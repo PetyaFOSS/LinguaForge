@@ -21,6 +21,10 @@ _VERSION_ASSIGNMENT = re.compile(
     r"^\s*version\s*=\s*['\"]([0-9]+(?:\.[0-9]+)+)['\"]",
     re.MULTILINE,
 )
+_VERSION_TUPLE = re.compile(
+    r"^\s*version_tuple\s*=\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)",
+    re.MULTILINE,
+)
 
 
 def _as_sdk_dir(path: Path) -> Path | None:
@@ -131,10 +135,50 @@ def _module_hint(output: str) -> str:
     )
 
 
+_PARSE_ERROR_RE = re.compile(
+    r"(?i)(box_wrap|parse|syntaxerror|keyword argument|expected)"
+)
+
+
+def _version_suggestion(
+    detail: str,
+    basedir: Path | str | None,
+    sdk: Path | str | None,
+) -> str:
+    if not detail or _PARSE_ERROR_RE.search(detail) is None:
+        return ""
+    game_version = (
+        detect_game_engine_version(basedir) if basedir is not None else None
+    )
+    if game_version is None:
+        raw = os.environ.get("LINGUAFORGE_GAME_VERSION", "").strip()
+        if raw:
+            try:
+                game_version = tuple(int(part) for part in raw.split("."))
+            except ValueError:
+                game_version = None
+    if game_version is None or sdk is None:
+        return ""
+    sdk_version = get_version(sdk)
+    if sdk_version is None or game_version[:2] == sdk_version[:2]:
+        return ""
+    series = ".".join(str(part) for part in game_version[:3])
+    return (
+        f"El juego usa Ren'Py {version_text(game_version)}; el SDK es "
+        f"{version_text(sdk_version)}. Prueba el SDK de la serie {series}: "
+        f"{sdk_download_url(game_version)}. Extrae con: "
+        f"{sdk_install_command(game_version)}"
+    )
+
+
 def _failure_message(
     code: int,
     stdout: str | bytes | None,
     stderr: str | bytes | None,
+    *,
+    basedir: Path | str | None = None,
+    sdk: Path | str | None = None,
+    diagnose: bool = False,
 ) -> str:
     detail = _filtered_output(stdout, stderr)
     message = f"El SDK falló con código {code}."
@@ -143,6 +187,10 @@ def _failure_message(
     hint = _module_hint(detail)
     if hint:
         message = f"{message} {hint}"
+    if diagnose:
+        suggestion = _version_suggestion(detail, basedir, sdk)
+        if suggestion:
+            message = f"{message} {suggestion}"
     return message
 
 
@@ -182,7 +230,12 @@ def run(
     if completed.returncode != 0:
         raise LinguaForgeError(
             _failure_message(
-                completed.returncode, completed.stdout, completed.stderr
+                completed.returncode,
+                completed.stdout,
+                completed.stderr,
+                basedir=basedir,
+                sdk=sdk_path,
+                diagnose=list(args) != ["--version"],
             )
         )
     return completed
@@ -216,6 +269,9 @@ def detect_game_engine_version(game_root: Path | str) -> tuple[int, ...] | None:
         match = _VERSION_ASSIGNMENT.search(text)
         if match is not None:
             return tuple(int(part) for part in match.group(1).split("."))
+        match = _VERSION_TUPLE.search(text)
+        if match is not None:
+            return tuple(int(part) for part in match.groups())
     return None
 
 
@@ -224,3 +280,143 @@ def version_text(version: tuple[int, ...] | None) -> str:
     if version is None:
         return "desconocida"
     return ".".join(str(part) for part in version)
+
+
+def discover_sdks(
+    extra_paths: tuple[Path | str, ...] | list[Path | str] = (),
+) -> list[dict[str, object]]:
+    """Lista SDK instalados en ~/sdks, RENPY_SDK y rutas extra."""
+    candidates: list[Path] = []
+    for raw in extra_paths:
+        if raw:
+            candidates.append(Path(raw).expanduser())
+    env_path = os.environ.get("RENPY_SDK", "").strip()
+    if env_path:
+        candidates.append(Path(env_path).expanduser())
+    sdks_dir = Path.home() / "sdks"
+    if sdks_dir.is_dir():
+        candidates.extend(sorted(sdks_dir.glob("renpy-*-sdk")))
+    found: list[dict[str, object]] = []
+    seen: set[Path] = set()
+    for candidate in candidates:
+        sdk = _as_sdk_dir(candidate)
+        if sdk is None:
+            continue
+        resolved = sdk.resolve()
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        version = get_version(sdk)
+        found.append(
+            {
+                "path": str(sdk),
+                "version": version_text(version),
+                "version_tuple": version,
+            }
+        )
+    return sorted(found, key=lambda item: str(item["path"]))
+
+
+def recommend_sdk(
+    game_version: tuple[int, ...] | None,
+    sdks: list[dict[str, object]],
+) -> dict[str, object] | None:
+    """Prefiere la misma serie mayor.menor; si no, el más cercano."""
+    if not sdks:
+        return None
+    if game_version is not None:
+        series = game_version[:2]
+        exact = [
+            sdk
+            for sdk in sdks
+            if sdk["version_tuple"] is not None
+            and tuple(sdk["version_tuple"])[:2] == series
+        ]
+        if exact:
+            chosen = exact[0]
+            return {
+                **chosen,
+                "exact": True,
+                "warning": "",
+            }
+        def distance(item: dict[str, object]) -> tuple[int, int, str]:
+            version = item["version_tuple"]
+            if version is None:
+                return (999, 999, str(item["path"]))
+            candidate = tuple(version)
+            major = abs((candidate[0] if candidate else 0) - series[0])
+            minor = abs(
+                (candidate[1] if len(candidate) > 1 else 0) - series[1]
+            )
+            return (major, minor, str(item["path"]))
+
+        chosen = min(sdks, key=distance)
+        return {
+            **chosen,
+            "exact": False,
+            "warning": (
+                f"El juego usa Ren'Py {version_text(game_version)}; "
+                f"el SDK es {chosen['version']}. Puede fallar."
+            ),
+        }
+    chosen = sdks[0]
+    return {
+        **chosen,
+        "exact": False,
+        "warning": "No se pudo leer la versión del juego; se usa el SDK disponible.",
+    }
+
+
+def sdk_download_url(version: tuple[int, ...] | None) -> str:
+    if version is None:
+        return "https://www.renpy.org/latest.html"
+    series = ".".join(str(part) for part in version[:3])
+    return f"https://www.renpy.org/dl/{series}/renpy-{series}-sdk.tar.bz2"
+
+
+def sdk_install_command(version: tuple[int, ...] | None) -> str:
+    if version is None:
+        return "descarga el SDK desde https://www.renpy.org/latest.html"
+    series = ".".join(str(part) for part in version[:3])
+    return f"tar xjf renpy-{series}-sdk.tar.bz2 -C ~/sdks"
+
+
+def materialize_game_engine_sdk(
+    game_root: Path | str,
+    destination: Path | str,
+) -> Path:
+    """Copia el motor propio del juego y crea un `renpy.sh` ejecutable.
+
+    Es una operación opt-in y siempre escribe en `destination`, nunca en el
+    juego. Pensada para extraer con el motor que el juego incluye.
+    """
+    source = Path(game_root).expanduser()
+    target = Path(destination)
+    if not (source / "renpy").is_dir() or not (source / "lib").is_dir():
+        raise LinguaForgeError(
+            "el juego no incluye renpy/ y lib/; no se puede usar su motor"
+        )
+    target.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(source / "renpy", target / "renpy", symlinks=True)
+    shutil.copytree(source / "lib", target / "lib", symlinks=True)
+    launcher: Path | None = None
+    for candidate in sorted(source.iterdir()):
+        if not candidate.is_file():
+            continue
+        if candidate.suffix.lower() in {".sh", ".py"}:
+            shutil.copy2(candidate, target / candidate.name)
+            if candidate.suffix.lower() == ".sh" and launcher is None:
+                launcher = target / candidate.name
+    wrapper = target / "renpy.sh"
+    if not wrapper.is_file():
+        if launcher is None:
+            raise LinguaForgeError(
+                "no se encontró un lanzador .sh para el motor del juego"
+            )
+        wrapper.write_text(
+            "#!/bin/sh\nexec \"$(dirname \"$0\")/"
+            f"{launcher.name}\" \"$@\"\n",
+            encoding="utf-8",
+        )
+        wrapper.chmod(0o755)
+    return target

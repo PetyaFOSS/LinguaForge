@@ -163,3 +163,82 @@ def test_run_error_limits_filtered_lines(tmp_path: Path) -> None:
     error = _run_failure(tmp_path, body + "\nexit 1")
     message = str(error)
     assert message.count("Error linea") == 20
+
+
+def _version_sdk(root: Path, version: str, body: str = "") -> Path:
+    script = (
+        f'if [ "$2" = "--version" ]; then echo "Ren\'Py {version}"; exit 0; fi\n'
+        + body
+    )
+    return _make_sdk(root, body=script)
+
+
+def test_detect_version_tuple(tmp_path: Path) -> None:
+    renpy_dir = tmp_path / "juego" / "renpy"
+    renpy_dir.mkdir(parents=True)
+    (renpy_dir / "__init__.py").write_text(
+        "version_tuple = (7, 5, 3, 22090809)\n",
+        encoding="utf-8",
+    )
+    assert sdk.detect_game_engine_version(tmp_path / "juego") == (7, 5, 3)
+
+
+def test_discover_and_recommend_sdks(tmp_path: Path) -> None:
+    a = _version_sdk(tmp_path / "renpy-7.5.3-sdk", "7.5.3.1")
+    b = _version_sdk(tmp_path / "renpy-8.0.3-sdk", "8.0.3.1")
+    c = _version_sdk(tmp_path / "renpy-8.5.3-sdk", "8.5.3.1")
+    sdks = sdk.discover_sdks([a, b, c])
+    versions = [
+        item["version"]
+        for item in sdks
+        if str(tmp_path) in str(item["path"])
+    ]
+    assert versions == ["7.5.3.1", "8.0.3.1", "8.5.3.1"]
+    exact = sdk.recommend_sdk((8, 0, 3), sdks)
+    assert exact is not None
+    assert exact["path"] == str(b)
+    assert exact["exact"] is True
+    nearest = sdk.recommend_sdk((9, 1, 0), sdks)
+    assert nearest is not None
+    assert nearest["exact"] is False
+    assert "Puede fallar" in nearest["warning"]
+
+
+def test_run_parse_failure_suggests_matching_series(tmp_path: Path) -> None:
+    game = tmp_path / "juego"
+    renpy_dir = game / "renpy"
+    renpy_dir.mkdir(parents=True)
+    (renpy_dir / "__init__.py").write_text(
+        "version_tuple = (7, 5, 3, 22090809)\n",
+        encoding="utf-8",
+    )
+    sdk_dir = _version_sdk(
+        tmp_path / "sdk-8.5.3",
+        "8.5.3.26051504",
+        "echo 'File \"game/Phone.rpy\", line 1: box_wrap keyword argument was not given a value.'\n"
+        "exit 1\n",
+    )
+    with pytest.raises(LinguaForgeError) as error:
+        sdk.run(sdk_dir, game, ["translate", "spanish"], timeout=30)
+    message = str(error.value)
+    assert "Ren'Py 7.5.3" in message
+    assert "8.5.3.26051504" in message
+    assert "renpy-7.5.3-sdk.tar.bz2" in message
+    assert "tar xjf" in message
+
+
+def test_materialize_game_engine_sdk(tmp_path: Path) -> None:
+    game = tmp_path / "juego"
+    (game / "renpy").mkdir(parents=True)
+    (game / "lib").mkdir()
+    (game / "renpy" / "version.txt").write_text("x", encoding="utf-8")
+    launcher = game / "Game.sh"
+    launcher.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    launcher.chmod(0o755)
+    destination = tmp_path / "engine-copy"
+    result = sdk.materialize_game_engine_sdk(game, destination)
+    assert result == destination
+    assert (destination / "renpy" / "version.txt").is_file()
+    wrapper = destination / "renpy.sh"
+    assert wrapper.is_file()
+    assert wrapper.stat().st_mode & 0o111

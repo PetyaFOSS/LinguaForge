@@ -7,6 +7,7 @@ No reimplementa el pipeline: solo recoge opciones, valida y muestra eventos.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -93,12 +94,15 @@ class LinguaForgeApp:
         self.details_visible = False
         self.details_var = tk.BooleanVar(value=False)
         self._install_thread: threading.Thread | None = None
+        self._recommend_game = ""
+        self.recommend_var = tk.StringVar(value="SDK recomendado: selecciona un juego")
 
         self.game_var = tk.StringVar()
         self.sdk_var = tk.StringVar()
         self.pair_var = tk.StringVar()
         self.engine_var = tk.StringVar()
         self.open_var = tk.BooleanVar(value=True)
+        self.game_engine_var = tk.BooleanVar(value=False)
         self.stage_var = tk.StringVar(value="Preparado.")
         self.eta_var = tk.StringVar(value="--:--")
 
@@ -185,9 +189,16 @@ class LinguaForgeApp:
         self.sdk_status = ttk.Label(properties, text="✘")
         self.sdk_status.grid(row=1, column=3, sticky="w", pady=(0, self.pad))
         self._help_button(properties, 1, HELP_SDK, "Carpeta del SDK")
+        ttk.Label(
+            properties,
+            textvariable=self.recommend_var,
+            foreground="#555555",
+        ).grid(
+            row=2, column=0, columnspan=5, sticky="w", pady=(0, self.pad)
+        )
 
         ttk.Label(properties, text="Idioma:").grid(
-            row=2, column=0, sticky="w", pady=(0, self.pad)
+            row=3, column=0, sticky="w", pady=(0, self.pad)
         )
         self.pair_combo = ttk.Combobox(
             properties,
@@ -196,10 +207,10 @@ class LinguaForgeApp:
             values=[pair.label for pair in self.pairs],
         )
         self.pair_combo.grid(
-            row=2, column=1, sticky="ew", pady=(0, self.pad)
+            row=3, column=1, sticky="ew", pady=(0, self.pad)
         )
         self.pair_combo.bind("<<ComboboxSelected>>", lambda _e: self._validate())
-        self._help_button(properties, 2, HELP_PAIR, "Idioma")
+        self._help_button(properties, 3, HELP_PAIR, "Idioma")
 
         options = self._section(main, "Opciones de traducción", 1)
         ttk.Label(options, text="Motor:").grid(
@@ -242,6 +253,11 @@ class LinguaForgeApp:
         )
         help_button.grid(row=0, column=1, padx=(self.pad, 0))
         self._attach_tooltip(help_button, HELP_OPEN)
+        ttk.Checkbutton(
+            options,
+            text="Usar el motor del propio juego (opt-in, se copia fuera del original)",
+            variable=self.game_engine_var,
+        ).grid(row=2, column=0, columnspan=4, sticky="w", pady=(0, self.pad))
 
         actions = ttk.Frame(main)
         actions.grid(row=2, column=0, sticky="ew", pady=(0, self.pad))
@@ -331,6 +347,58 @@ class LinguaForgeApp:
         self.install_button.configure(state="normal" if can_install else "disabled")
         valid = bool(game_ok and sdk_ok and pair and engine_ok)
         self.start_button.configure(state="normal" if valid else "disabled")
+        self._refresh_recommendation()
+
+    def _refresh_recommendation(self) -> None:
+        game = self.game_var.get().strip()
+        if not is_game_folder(game):
+            if self._recommend_game:
+                self._recommend_game = ""
+                self.recommend_var.set("SDK recomendado: selecciona un juego")
+            return
+        if game == self._recommend_game:
+            return
+        self._recommend_game = game
+        threading.Thread(
+            target=self._load_recommendation, args=(game,), daemon=True
+        ).start()
+
+    def _load_recommendation(self, game: str) -> None:
+        try:
+            completed = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "linguaforge.cli",
+                    "doctor-game",
+                    game,
+                    "--json",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+            data = json.loads(completed.stdout)
+            recommendation = data.get("engine", {}).get("recommended_sdk")
+            if recommendation:
+                text = (
+                    f"SDK recomendado: {recommendation['path']} "
+                    f"({recommendation['version']})"
+                )
+                if not recommendation.get("exact"):
+                    text += f" - {recommendation.get('warning', '')}"
+            else:
+                text = "SDK recomendado: no se pudo determinar"
+        except Exception:
+            text = "SDK recomendado: no disponible"
+        def apply() -> None:
+            if self.game_var.get().strip() == game:
+                self.recommend_var.set(text)
+        try:
+            self.root.after(0, apply)
+        except tk.TclError:
+            pass
 
     def _all_valid(self) -> bool:
         return all(
@@ -552,6 +620,7 @@ class LinguaForgeApp:
             project=project,
             copy=copy,
             force_reset=force_reset,
+            game_engine=self.game_engine_var.get(),
         )
         self.runner = HeadlessRunner(GUI_SCRIPT, env)
         try:

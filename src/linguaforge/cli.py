@@ -7,10 +7,12 @@ import csv
 import importlib
 import importlib.metadata
 import json
+import os
 import platform
 import re
 import shutil
 import sys
+import tempfile
 import traceback
 from pathlib import Path
 from typing import Any
@@ -60,6 +62,7 @@ def _build_parser() -> _Parser:
     extract = sub.add_parser("extract")
     extract.add_argument("--project", required=True)
     extract.add_argument("--sdk")
+    extract.add_argument("--game-engine", action="store_true")
     extract.set_defaults(func=_cmd_extract)
 
     translate = sub.add_parser("translate")
@@ -155,11 +158,93 @@ def _cmd_init(args: argparse.Namespace) -> int:
     return 0
 
 
+def _configured_sdk(project: Project) -> str | None:
+    options = project.config.engine_options.get("renpy", {})
+    raw = options.get("sdk_path")
+    return str(raw) if isinstance(raw, str) and raw.strip() else None
+
+
+def _warn_sdk_mismatch(game_version, sdk_path: str) -> None:
+    from linguaforge.plugins.renpy.sdk import get_version, version_text
+
+    sdk_version = get_version(Path(sdk_path))
+    if (
+        game_version is not None
+        and sdk_version is not None
+        and tuple(game_version[:2]) != tuple(sdk_version[:2])
+    ):
+        print(
+            "aviso: El juego usa Ren'Py "
+            f"{version_text(game_version)}; el SDK es "
+            f"{version_text(sdk_version)}. Puede fallar.",
+            file=sys.stderr,
+        )
+
+
 def _cmd_extract(args: argparse.Namespace) -> int:
+    from linguaforge.plugins.renpy.sdk import (
+        detect_game_engine_version,
+        discover_sdks,
+        materialize_game_engine_sdk,
+        recommend_sdk,
+    )
+
     project = _project(args.project)
+    temp_sdk: Path | None = None
+    previous_version = os.environ.get("LINGUAFORGE_GAME_VERSION")
     try:
-        result = pipeline.extract(project, sdk=args.sdk)
+        game_version = detect_game_engine_version(project.game_path)
+        if game_version is not None:
+            os.environ["LINGUAFORGE_GAME_VERSION"] = ".".join(
+                str(part) for part in game_version
+            )
+
+        if args.game_engine and args.sdk:
+            print(
+                "error: --game-engine y --sdk son incompatibles",
+                file=sys.stderr,
+            )
+            return 2
+        if args.game_engine:
+            temp_sdk = Path(
+                tempfile.mkdtemp(prefix="linguaforge-game-engine-")
+            )
+            materialize_game_engine_sdk(project.game_path, temp_sdk)
+            sdk = str(temp_sdk)
+            print(
+                "aviso: usando una copia del motor del propio juego "
+                "(opt-in, fuera del original)",
+                file=sys.stderr,
+            )
+        elif args.sdk:
+            sdk = args.sdk
+            _warn_sdk_mismatch(game_version, sdk)
+        else:
+            configured = _configured_sdk(project)
+            sdks = discover_sdks([configured] if configured else [])
+            if game_version is None:
+                # Sin versión del juego no se adivina: se conserva el
+                # comportamiento histórico de locate_sdk.
+                sdk = None
+            else:
+                recommendation = recommend_sdk(game_version, sdks)
+                if recommendation is None:
+                    sdk = None
+                else:
+                    sdk = str(recommendation["path"])
+                    if recommendation["warning"]:
+                        print(
+                            f"aviso: {recommendation['warning']}",
+                            file=sys.stderr,
+                        )
+        result = pipeline.extract(project, sdk=sdk)
     finally:
+        if previous_version is None:
+            os.environ.pop("LINGUAFORGE_GAME_VERSION", None)
+        else:
+            os.environ["LINGUAFORGE_GAME_VERSION"] = previous_version
+        if temp_sdk is not None:
+            shutil.rmtree(temp_sdk, ignore_errors=True)
         project.close()
     print(f"unidades: {len(result.units)}")
     for warning in result.warnings:

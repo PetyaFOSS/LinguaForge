@@ -16,7 +16,9 @@ from typing import Any
 from linguaforge.plugins.renpy import rpa_extractor
 from linguaforge.plugins.renpy.sdk import (
     detect_game_engine_version,
+    discover_sdks,
     get_version,
+    recommend_sdk,
     version_text,
 )
 
@@ -513,6 +515,8 @@ def build_report(root: Path | str, sdk: str | Path | None = None) -> dict[str, A
     encoding = _encoding(script_root or base)
     fonts = _fonts(script_root or base)
     game_version = detect_game_engine_version(base)
+    available_sdks = discover_sdks([sdk] if sdk is not None else [])
+    recommendation = recommend_sdk(game_version, available_sdks)
     sdk_version = get_version(Path(sdk)) if sdk is not None else None
     mismatch = bool(
         game_version
@@ -550,6 +554,23 @@ def build_report(root: Path | str, sdk: str | Path | None = None) -> dict[str, A
             if sdk_version is not None
             else None,
             "version_mismatch": mismatch,
+            "available_sdks": [
+                {
+                    "path": item["path"],
+                    "version": item["version"],
+                }
+                for item in available_sdks
+            ],
+            "recommended_sdk": (
+                {
+                    "path": recommendation["path"],
+                    "version": recommendation["version"],
+                    "exact": recommendation["exact"],
+                    "warning": recommendation["warning"],
+                }
+                if recommendation is not None
+                else None
+            ),
         },
         "verdict": verdict,
     }
@@ -637,6 +658,15 @@ def render_text(report: dict[str, Any]) -> str:
             f"SDK: {report['engine']['sdk_version']}"
             f" (difiere mucho: {report['engine']['version_mismatch']})"
         )
+    recommendation = report["engine"]["recommended_sdk"]
+    if recommendation is not None:
+        lines.append(
+            f"SDK recomendado: {recommendation['path']}"
+            f" ({recommendation['version']})"
+            + ("" if recommendation["exact"] else " - " + recommendation["warning"])
+        )
+    elif report["engine"]["available_sdks"]:
+        lines.append("SDK recomendado: no se pudo determinar")
     verdict = report["verdict"]
     lines.extend(
         [

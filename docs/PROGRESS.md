@@ -1359,3 +1359,21 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - Corregidos README/test_docs y el claim de prioridad física del `tl/`.
 - `pytest -q -ra`: **368 passed, 3 skipped**; shellcheck limpio.
 - No probado: Stormside con otro SDK, RPA-1 real y validación visual.
+
+---
+
+## Fase 10.14 — Selección de SDK por versión de motor ✅
+
+- Diagnóstico: Stormside usa Ren'Py 7.5.3 y el SDK instalado es 8.5.3; con una
+  copia ligera del motor propio, `lint` carga `Phone.rpy` sin `box_wrap`.
+  Conclusión (a): el desajuste explica el fallo.
+- `discover_sdks`, `recommend_sdk` y detección de `version_tuple`; elección por
+  serie mayor.menor y aviso si no coincide.
+- `extract` usa el SDK recomendado cuando conoce la versión; `--sdk` explícito
+  se respeta. Mensaje de fallo con URL y comando de extracción de la serie.
+- Motor propio opt-in (`--game-engine` / casilla Tk), siempre sobre copia
+  temporal y eliminado al terminar; Stormside extrajo 40 780 unidades.
+- `doctor-game` muestra SDK recomendado; Tk también.
+- `pytest -q -ra`: **375 passed, 3 skipped**; shellcheck limpio.
+- No probado: SDK 7.5.3 real, flujo completo con motor propio, ventana Tk real,
+  juego completo (7,4 GB) no copiado.
