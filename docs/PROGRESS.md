@@ -1342,3 +1342,20 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - Tests sintéticos, determinismo JSON, árbol intacto y ruta inválida.
 - `pytest -q -ra`: **366 passed, 3 skipped**; shellcheck limpio.
 - No probado: RPA-1 real, `.rpi` no estándar y validación visual.
+
+---
+
+## Fase 10.13 — Verificar doctor y arreglos de .rpa anidado y avisos ✅
+
+- Norika: 1 `.rpy` trivial (`WITHBLINK`) + 23 `.rpyc` (22 sin hermano), sin
+  `.rpa`; el doctor pasa de `directo` a `solo_rpyc` (parcial).
+- Stormside: extract nuevo en proyecto temporal falla con
+  `box_wrap ... not given a value`; el `saga` anterior era de Summertime.
+- `game/rpatool.py` reconocido como herramienta conocida y ya no activa
+  `modulos_propios_sospechosos` por sí solo.
+- `_archive_has_language` busca `.rpa` recursivamente.
+- `partial_extraction_warnings` usa la carpeta de scripts real (`data/`).
+- Nota en el informe: los imports dentro de `.rpyc`/`.rpa` no son visibles.
+- Corregidos README/test_docs y el claim de prioridad física del `tl/`.
+- `pytest -q -ra`: **368 passed, 3 skipped**; shellcheck limpio.
+- No probado: Stormside con otro SDK, RPA-1 real y validación visual.

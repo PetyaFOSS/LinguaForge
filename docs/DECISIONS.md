@@ -46,6 +46,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 10.10 — Salida del SDK en el error](#fase-1010--salida-del-sdk-en-el-error)
 - [Fase 10.11 — Fallar rápido con juegos no compatibles](#fase-1011--fallar-rápido-con-juegos-no-compatibles)
 - [Fase 10.12 — doctor-game: informe de estructura](#fase-1012--doctor-game-informe-de-estructura)
+- [Fase 10.13 — Verificar doctor y arreglos de .rpa anidado y avisos](#fase-1013--verificar-doctor-y-arreglos-de-rpa-anidado-y-avisos)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -2558,12 +2559,12 @@ No se recomienda ni se aplica ningún otro cambio de código.
   **nunca** modifica el `.rpa`. Se añadió el comentario de seguridad en
   `_publish`.
 - El cargador de Ren'Py consulta primero los archivos físicos
-  (`load_from_filesystem`) y solo después los archivos (`load_from_archive`),
-  por lo que `game/tl/spanish/` tiene prioridad sobre el contenido del `.rpa`.
-- Test con el SDK real: un `archive.rpa` contiene
-  `tl/spanish/priority.rpy` con `RPA_MARKER` y la copia física contiene
-  `PHYSICAL_MARKER`; `renpy.loader.load` devuelve el marcador físico y `lint`
-  termina con código 0.
+  (`load_from_filesystem`) para `renpy.loader.load`; el test con el SDK real
+  devuelve `PHYSICAL_MARKER`. Sin embargo, **esto no significa que el `tl/`
+  físico sustituya al del `.rpa`**: el cargador de traducciones también carga
+  los `tl/` empaquetados y los `old` duplicados abortan con `already exists`.
+  Por eso la Fase 10.5 usa un idioma aislado (`spanish_lf`) cuando detecta
+  `tl/<idioma>/` dentro de un `.rpa`.
 
 ### Fixture y flujo completo
 
@@ -3414,22 +3415,26 @@ No se tocaron `injector.py` ni `archives.py`; quedan anotados como hallazgos.
 | BloomAgain 0.8 | game | directo | soportado |
 | DEEP_VAULT 69 | game | rpa_con_rpy | soportado |
 | Summertime Saga (original) | game | rpa_solo_rpyc | parcial |
-| Stormside 0.23.1.4 | game | modulos_propios_sospechosos | no soportado |
-| Norika's Case 1.1 | game | directo | soportado |
+| Stormside 0.23.1.4 | game | rpa_con_rpy | soportado estructuralmente |
+| Norika's Case 1.1 | game | solo_rpyc | parcial |
 
-En Summertime Saga el `src.rpa` de esa copia solo contiene `.rpyc`. Stormside
-tiene `game/rpatool.py` propio, lo que activa la etiqueta de código propio.
+En Summertime Saga el `src.rpa` de esa copia solo contiene `.rpyc`. Norika
+tiene un único `.rpy` trivial y 22 `.rpyc` sin hermano, por lo que el veredicto
+es `solo_rpyc`. Stormside tiene `game/rpatool.py`, una herramienta de
+empaquetado conocida: en la Fase 10.13 deja de activar la etiqueta de código
+propio (ver más abajo).
 
 ### Stormside: causa del fallo anterior
 
-Log de la GUI filtrado, sin texto del juego:
+La Fase 10.12 citó por error la causa de Summertime. La reproducción nueva de
+la Fase 10.13 falla con:
 
 ```
-ModuleNotFoundError: No module named 'saga'
+error: El SDK falló con código 1. File "game/MechanicalScripts/Phone.rpy", line 249: the box_wrap keyword argument was not given a value.
 ```
 
-El veredicto estructural de `doctor-game` es `modulos_propios_sospechosos`
-(no soportado). No se intentó arreglar.
+`game/rpatool.py` es una herramienta de empaquetado conocida y no activa por
+sí sola la etiqueta de módulos propios.
 
 ### Tests
 
@@ -3447,3 +3452,77 @@ El veredicto estructural de `doctor-game` es `modulos_propios_sospechosos`
   soporta RPA-2/3); se informa como versión conocida sin entradas.
 - `.rpi` no estándar se informa como desconocido.
 - No se validaron visualmente los juegos reales ni se modificó ninguno.
+
+## Fase 10.13 — Verificar doctor y arreglos de .rpa anidado y avisos
+
+### A. Diagnóstico
+
+**Norika's Case.** `doctor-game --json` devuelve:
+
+```
+loose: rpy=1, rpyc=23, rpyc_without_rpy=22
+archives: ninguno
+```
+
+El único `.rpy` es `game/WITHBLINK/WITHBLINK.rpy`, trivial. No es otra copia:
+la nota anterior «solo `.rpyc`» era correcta para el texto jugable, pero el
+doctor lo clasificaba como `directo` por ese archivo trivial. Corregido: con
+1 `.rpy` y `.rpyc` sin hermano el veredicto es `solo_rpyc` (parcial).
+
+**Stormside.** Proyecto temporal nuevo
+`/tmp/opencode/f1013_storm_project`, `init` (código 0) + `extract` (código 1)
+sobre el original, log `/tmp/opencode/f1013_storm_extract.log`. Causa
+filtrada:
+
+```
+error: El SDK falló con código 1. File "game/MechanicalScripts/Phone.rpy", line 249: the box_wrap keyword argument was not given a value.
+```
+
+El `saga` citado en la fase anterior era de Summertime; el fallo de Stormside
+no se reproduce con esa causa.
+
+**`game/rpatool.py`.** El doctor lo contaba como código propio y activaba
+`modulos_propios_sospechosos`. Es una herramienta de empaquetado conocida. Se
+añadió una lista cerrada (`rpatool.py`, `unrpa.py`, etc.); ahora aparece en
+`known_tools` y no activa la etiqueta por sí sola. Stormside pasa a
+`rpa_con_rpy` estructuralmente; su fallo real de `box_wrap` queda fuera del
+informe.
+
+### B. Arreglos
+
+1. `_archive_has_language` recorre `.rpa` recursivamente bajo la carpeta de
+   scripts (o bajo `game/` si existe), no solo `game/*.rpa`.
+2. `partial_extraction_warnings` usa el nombre de la carpeta de scripts
+   recibida (`data/`, `game/`, etc.) para reconocer orígenes del juego.
+3. `game_report.py`:
+   - lista de herramientas conocidas;
+   - nota «los imports dentro de `.rpyc`/`.rpa` no son visibles aquí»;
+   - heurística de `.rpy` suficientes para no llamar `directo` a un juego con
+     un `.rpy` trivial y mayoría de `.rpyc`.
+4. Fixture de Norika-like (1 `.rpy` + 2 `.rpyc`) y de `rpatool.py`.
+
+### Correcciones documentales
+
+- Se corrigió el claim de 10.2: `renpy.loader.load` devuelve el archivo físico,
+  pero el cargador de traducciones también carga `tl/` del `.rpa`; por eso el
+  `tl/` físico no sustituye las traducciones empaquetadas. La solución real es
+  el idioma aislado de 10.5.
+- `README.md` y `tests/test_docs.py` ya no dicen que los `.rpa` no están
+  soportados: RPA-2/3 con `.rpy` se extraen; `.rpyc` no se descompila.
+- `README` y la tabla de 10.12 se actualizan con los veredictos corregidos.
+
+### Tests
+
+- `.rpa` anidado: `_archive_has_language` devuelve `True`.
+- Carpeta `data/`: sin falso positivo con origen `data/...`; el aviso sigue
+  apareciendo con origen `renpy/common/...`.
+- Norika-like: 1 `.rpy` trivial + `.rpyc` → `solo_rpyc`.
+- `rpatool.py` conocido → no activa `modulos_propios_sospechosos`.
+- `pytest -q -ra`: **368 passed, 3 skipped**.
+- `shellcheck -x scripts/*.sh scripts/lib/*.sh`: sin avisos.
+
+### No probado
+
+- Extracción de Stormside con un SDK distinto; el fallo `box_wrap` es del
+  juego/SDK actual.
+- Validación visual de los juegos reales; no se modificó ninguno.

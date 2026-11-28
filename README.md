@@ -8,22 +8,22 @@ modificar el núcleo.
 
 ## Alcance de esta versión
 
-LinguaForge MVP funciona con juegos Ren'Py que tengan archivos .rpy en claro. Los juegos compilados (.rpyc o .rpa) no están soportados en esta versión: el comando `translate` del SDK de Ren'Py solo lee scripts .rpy y no procesa .rpyc ni el contenido de .rpa.
+LinguaForge MVP funciona con juegos Ren'Py que tengan archivos `.rpy` en claro y con archivos `.rpa` RPA-2/3 que contengan `.rpy`. Los `.rpa` se desempaquetan e inyectan; los `.rpyc` no se descompilan, por lo que un juego solo-`.rpyc` queda en extracción parcial.
 
 ### Juegos probados
 
 | juego | formato | resultado | estado |
 |---|---|---|---|
 | Fixture propio (`tests/fixtures/renpy_sample_game`) | `.rpy` en claro | flujo completo `extract → translate → inject → lint` con SDK real | compatible |
-| DEEP_VAULT 0.7.7 | `.rpa` | extracción parcial: 12 cadenas del motor | no compatible |
-| Summertime Saga 21.0.0-wip.8194 | `.rpa` | el SDK falla al cargar: `No module named 'saga'` | no compatible |
-| Norika's Case 1.1 | `.rpyc` | extracción parcial: 316 cadenas del motor | no compatible |
+| DEEP_VAULT 0.7.7 | `.rpa` | extract, translate e inject reales en Fase 10.5 | compatible |
+| Summertime Saga 21.0.0-wip.8194 | `.rpa` solo `.rpyc` | `doctor-game`: `rpa_solo_rpyc` | parcial |
+| Stormside 0.23.1.4 | `.rpa` con `.rpy` | el SDK falla al cargar: `box_wrap` sin valor | no compatible |
+| Norika's Case 1.1 | `.rpyc` | extracción parcial: 316 cadenas del motor | parcial |
 
 La validación con texto real cubre el parser, los placeholders y Argos: sobre
 `tl/english` de Norika's Case se procesaron 14 828 unidades con 0 fallos de
 round-trip y 0 ERROR en una muestra de 600. El flujo completo
-`extract → translate → inject` con un juego real comercial no se ha probado
-porque ninguno de los tres juegos comerciales es compatible.
+`extract → translate → inject` se probó con DEEP_VAULT en la Fase 10.5.
 
 ## Qué es y qué no es
 
@@ -37,8 +37,9 @@ porque ninguno de los tres juegos comerciales es compatible.
 - proveedores offline y opcionales de red, con `--offline` para bloquear los
   segundos.
 
-**No es** una GUI, un desempaquetador de `.rpa`, un descompilador de `.rpyc`,
-un traductor universal ni un servicio en la nube. En este MVP solo hay un
+**No es** un descompilador de `.rpyc`, un desempaquetador general de
+cualquier formato ni un traductor universal. Los `.rpa` RPA-2/3 con `.rpy`
+sí se extraen; los `.rpyc` no se descompilan. En este MVP solo hay un
 motor (Ren'Py), un par principal en→es y ningún proveedor cloud real
 integrado. El alcance probado es Arch Linux.
 
@@ -264,7 +265,7 @@ extractor e injector, pero la interfaz y el registro son los mismos.
 - El alcance probado es Arch Linux.
 - El juego de prueba real usa motor 8.5.2 y el SDK probado es 8.4.1; se emite
   un aviso si el SDK es más antiguo que el motor.
-- Los `.rpa` no se desempaquetan y los `.rpyc` no se descompilan; el SDK no genera diálogo desde ellos (ver «Alcance de esta versión»).
+- Los `.rpa` RPA-2/3 con `.rpy` se desempaquetan; los `.rpyc` no se descompilan y un juego solo-`.rpyc` produce extracción parcial.
 - Verifica que la fuente del juego incluya `ñ, á, é, í, ó, ú, ¿, ¡`.
 - El glosario no flexiona género/número en español; revisa esos casos a mano.
 - Ollama, Apertium y LibreTranslate no se probaron contra modelos/binarios/

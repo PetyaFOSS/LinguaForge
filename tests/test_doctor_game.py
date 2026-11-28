@@ -115,8 +115,11 @@ def test_data_folder_instead_of_game(tmp_path: Path) -> None:
     units = [
         TranslationUnit(id="u1", source="texto", origin="data/script.rpy")
     ]
-    warnings = partial_extraction_warnings(units, data)
-    assert warnings
+    assert partial_extraction_warnings(units, data) == []
+    common_units = [
+        TranslationUnit(id="u2", source="texto", origin="renpy/common/00keymap.rpy")
+    ]
+    assert partial_extraction_warnings(common_units, data)
 
 
 def test_nested_rpa_and_archive_language_diagnostic(tmp_path: Path) -> None:
@@ -127,8 +130,8 @@ def test_nested_rpa_and_archive_language_diagnostic(tmp_path: Path) -> None:
     )
     report = build_report(tmp_path)
     assert report["archives"][0]["path"] == "game/sub/archive.rpa"
-    # Hallazgo: _archive_has_language solo mira game/*.rpa de primer nivel.
-    assert _archive_has_language(tmp_path, "spanish") is False
+    # Corregido: también busca .rpa anidados bajo la carpeta de scripts.
+    assert _archive_has_language(tmp_path, "spanish") is True
 
 
 def test_json_is_deterministic_and_read_only(tmp_path: Path, capsys) -> None:
@@ -150,3 +153,32 @@ def test_json_is_deterministic_and_read_only(tmp_path: Path, capsys) -> None:
 def test_invalid_path_returns_2(tmp_path: Path, capsys) -> None:
     assert main(["doctor-game", str(tmp_path / "no-existe")]) == 2
     assert "no existe" in capsys.readouterr().err
+
+
+def test_one_trivial_rpy_with_compiled_scripts_is_solo_rpyc(
+    tmp_path: Path,
+) -> None:
+    game = tmp_path / "game"
+    (game / "WITHBLINK").mkdir(parents=True)
+    (game / "WITHBLINK" / "WITHBLINK.rpy").write_text(
+        "# trivial\n", encoding="utf-8"
+    )
+    for name in ("script.rpyc", "options.rpyc"):
+        (game / name).write_bytes(b"x")
+    report = build_report(tmp_path)
+    assert report["verdict"]["label"] == "solo_rpyc"
+    assert report["verdict"]["support"] == "parcial"
+
+
+def test_known_tool_does_not_activate_own_module_label(
+    tmp_path: Path,
+) -> None:
+    game = tmp_path / "game"
+    game.mkdir()
+    (game / "script.rpy").write_text("label start:\n    return\n", encoding="utf-8")
+    (game / "rpatool.py").write_text("import sys\n", encoding="utf-8")
+    report = build_report(tmp_path)
+    assert report["verdict"]["label"] == "directo"
+    assert report["suspicious"]["known_tools"] == ["game/rpatool.py"]
+    assert report["suspicious"]["suspicious"] is False
+    assert "no son visibles" in report["suspicious"]["imports_note"]

@@ -75,11 +75,13 @@ def partial_extraction_warnings(
     if not find_archives(game_dir) and not find_compiled_scripts(game_dir):
         return []
 
+    script_name = Path(game_dir).name
+    prefix = f"{script_name}/"
     origins = [
         (unit.origin or "").replace("\\", "/")
         for unit in units
     ]
-    has_game_origin = any(origin.startswith("game/") for origin in origins)
+    has_game_origin = any(origin.startswith(prefix) for origin in origins)
     if has_game_origin:
         return []
     return [PARTIAL_EXTRACTION_WARNING]

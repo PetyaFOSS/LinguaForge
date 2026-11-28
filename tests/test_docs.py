@@ -11,10 +11,10 @@ README = ROOT / "README.md"
 CREDITS = ROOT / "CREDITS.md"
 
 DECLARATION = (
-    "LinguaForge MVP funciona con juegos Ren'Py que tengan archivos .rpy en "
-    "claro. Los juegos compilados (.rpyc o .rpa) no están soportados en esta "
-    "versión: el comando `translate` del SDK de Ren'Py solo lee scripts .rpy "
-    "y no procesa .rpyc ni el contenido de .rpa."
+    "LinguaForge MVP funciona con juegos Ren'Py que tengan archivos `.rpy` en "
+    "claro y con archivos `.rpa` RPA-2/3 que contengan `.rpy`. Los `.rpa` se "
+    "desempaquetan e inyectan; los `.rpyc` no se descompilan, por lo que un "
+    "juego solo-`.rpyc` queda en extracción parcial."
 )
 
 
@@ -58,6 +58,7 @@ def test_help_lists_flow_commands() -> None:
         "tm",
         "models",
         "doctor",
+        "doctor-game",
     ):
         assert command in completed.stdout
 
@@ -79,7 +80,7 @@ def test_no_personal_paths_or_sentinels() -> None:
         assert "AUDIT_SENTINEL" not in text
 
 
-def test_readme_declares_compiled_games_unsupported() -> None:
+def test_readme_declares_rpa_support() -> None:
     text = README.read_text(encoding="utf-8")
     normalized = " ".join(text.split())
     assert " ".join(DECLARATION.split()) in normalized

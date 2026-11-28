@@ -21,6 +21,14 @@ from linguaforge.plugins.renpy.sdk import (
 )
 
 SCHEMA = 1
+IMPORTS_NOTE = "los imports dentro de .rpyc/.rpa no son visibles aquí"
+_KNOWN_TOOLS = {
+    "rpatool.py",
+    "rpatool",
+    "unrpa.py",
+    "unrpa",
+    "rpa_extract.py",
+}
 _SCRIPT_SUFFIXES = (".rpy", ".rpyc", ".rpym", ".rpymc", ".py")
 _RENPY_MODULES = {
     "renpy",
@@ -292,13 +300,25 @@ def _suspicious(script_root: Path, root: Path, texts: list[str]) -> dict[str, An
         if path.suffix.lower() == ".py" and not path.name.lower().endswith("_ren.py"):
             py_files.append(_relative(path, root))
     imports = _scan_imports(texts)
+    known_tools = sorted(
+        path for path in py_files if Path(path).name in _KNOWN_TOOLS
+    )
+    unknown_py = sorted(
+        path for path in py_files if Path(path).name not in _KNOWN_TOOLS
+    )
     return {
         "py_files": sorted(py_files),
+        "known_tools": known_tools,
+        "unknown_py": unknown_py,
         "python_packages": python_packages,
         "init_outside_renpy": sorted(init_dirs),
         "imports": imports,
+        "imports_note": IMPORTS_NOTE,
         "suspicious": bool(
-            py_files or python_packages or init_dirs or imports["unknown"]
+            unknown_py
+            or python_packages
+            or init_dirs
+            or imports["unknown"]
         ),
     }
 
@@ -377,14 +397,21 @@ def _verdict(
                 "hay código Python propio o imports desconocidos",
             )
         )
-    if loose["rpyc"] and not loose["rpy"]:
-        labels.append(("solo_rpyc", "solo hay scripts compilados sueltos"))
+    if loose["rpyc_without_rpy"] and loose["rpy"] < 2:
+        labels.append(
+            (
+                "solo_rpyc",
+                "predominan scripts compilados sueltos sin .rpy equivalente",
+            )
+        )
     if rpa_rpyc and not rpa_rpy:
         labels.append(("rpa_solo_rpyc", "el .rpa solo contiene .rpyc"))
     if rpa_rpy:
         labels.append(("rpa_con_rpy", "el .rpa contiene .rpy"))
-    if loose["rpy"]:
-        labels.append(("directo", "hay .rpy sueltos"))
+    if loose["rpy"] and (
+        loose["rpy"] >= 2 or not loose["rpyc_without_rpy"]
+    ):
+        labels.append(("directo", "hay .rpy sueltos suficientes"))
     if not labels:
         labels.append(("desconocido", "no se encontraron scripts reconocibles"))
     primary = labels[0][0]
@@ -393,10 +420,6 @@ def _verdict(
             if candidate == "modulos_propios_sospechosos":
                 primary = candidate
                 break
-    if primary in {"rpa_solo_rpyc", "solo_rpyc"} and "directo" in {
-        label for label, _ in labels
-    }:
-        primary = "directo"
     reason = next(reason for label, reason in labels if label == primary)
     return {
         "label": primary,
@@ -597,6 +620,8 @@ def render_text(report: dict[str, Any]) -> str:
             f"Código propio: .py={len(report['suspicious']['py_files'])}"
             f" python-packages={report['suspicious']['python_packages']}"
             f" __init__ fuera de renpy={len(report['suspicious']['init_outside_renpy'])}",
+            f"Herramientas conocidas: {report['suspicious']['known_tools'] or 'ninguna'}",
+            f"Nota: {report['suspicious']['imports_note']}",
             f"Imports desconocidos: {report['suspicious']['imports']['unknown'] or 'ninguno'}",
             f"config.force_archives: {report['config']['force_archives']}",
             f"Idioma por defecto: {report['config']['default_language'] or 'no consta'}",

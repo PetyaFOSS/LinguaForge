@@ -139,7 +139,14 @@ def _quote_target(target: str, unit_id: str) -> str:
 def _archive_has_language(game_root: Path, language: str) -> bool:
     """Indica si algún .rpa del juego ya trae traducciones para `language`."""
     prefix = f"tl/{language}/"
-    for archive in sorted((game_root / "game").glob("*.rpa")):
+    script_dir = (
+        game_root / "game"
+        if (game_root / "game").is_dir()
+        else game_root
+    )
+    for archive in sorted(script_dir.rglob("*.rpa")):
+        if not archive.is_file():
+            continue
         try:
             index = read_index(archive)
         except RpaError as exc:
