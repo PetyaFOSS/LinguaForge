@@ -182,3 +182,52 @@ def test_known_tool_does_not_activate_own_module_label(
     assert report["suspicious"]["known_tools"] == ["game/rpatool.py"]
     assert report["suspicious"]["suspicious"] is False
     assert "no son visibles" in report["suspicious"]["imports_note"]
+
+
+def test_font_coverage_reports_missing_spanish(tmp_path: Path) -> None:
+    from test_fonts import SPANISH_CHARS, _cmap_format_4, _cmap_format_12
+
+    game = tmp_path / "game"
+    game.mkdir()
+    (game / "script.rpy").write_text("label start:\n    return\n", encoding="utf-8")
+    (game / "ok.ttf").write_bytes(_cmap_format_4(SPANISH_CHARS))
+    (game / "bad.ttf").write_bytes(
+        _cmap_format_4(SPANISH_CHARS.replace("ñ", "").replace("¿", ""))
+    )
+    build_rpa(
+        game / "fonts.rpa",
+        {
+            "font/packed.ttf": _cmap_format_12(
+                SPANISH_CHARS.replace("ü", "")
+            )
+        },
+    )
+
+    report = build_report(tmp_path)
+    assert report["fonts"] == {"ttf": 3, "otf": 0, "ttc": 0}
+    coverage = report["font_coverage"]
+    assert coverage["checked"] == 3
+    assert coverage["ok"] == 1
+    by_name = {item["name"]: item for item in coverage["missing"]}
+    assert by_name["bad.ttf"]["missing"] == "ñ¿"
+    assert by_name["packed.ttf"]["missing"] == "ü"
+    assert by_name["packed.ttf"]["location"].startswith("game/fonts.rpa::")
+    assert coverage["unavailable"] == []
+    from linguaforge.plugins.renpy.game_report import render_text
+
+    rendered = render_text(report)
+    assert "Fuentes que no cubren el español: 2 de 3" in rendered
+    assert "| bad.ttf |" in rendered
+
+
+def test_font_coverage_marks_unreadable_fonts(tmp_path: Path) -> None:
+    game = tmp_path / "game"
+    game.mkdir()
+    (game / "script.rpy").write_text("label start:\n    return\n", encoding="utf-8")
+    (game / "broken.ttf").write_bytes(b"not a font")
+    report = build_report(tmp_path)
+    assert report["font_coverage"]["missing"] == []
+    assert report["font_coverage"]["unavailable"][0]["name"] == "broken.ttf"
+    from linguaforge.plugins.renpy.game_report import render_text
+
+    assert "Fuentes no legibles: broken.ttf" in render_text(report)

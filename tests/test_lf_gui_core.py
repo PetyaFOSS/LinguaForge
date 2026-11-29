@@ -313,3 +313,53 @@ def test_gui_reports_sdk_module_error_from_stdout(tmp_path: Path) -> None:
     assert "No module named 'saga'" in log_text
     assert "Full traceback" not in log_text
     assert "The vault door hums" not in log_text
+
+
+def test_tolerant_imports_env_and_detection(tmp_path: Path) -> None:
+    pair = core.Pair("en", "es", "spanish", "Inglés a Español")
+    base = {"LF_TOLERANT_IMPORTS": "old"}
+    off = core.build_env(
+        base,
+        game=tmp_path / "juego",
+        sdk=tmp_path / "sdk",
+        engine="argos",
+        pair=pair,
+    )
+    assert "LF_TOLERANT_IMPORTS" not in off
+    on = core.build_env(
+        base,
+        game=tmp_path / "juego",
+        sdk=tmp_path / "sdk",
+        engine="argos",
+        pair=pair,
+        tolerant=True,
+    )
+    assert on["LF_TOLERANT_IMPORTS"] == "1"
+    assert base["LF_TOLERANT_IMPORTS"] == "old"
+    assert core.tolerant_applicable(
+        "El SDK no pudo cargar este juego: usa módulos propios (saga)."
+    )
+    assert core.tolerant_applicable(
+        "No se pudo extraer",
+        ["ModuleNotFoundError: No module named 'saga'"],
+    )
+    assert not core.tolerant_applicable("Espacio insuficiente")
+    reason = "usa módulos propios (saga)"
+    assert core.should_offer_tolerant(9, False, reason)
+    assert not core.should_offer_tolerant(9, True, reason)
+    assert not core.should_offer_tolerant(8, False, reason)
+    assert not core.should_offer_tolerant(9, False, "Espacio insuficiente")
+    assert core.parse_tolerant_modules(
+        "aviso: tolerant: módulos de relleno instalados: saga, saga.pref"
+    ) == ["saga", "saga.pref"]
+    assert core.parse_tolerant_modules(
+        "aviso: import ausente tolerado: saga"
+    ) == ["saga"]
+    assert core.parse_tolerant_modules("aviso: otra cosa") == []
+
+
+def test_shell_passes_tolerant_flag(tmp_path: Path) -> None:
+    text = GUI.read_text(encoding="utf-8")
+    assert "--tolerant-imports" in text
+    assert "LF_TOLERANT_IMPORTS" in text
+    assert "Extracción tolerante: puede ser parcial" in text

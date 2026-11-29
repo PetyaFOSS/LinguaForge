@@ -33,8 +33,10 @@ from lf_gui_core import (  # noqa: E402
     load_pairs,
     parse_eta_seconds,
     parse_event,
+    parse_tolerant_modules,
     read_conf,
     sdk_failure_message,
+    should_offer_tolerant,
     size_for,
     write_conf,
 )
@@ -88,6 +90,9 @@ class LinguaForgeApp:
         self.result: dict[str, str] = {}
         self.last_error = None
         self.last_log = ""
+        self.tolerant_run = False
+        self.tolerant_attempted = False
+        self.tolerant_modules: list[str] = []
         self.details_lines: list[str] = []
         self.eta = EtaTracker()
         self.tooltip: tk.Toplevel | None = None
@@ -581,7 +586,12 @@ class LinguaForgeApp:
             self.details_text.see("end")
             self.details_text.configure(state="disabled")
 
-    def start_flow(self, force_reset: bool = False) -> None:
+    def start_flow(
+        self,
+        force_reset: bool = False,
+        tolerant: bool = False,
+        skip_confirm: bool = False,
+    ) -> None:
         if self.running or not self._all_valid():
             return
         game = self.game_var.get().strip()
@@ -591,7 +601,10 @@ class LinguaForgeApp:
         if pair is None or engine is None:
             return
         copy, project = default_paths(game)
-        if not force_reset:
+        self.tolerant_run = tolerant
+        self.tolerant_attempted = tolerant
+        self.tolerant_modules = []
+        if not skip_confirm and not force_reset:
             size = size_for(game)
             if not messagebox.askyesno(
                 "Confirmar traducción",
@@ -607,7 +620,11 @@ class LinguaForgeApp:
         self._clear_details()
         self.eta = EtaTracker()
         self.progress.configure(value=0)
-        self.stage_var.set("Preparando…")
+        self.stage_var.set(
+            "Extracción tolerante: puede ser parcial"
+            if tolerant
+            else "Preparando…"
+        )
         self.eta_var.set("--:--")
         self._lock_fields(True)
         self._show_status()
@@ -621,6 +638,7 @@ class LinguaForgeApp:
             copy=copy,
             force_reset=force_reset,
             game_engine=self.game_engine_var.get(),
+            tolerant=tolerant,
         )
         self.runner = HeadlessRunner(GUI_SCRIPT, env)
         try:
@@ -649,6 +667,7 @@ class LinguaForgeApp:
         if not line:
             return
         self._append_details(line)
+        self._note_tolerant_modules(line)
         event = parse_event(line)
         if event.kind == "progress":
             if event.pct is not None:
@@ -667,6 +686,11 @@ class LinguaForgeApp:
             self.stage_var.set(event.message)
         elif event.kind == "log":
             self.last_log = event.log
+
+    def _note_tolerant_modules(self, line: str) -> None:
+        for name in parse_tolerant_modules(line):
+            if name not in self.tolerant_modules:
+                self.tolerant_modules.append(name)
 
     def cancel_flow(self) -> None:
         if not self.running or self.runner is None:
@@ -701,7 +725,13 @@ class LinguaForgeApp:
             if line not in self.details_lines:
                 self._append_details(line)
 
-    def _error_dialog(self, code: int, reason: str, lines: list[str]) -> None:
+    def _error_dialog(
+        self,
+        code: int,
+        reason: str,
+        lines: list[str],
+        allow_tolerant: bool = False,
+    ) -> None:
         top = tk.Toplevel(self.root)
         title = (
             "Juego no compatible"
@@ -753,6 +783,16 @@ class LinguaForgeApp:
         buttons = ttk.Frame(top, padding=(self.pad, 0, self.pad, self.pad))
         buttons.pack(fill="x")
         ttk.Button(buttons, text="Cerrar", command=top.destroy).pack(anchor="e")
+        if allow_tolerant:
+            def retry() -> None:
+                top.destroy()
+                self.start_flow(tolerant=True, skip_confirm=True)
+
+            ttk.Button(
+                buttons,
+                text="Reintentar con extracción tolerante",
+                command=retry,
+            ).pack(side="left")
         top.wait_window()
 
     def _finish(self, code: int) -> None:
@@ -803,7 +843,17 @@ class LinguaForgeApp:
                 if code == 10
                 else f"Error {code}."
             )
-            self._error_dialog(code, reason, lines)
+            allow_tolerant = should_offer_tolerant(
+                code, self.tolerant_attempted, reason, lines
+            )
+            if allow_tolerant:
+                self.stage_var.set(
+                    "Juego no compatible; puedes reintentar con "
+                    "extracción tolerante."
+                )
+            self._error_dialog(
+                code, reason, lines, allow_tolerant=allow_tolerant
+            )
 
     def _show_success(self) -> None:
         copy = self.result.get("copy", "")
@@ -816,6 +866,21 @@ class LinguaForgeApp:
         ttk.Label(frame, text="La copia jugable está lista.").pack(anchor="w")
         ttk.Label(frame, text=f"Copia: {copy}", wraplength=self.base_font.measure("M" * 70)).pack(anchor="w", pady=(self.pad, 0))
         ttk.Label(frame, text=f"Lanzador: {wrapper}", wraplength=self.base_font.measure("M" * 70)).pack(anchor="w")
+        if self.tolerant_run:
+            note = "Extracción tolerante: puede ser parcial."
+            if self.tolerant_modules:
+                note += (
+                    " Módulos sustituidos: "
+                    + ", ".join(self.tolerant_modules)
+                )
+            else:
+                note += " No se sustituyó ningún módulo."
+            ttk.Label(
+                frame,
+                text=note,
+                wraplength=self.base_font.measure("M" * 70),
+                justify="left",
+            ).pack(anchor="w", pady=(self.pad, 0))
         buttons = ttk.Frame(frame)
         buttons.pack(anchor="e", pady=(self.pad, 0))
         ttk.Button(

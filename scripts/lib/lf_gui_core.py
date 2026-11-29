@@ -211,6 +211,7 @@ def build_env(
     copy: str | Path | None = None,
     force_reset: bool = False,
     game_engine: bool = False,
+    tolerant: bool = False,
     cli: str | Path | None = None,
 ) -> dict[str, str]:
     """Entorno del subproceso; no modifica el entorno del proceso actual."""
@@ -233,7 +234,48 @@ def build_env(
         env["LF_GAME_ENGINE"] = "1"
     else:
         env.pop("LF_GAME_ENGINE", None)
+    if tolerant:
+        env["LF_TOLERANT_IMPORTS"] = "1"
+    else:
+        env.pop("LF_TOLERANT_IMPORTS", None)
     return env
+
+
+def tolerant_applicable(reason: str, lines: object = ()) -> bool:
+    """True si el fallo parece de módulos propios y la tolerante puede ayudar."""
+    parts = [reason or ""]
+    if isinstance(lines, (list, tuple)):
+        parts.extend(str(line) for line in lines)
+    text = "\n".join(parts).lower()
+    return "módulos propios" in text or "no module named" in text
+
+
+def should_offer_tolerant(
+    code: int, attempted: bool, reason: str, lines: object = ()
+) -> bool:
+    """Solo tras código 9, con módulos propios y sin haberlo intentado ya."""
+    return code == 9 and not attempted and tolerant_applicable(reason, lines)
+
+
+_TOLERANT_MARKERS = (
+    "módulos de relleno instalados:",
+    "módulos sustituidos:",
+    "import ausente tolerado:",
+)
+
+
+def parse_tolerant_modules(line: str) -> list[str]:
+    """Nombres de módulos anunciados por el extractor tolerante."""
+    modules: list[str] = []
+    for marker in _TOLERANT_MARKERS:
+        if marker not in line:
+            continue
+        tail = line.split(marker, 1)[1]
+        for module in tail.split(","):
+            name = module.strip()
+            if name and name not in modules:
+                modules.append(name)
+    return modules
 
 
 def install_command(script_dir: str | Path, engine_id: str) -> list[str] | None:

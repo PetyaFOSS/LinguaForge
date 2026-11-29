@@ -482,6 +482,7 @@ def fake_cli_flow(tmp_path: Path, mode: str = "ok") -> tuple[Path, dict[str, str
         "shift || true\n"
         'if [ "$cmd" = "--verbose" ]; then cmd="$1"; shift || true; fi\n'
         'printf \'%s\\n\' "$cmd" >> "$FAKE_CALLS"\n'
+        'if [ -n "${FAKE_ARGS:-}" ]; then printf \'%s\\n\' "$*" >> "$FAKE_ARGS"; fi\n'
         'proj=""\n'
         "while [ $# -gt 0 ]; do\n"
         "  case \"$1\" in\n"
@@ -850,3 +851,21 @@ def test_space_available_completes_flow(tmp_path: Path) -> None:
     assert (tmp_path / "copy" / "game").is_dir()
     stages = calls.read_text(encoding="utf-8").split()
     assert "inject" in stages
+
+
+def test_headless_tolerant_flag_reaches_extract(tmp_path: Path) -> None:
+    _cli, env, _calls, _tee = fake_cli_flow(tmp_path)
+    args = tmp_path / "args.log"
+    env["LF_TOLERANT_IMPORTS"] = "1"
+    env["FAKE_ARGS"] = str(args)
+    completed = subprocess.run(
+        [str(GUI), "--headless"],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "Extracción tolerante: puede ser parcial" in completed.stdout
+    assert "--tolerant-imports" in args.read_text(encoding="utf-8")

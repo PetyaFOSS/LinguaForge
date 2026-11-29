@@ -1202,12 +1202,17 @@ main() {
     run_stage 10 "Etapa 1 de 5: iniciando proyecto" "$CLI" init "$GAME" --project "$PROJECT"
     local extract_rc=0
     local extract_cmd=(extract --project "$PROJECT")
+    local extract_label="Etapa 2 de 5: extrayendo"
     if [[ "${LF_GAME_ENGINE:-0}" == "1" ]]; then
       extract_cmd+=(--game-engine)
     else
       extract_cmd+=(--sdk "$SDK")
     fi
-    run_monitored 15 "Etapa 2 de 5: extrayendo" \
+    if [[ "${LF_TOLERANT_IMPORTS:-0}" == "1" ]]; then
+      extract_cmd+=(--tolerant-imports)
+      extract_label="Etapa 2 de 5: extrayendo - Extracción tolerante: puede ser parcial"
+    fi
+    run_monitored 15 "$extract_label" \
       "$CLI" "${extract_cmd[@]}" \
       || extract_rc=$?
     if ((extract_rc != 0)); then

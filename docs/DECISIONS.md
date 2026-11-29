@@ -55,6 +55,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 12.1 — Validar traducción de juegos solo .rpyc y menús](#fase-121--validar-traducción-de-juegos-solo-rpyc-y-menús)
 - [Fase 13.0 — Diagnóstico de estrategias de extracción](#fase-130--diagnóstico-de-estrategias-de-extracción)
 - [Fase 13.1 — DDLC, copia ligera y cadena de estrategias](#fase-131--ddlc-copia-ligera-y-cadena-de-estrategias)
+- [Fase 13.2 — Extracción tolerante en la ventana, DDLC completo y glifos](#fase-132--extracción-tolerante-en-la-ventana-ddlc-completo-y-glifos)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -4156,3 +4157,148 @@ volcado ya se había producido. La extracción tolerante real devolvió
 - Lint con todos los assets; la copia mínima de Summertime falla por
   `changelog.txt`/art aunque el AST se genera.
 - Abrir los juegos en pantalla.
+
+## Fase 13.2 — Extracción tolerante en la ventana, DDLC completo y glifos
+
+### A. Diagnóstico
+
+#### A.1 DDLC completo
+
+Proyecto temporal con el juego original en solo lectura (270 MB):
+
+```
+unidades: 11163 (10821 diálogos + 342 strings)
+traducción OPUS-MT base: 11163 con target, 0 pendientes
+tiempo: 133,5 s; RSS máximo del proceso: 442,2 MB
+inyección en copia ligera: 3 archivos generados
+```
+
+Comprobación con el motor propio 6.99.12 y `spanish` activo sobre los
+**10.821** diálogos:
+
+```
+total: 10821
+resuelven a texto distinto: 10013 (92,5 %)
+quedan igual que el original: 808 (7,5 %)
+sin texto / errores: 0 / 0
+```
+
+Causa de las 808: la salida de OPUS-MT era idéntica al original. Por forma:
+
+```
+solo puntuación: 218
+una sola palabra: 576
+varias palabras: 14
+longitud <= 5 caracteres: 473
+```
+
+También quedaron idénticos 48 strings (no forman parte del diálogo). No hay
+unidades pendientes, targets vacíos, placeholders perdidos ni caracteres
+sobrantes (`[]{}%`): 0 en cada caso. No se corrigió código de traducción porque
+no hay un defecto acotado que arreglar; es comportamiento del proveedor.
+
+El `lint` completo de esa copia termina después con
+`AttributeError: 'module' object has no attribute 'pure'` en
+`renpy/common/00definitions.rpy` del motor 6.99.12. La comprobación se ejecuta
+en `init 999` antes de ese fallo; el fallo es del lint del motor antiguo, no de
+la inyección.
+
+#### A.2 Glifos
+
+Herramienta: `fc-query` (fontconfig, ya instalada) para el inventario inicial y
+un lector propio de la tabla `cmap` para el informe. No se añadió ninguna
+dependencia. Caracteres comprobados:
+`á é í ó ú ü ñ ¿ ¡ Á É Í Ó Ú Ü Ñ`.
+
+Inventario (fuentes sueltas y dentro de `.rpa`):
+
+| Juego | Fuentes | No cubren español |
+| --- | --- | --- |
+| DDLC | 12 (11 ttf, 1 otf) | `F25_Bank_Printer.ttf` (¡), `y3.ttf` (todos) |
+| BloomAgain | 60 | `LINESeedSans_Rg.ttf`, `NotoSansMyanmar-*.ttf` (9), `NotoColorEmoji-Regular.ttf`, `Symbola*.ttf` (mayúsculas acentuadas), `handwritting.ttf`, `poetry.ttf` |
+| DEEP_VAULT | 6 | `IrinaC_Regular.otf` (¿ ¡) |
+| Stormside | 14 | `TeleSys.ttf` (todos salvo ¿ ¡), `NotoEmoji-Regular.ttf`, `SunnyRegular-K7jmW.ttf` |
+| Norika's Case | 10 | `18068.ttf` (ñ ¿ ¡ Ñ), `Zametka_Parletter.otf` (todos) |
+| Summertime Saga | 4 | `sourcehansans-mvps.otf` (todos) |
+
+Uso en el guion (solo nombres de fuente):
+
+- DDLC: `y3.ttf` y `F25_Bank_Printer.ttf` aparecen como `gui.font`/`gui.fonth`;
+  afectarían a texto de interfaz que use esos estilos.
+- BloomAgain: `LINESeedSans_Rg.ttf`, `NotoSansMyanmar-Regular.ttf`, `Symbola.ttf`
+  y `handwritting.ttf` están referenciadas en el AST; `handwritting.ttf` también
+  en etiquetas `{font=...}`.
+- Stormside: `TeleSys.ttf` en definiciones de estilo; `NotoEmoji-Regular.ttf` en
+  etiquetas `{font=...}` (contexto de emoji).
+- Norika's Case: `Zametka_Parletter.otf` aparece 90 veces como `font`/`fontr`.
+- DEEP_VAULT: las fuentes referenciadas (`DINCondensed-Light.ttf`, `coll_f.ttf`)
+  cubren todo; `IrinaC_Regular.otf` no está referenciada.
+- Summertime: las fuentes referenciadas cubren todo; `sourcehansans-mvps.otf`
+  no está referenciada.
+
+Aviso: varias de las que faltan son fuentes de reserva para otros alfabetos o
+emoji; el informe las lista igualmente para que la decisión sea explícita.
+
+#### A.3 Summertime
+
+`doctor-game` no da una estimación numérica de unidades: solo cuenta `.rpyc`
+(362 en `game/src.rpa`) y emite `rpa_solo_rpyc (parcial)`. La extracción
+tolerante real da **37.842** unidades (37.164 diálogos + 678 strings; 362
+captions de menú). En el diagnóstico AST eran 37.260 `Say` (37.253 con ID) y
+255 menús. La cifra es coherente: ~104,5 unidades por `.rpyc`, y la diferencia
+sale de deduplicar IDs y sumar strings/menús. Tiempo de extracción: 7,1 s;
+RSS máximo 180,7 MB.
+
+#### A.4 Ventana ante el código 9
+
+Antes de esta fase, el diálogo de error de código 9 solo mostraba el motivo y
+un botón «Cerrar»; no ofrecía `--tolerant-imports`. Tampoco se propagaba el
+modo tolerante por el flujo headless.
+
+### B. Implementación
+
+1. **Ventana**: `lf_gui_core.build_env` propaga `LF_TOLERANT_IMPORTS`;
+   `linguaforge_gui.sh` añade `--tolerant-imports` y anuncia
+   «Extracción tolerante: puede ser parcial». En código 9, si el motivo
+   contiene «módulos propios» o «No module named» y no se intentó ya, el
+   diálogo ofrece «Reintentar con extracción tolerante». Nunca es automático y
+   no se ofrece por segunda vez. El resumen final lista los módulos
+   sustituidos.
+2. **Glifos**: `doctor-game` incluye «Fuentes que no cubren el español» con
+   nombre, ubicación y caracteres que faltan. Cubre fuentes sueltas y dentro de
+   `.rpa`, TTF/OTF/TTC, formatos `cmap` 0, 4, 6 y 12. Si una fuente no se puede
+   leer, se marca como no legible y el informe sigue. No se modifica ninguna
+   fuente.
+3. **DDLC**: no se cambió la traducción; las 808 coincidencias son salida
+   idéntica de OPUS-MT y no hay pendientes ni marcadores alterados.
+4. **Sin cambios** en el comportamiento de BloomAgain, DEEP_VAULT, Stormside ni
+   Norika's Case; sus pruebas específicas siguen igual.
+
+### Tabla de soporte
+
+| Juego | Estrategia | Soporte |
+| --- | --- | --- |
+| BloomAgain | SDK recomendado | soportado |
+| DEEP_VAULT | SDK recomendado | soportado |
+| Stormside | motor del juego (`--game-engine` / cadena) | soportado; 40 780 unidades |
+| Norika's Case | SDK + AST `.rpyc` | diálogo + menús; pantallas pendientes |
+| DDLC | SDK + copia con `python-packages` + `Translate` | **extracción completa**; 10 821/10 821 IDs con texto, 10 013 distintos |
+| Summertime Saga | `--tolerant-imports` (ventana o CLI) | **parcial**: 37 842 unidades; runtime no validado |
+
+### Tests
+
+- Cobertura de fuentes: `cmap` 4 y 12, TTC, fuente ilegible, fuentes en `.rpa`.
+- Informe `doctor-game` con fuentes que faltan y sección renderizada.
+- `LF_TOLERANT_IMPORTS` en el entorno y `--tolerant-imports` en el flujo
+  headless.
+- Detección de «módulos propios»/`No module named` para ofrecer el reintento.
+- `pytest -q -ra`: **399 passed, 3 skipped**.
+- `shellcheck -x scripts/*.sh scripts/lib/*.sh`: sin avisos.
+
+### No probado
+
+- Pulsar el botón de reintento en una pantalla real (no hay `xvfb-run`); la
+  lógica y el flujo headless sí están cubiertos.
+- Traducción e inyección completas de Summertime, y `lint` con todos sus
+  assets.
+- Abrir DDLC o Summertime en pantalla.

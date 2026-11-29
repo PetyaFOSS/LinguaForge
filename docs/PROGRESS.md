@@ -1496,3 +1496,23 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - DDLC muestra 300: 300/300 IDs resuelven a traducción con motor propio.
 - `pytest -q -ra`: **390 passed, 3 skipped**; shellcheck limpio.
 - No probado: flujo completo de ambos juegos, lint con assets, abrir pantalla.
+
+---
+
+## Fase 13.2 — Extracción tolerante en la ventana, DDLC completo y glifos ✅
+
+- DDLC completo: 11 163 unidades traducidas con OPUS-MT base en 133,5 s y
+  442,2 MB de pico. Inyección en copia ligera; 10 821 diálogos, 10 013
+  resuelven distinto (92,5 %), 808 quedan igual por salida idéntica del
+  proveedor, 0 sin texto y 0 errores. Sin pendientes ni placeholders alterados.
+- Glifos: inventario con `fc-query` y lector `cmap` propio; `doctor-game`
+  avisa de las fuentes que no cubren `á é í ó ú ü ñ ¿ ¡ Á É Í Ó Ú Ü Ñ`,
+  incluidas las de `.rpa`. No se modifican fuentes.
+- Summertime: 37 842 unidades, coherente con 362 `.rpyc`; `doctor-game` no da
+  estimación numérica. Extracción en 7,1 s / 180,7 MB.
+- Ventana: botón «Reintentar con extracción tolerante» solo tras código 9 por
+  módulos propios, nunca automático; estado «Extracción tolerante: puede ser
+  parcial» y resumen de módulos sustituidos.
+- `pytest -q -ra`: **399 passed, 3 skipped**; shellcheck limpio.
+- No probado: clic real del botón sin `xvfb-run`, flujo completo de
+  Summertime, lint con assets, abrir juegos en pantalla.

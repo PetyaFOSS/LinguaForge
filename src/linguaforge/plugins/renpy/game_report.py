@@ -10,9 +10,11 @@ import os
 import re
 import sys
 from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from linguaforge.plugins.renpy import fonts as font_tools
 from linguaforge.plugins.renpy import rpa_extractor
 from linguaforge.plugins.renpy.sdk import (
     detect_game_engine_version,
@@ -32,6 +34,7 @@ _KNOWN_TOOLS = {
     "rpa_extract.py",
 }
 _SCRIPT_SUFFIXES = (".rpy", ".rpyc", ".rpym", ".rpymc", ".py")
+_FONT_SUFFIXES = (".ttf", ".otf", ".ttc")
 _RENPY_MODULES = {
     "renpy",
     "renpy.store",
@@ -361,12 +364,65 @@ def _encoding(directory: Path) -> dict[str, int]:
     return {"rpy_total": total, "with_bom": bom, "with_crlf": crlf}
 
 
-def _fonts(directory: Path) -> dict[str, int]:
+def _font_records(
+    base: Path, script_root: Path | None, archives: list[Path]
+) -> Iterator[tuple[str, str, bytes | None]]:
+    """Fuentes sueltas y empaquetadas, una a una, sin extraerlas a disco."""
+    if script_root is not None:
+        for path in sorted(script_root.rglob("*")):
+            if path.is_file() and path.suffix.lower() in _FONT_SUFFIXES:
+                try:
+                    data = path.read_bytes()
+                except OSError:
+                    data = None
+                yield path.name, _relative(path, base), data
+    for archive in archives:
+        if _header_version(archive) not in {"RPA-2", "RPA-3"}:
+            continue
+        try:
+            index = rpa_extractor.read_index(archive)
+        except (rpa_extractor.RpaError, OSError):
+            continue
+        for name, entry in sorted(index.items()):
+            if Path(name).suffix.lower() not in _FONT_SUFFIXES:
+                continue
+            try:
+                data = rpa_extractor.read_entry(archive, entry)
+            except (rpa_extractor.RpaError, OSError):
+                data = None
+            location = _relative(archive, base) + "::" + name
+            yield Path(name).name, location, data
+
+
+def _fonts(
+    base: Path, script_root: Path | None, archives: list[Path]
+) -> tuple[dict[str, int], dict[str, Any]]:
     counts: Counter[str] = Counter()
-    for path in sorted(directory.rglob("*")):
-        if path.is_file() and path.suffix.lower() in {".ttf", ".otf", ".ttc"}:
-            counts[path.suffix.lower().lstrip(".")] += 1
-    return {key: counts[key] for key in ("ttf", "otf", "ttc")}
+    missing: list[dict[str, str]] = []
+    unavailable: list[dict[str, str]] = []
+    checked = 0
+    for name, location, data in _font_records(base, script_root, archives):
+        counts[Path(name).suffix.lower().lstrip(".")] += 1
+        checked += 1
+        chars = None if data is None else font_tools.missing_spanish(data)
+        if chars is None:
+            unavailable.append({"name": name, "location": location})
+        elif chars:
+            missing.append(
+                {
+                    "name": name,
+                    "location": location,
+                    "missing": "".join(chars),
+                }
+            )
+    coverage: dict[str, Any] = {
+        "chars": font_tools.SPANISH_CHARS,
+        "checked": checked,
+        "ok": checked - len(missing) - len(unavailable),
+        "missing": missing,
+        "unavailable": unavailable,
+    }
+    return {key: counts[key] for key in ("ttf", "otf", "ttc")}, coverage
 
 
 def _support(label: str) -> str:
@@ -513,7 +569,7 @@ def build_report(root: Path | str, sdk: str | Path | None = None) -> dict[str, A
     translations = _translations(script_root or base, archives_paths)
     config = _config(texts)
     encoding = _encoding(script_root or base)
-    fonts = _fonts(script_root or base)
+    fonts, font_coverage = _fonts(base, script_root, archives_paths)
     game_version = detect_game_engine_version(base)
     available_sdks = discover_sdks([sdk] if sdk is not None else [])
     recommendation = recommend_sdk(game_version, available_sdks)
@@ -546,6 +602,7 @@ def build_report(root: Path | str, sdk: str | Path | None = None) -> dict[str, A
         "config": config,
         "encoding": encoding,
         "fonts": fonts,
+        "font_coverage": font_coverage,
         "engine": {
             "game_version": version_text(game_version)
             if game_version is not None
@@ -650,6 +707,40 @@ def render_text(report: dict[str, Any]) -> str:
             f" CRLF={report['encoding']['with_crlf']}"
             f" total={report['encoding']['rpy_total']}",
             f"Fuentes: {report['fonts']}",
+        ]
+    )
+    coverage = report.get("font_coverage") or {}
+    if coverage:
+        missing_fonts = coverage.get("missing") or []
+        lines.append(
+            "Fuentes que no cubren el español: "
+            f"{len(missing_fonts)} de {coverage.get('checked', 0)}"
+        )
+        if missing_fonts:
+            lines.extend(
+                [
+                    "",
+                    "| Fuente | Ubicación | Faltan |",
+                    "| --- | --- | --- |",
+                ]
+            )
+            for item in missing_fonts:
+                lines.append(
+                    "| {name} | {location} | {missing} |".format(**item)
+                )
+        else:
+            lines.append(
+                "Todas las fuentes revisadas cubren: "
+                + str(coverage.get("chars", ""))
+            )
+        unavailable = coverage.get("unavailable") or []
+        if unavailable:
+            lines.append(
+                "Fuentes no legibles: "
+                + ", ".join(item["name"] for item in unavailable)
+            )
+    lines.extend(
+        [
             f"Motor del juego: {report['engine']['game_version']}",
         ]
     )
