@@ -57,6 +57,10 @@ def test_ast_dump_creates_units_and_translation_file(
     root = tmp_path / "juego"
     (root / "game").mkdir(parents=True)
     (root / "game" / "script.rpyc").write_bytes(b"x")
+    (root / "game" / "words.txt").write_text(
+        "# comentario\nhappiness,3,2,1\nsadness,3,1,2\n",
+        encoding="utf-8",
+    )
     workspace = tmp_path / "work"
 
     def fake_run(sdk, basedir, args, **kwargs):
@@ -83,6 +87,15 @@ def test_ast_dump_creates_units_and_translation_file(
                             "line": 3,
                         }
                     ],
+                    "strings": [
+                        {
+                            "source": "Synthetic screen text",
+                            "origin": "game/screens.rpyc",
+                            "line": 4,
+                            "from": "screen",
+                        }
+                    ],
+                    "data_files": ["words.txt"],
                 }
             ),
             encoding="utf-8",
@@ -93,14 +106,18 @@ def test_ast_dump_creates_units_and_translation_file(
     units = _extract_rpyc_units(
         root, tmp_path / "sdk", workspace, "spanish", 30, []
     )
-    assert len(units) == 2
+    assert len(units) == 5
     dialogue = [unit for unit in units if unit.kind == "dialogue"]
-    menu = [unit for unit in units if unit.kind == "string"]
+    strings = [unit for unit in units if unit.kind == "string"]
     assert len(dialogue) == 1
     assert dialogue[0].id == "start_abc#0"
     assert dialogue[0].source == "Hello"
-    assert menu[0].source == "Synthetic Menu Choice"
-    assert menu[0].id.startswith("strings#")
+    sources = {unit.source for unit in strings}
+    assert "Synthetic Menu Choice" in sources
+    assert "Synthetic screen text" in sources
+    assert "happiness" in sources
+    assert "sadness" in sources
+    assert all(unit.id.startswith("strings#") for unit in strings)
     generated = workspace / "tl_generated" / "spanish" / "rpyc_dump.rpy"
     text = generated.read_text(encoding="utf-8")
     assert "translate spanish start_abc:" in text
@@ -109,6 +126,7 @@ def test_ast_dump_creates_units_and_translation_file(
 
     target = tmp_path / "inyectado"
     (target / "game").mkdir(parents=True)
+    menu = next(unit for unit in strings if unit.source == "Synthetic Menu Choice")
     target_units = [
         extractor.TranslationUnit(
             id=units[0].id,
@@ -118,8 +136,8 @@ def test_ast_dump_creates_units_and_translation_file(
             kind="dialogue",
         ),
         extractor.TranslationUnit(
-            id=menu[0].id,
-            source=menu[0].source,
+            id=menu.id,
+            source=menu.source,
             target="Elección sintética",
             status=extractor.UnitStatus.MT,
             kind="string",
@@ -133,6 +151,9 @@ def test_ast_dump_creates_units_and_translation_file(
     zz = (target / "game" / "tl" / "spanish" / "zz_linguaforge_strings.rpy")
     assert zz.is_file()
     assert "Elección sintética" in zz.read_text(encoding="utf-8")
+    ui_patch = target / "game" / "tl" / "spanish" / "zz_linguaforge_ui.rpy"
+    assert ui_patch.is_file()
+    assert "translate_string" in ui_patch.read_text(encoding="utf-8")
 
 
 @pytest.mark.sdk
@@ -145,9 +166,24 @@ def test_real_sdk_compiled_rpyc_extraction(
     (game / "script.rpy").write_text(
         'label start:\n'
         '    "Hello from the AST."\n'
+        '    $ renpy.notify(_("Notify probe text"))\n'
+        '    $ probe = renpy.file("words.txt").read()\n'
         '    menu:\n'
         '        "Synthetic Menu Choice":\n'
         '            return\n',
+        encoding="utf-8",
+    )
+    (game / "screens.rpy").write_text(
+        'screen ui_probe():\n'
+        '    text _("Screen probe text")\n',
+        encoding="utf-8",
+    )
+    (game / "words.txt").write_text(
+        "# palabras\nhappiness,3,2,1\nsadness,3,1,2\n",
+        encoding="utf-8",
+    )
+    (game / "options.rpy").write_text(
+        'define config.name = "Probe Game"\n',
         encoding="utf-8",
     )
     completed = subprocess.run(
@@ -164,7 +200,8 @@ def test_real_sdk_compiled_rpyc_extraction(
     assert completed.returncode == 0, completed.stderr
     compiled = game / "script.rpyc"
     assert compiled.is_file()
-    (game / "script.rpy").unlink()
+    for source in game.glob("*.rpy"):
+        source.unlink()
     workspace = tmp_path / "work"
     result = extractor.extract(
         root,
@@ -182,6 +219,12 @@ def test_real_sdk_compiled_rpyc_extraction(
     ]
     assert menus
     assert all(unit.id.startswith("strings#") for unit in menus)
+    sources = {unit.source for unit in result.units}
+    assert "Screen probe text" in sources
+    assert "Notify probe text" in sources
+    assert "happiness" in sources
+    assert "sadness" in sources
+    assert "Probe Game" in sources
     assert (workspace / "tl_generated" / "spanish" / "rpyc_dump.rpy").is_file()
 
 
@@ -189,6 +232,10 @@ def test_translate_identifier_fallback(tmp_path: Path, monkeypatch) -> None:
     root = tmp_path / "juego"
     (root / "game").mkdir(parents=True)
     (root / "game" / "script.rpyc").write_bytes(b"x")
+    (root / "game" / "words.txt").write_text(
+        "# comentario\nhappiness,3,2,1\nsadness,3,1,2\n",
+        encoding="utf-8",
+    )
     workspace = tmp_path / "work"
 
     def fake_run(sdk, basedir, args, **kwargs):
@@ -246,3 +293,22 @@ def test_tolerant_modules_only_in_copy(tmp_path: Path) -> None:
         if path.is_file()
     }
     assert after == before
+
+
+def test_data_string_candidates_filters_noise() -> None:
+    from linguaforge.plugins.renpy.extractor import data_string_candidates
+
+    text = (
+        "# lista de palabras\n"
+        "happiness,3,2,1\n"
+        "sadness,3,1,2\n"
+        "\n"
+        "config=true\n"
+        "12345,6,7,8\n"
+        "Una línea de texto visible.\n"
+    )
+    assert data_string_candidates(text) == [
+        "happiness",
+        "sadness",
+        "Una línea de texto visible.",
+    ]

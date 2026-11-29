@@ -73,6 +73,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 16.4 — Regresión de extracción DDLC](#fase-164--regresión-de-extracción-ddlc)
 - [Fase 16.5 — Archivos empaquetados: RPA-1/2/3 y escritor](#fase-165--archivos-empaquetados-rpa-123-y-escritor)
 - [Fase 16.6 — Extracción tolerante automática](#fase-166--extracción-tolerante-automática)
+- [Fase 16.7 — Extracción profunda y texto dinámico](#fase-167--extracción-profunda-y-texto-dinámico)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -5305,7 +5306,7 @@ comprobación de espacio del backend y el wrapper de `materialize` para
 - Backend `.py` para pairs/headless y modo congelado (`--backend`).
 - `install_models.py --dry-run` sin descarga.
 - `jugar_es.bat` con idioma y rutas relativas.
-- Suite Linux: **473 passed, 4 skipped**.
+- Suite Linux: **474 passed, 4 skipped**.
 - Shellcheck sin avisos.
 
 ## Fase 16.2 — Respaldos fuera de game y regresión
@@ -5344,7 +5345,7 @@ No hay otro cambio de comportamiento en Linux por el port en estas rutas.
 - Respaldo antiguo dentro de `game/tl` movido fuera.
 - Original intacto.
 - Mensaje de duplicados y código 126.
-- Suite **473 passed, 4 skipped**; shellcheck limpio.
+- Suite **474 passed, 4 skipped**; shellcheck limpio.
 
 ## Fase 16.3 — DDLC y archivos de datos del init
 
@@ -5373,7 +5374,7 @@ ejecutar el init del motor copiado, `poemwords.txt` no existía.
   **142 unidades**, sin `poemwords.txt` ausente.
 - Tests: archivo de datos suelto copiado, fallback por IOError de archivo
   ausente, original intacto.
-- Suite **473 passed, 4 skipped**; shellcheck limpio.
+- Suite **474 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5446,7 +5447,7 @@ unidades y ≥ 10 000 diálogos** en el test de regresión.
   diálogos.
 - Guardia del 80 % con `units.json` previo.
 - Test de archivo de datos ausente y fallback.
-- Suite **473 passed, 4 skipped**; shellcheck limpio.
+- Suite **474 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5488,7 +5489,7 @@ que Ren'Py prioriza.
 - Ida y vuelta de `write_archive`.
 - `rewrite_archive` reemplaza y añade entradas sin tocar el fuente.
 - Cobertura sintética de path traversal y cabecera inválida existente.
-- Suite Linux: **473 passed, 4 skipped**; shellcheck limpio.
+- Suite Linux: **474 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5531,3 +5532,95 @@ Con `--game-engine` el motor propio de Summertime sigue fallando con `saga`;
 la tolerante no puede rescatar esa ruta porque el módulo que trae el juego no
 es sustituible en su copia. La ruta recomendada (SDK) sí funciona y es la que
 usa la GUI por defecto.
+
+## Fase 16.7 — Extracción profunda y texto dinámico
+
+### Problema
+
+El modo captura solo traduce lo que el jugador llega a ver: menús y
+minijuegos que no se juegan, textos generados al vuelo y pantallas que no se
+abren quedaban fuera. La extracción estática anterior solo unía diálogo del
+AST y las cadenas `_()` que Ren'Py podía escanear desde `.rpy`.
+
+### Extracción profunda
+
+El volcado del AST ahora recoge, además de diálogo y menús:
+
+- literales de `_()`, `__()`, `___()` y `_p()` en el **código Python**
+  conservado en los `.rpyc` (`PyCode.source`);
+- literales de `_()` en **pantallas SL2**, y el texto literal de
+  `text`, `textbutton` y `label` aunque no esté envuelto en `_()`;
+- cadenas de **archivos de datos que el juego lee** con `renpy.file`,
+  `renpy.open_file` u `open`: listas de palabras de minijuegos
+  (`poemwords.txt`), textos de apoyo, CSV, etc. Se descartan comentarios,
+  claves, números y valores demasiado largos;
+- `config.name`, para el título de la ventana.
+
+Los datos se buscan primero sueltos en `game/` y, si no están, dentro de los
+`.rpa`; el archivo original nunca se modifica.
+
+### Texto dinámico en pantalla
+
+La inyección genera `zz_linguaforge_ui.rpy`, que envuelve
+`renpy.text.text.Text.__init__` y pasa el texto por
+`renpy.translation.translate_string` antes de dibujarlo. Con eso se traducen
+también los textos que el juego crea sin `_()`:
+
+- botones y palabras de minijuegos (`ui.textbutton(word.word, ...)`);
+- etiquetas de pantalla con texto literal;
+- cadenas de datos y elementos construidos por el juego.
+
+Solo cambia el texto si existe una entrada exacta en el diccionario de
+cadenas; si no existe, se deja igual. No altera la lógica del juego ni los
+diálogos ya traducidos por bloques `translate`.
+
+### Conteos DDLC 6.99
+
+| Concepto | Antes (16.4) | Ahora |
+| --- | ---: | ---: |
+| Diálogo | 10 821 | 10 821 |
+| Strings de interfaz | 168 | 451 |
+| **Total** | **10 989** | **11 272** |
+
+Desglose de los 451 strings:
+
+- 142 del SDK/motor;
+- 26 captions de menú;
+- 20 `_()` de código Python;
+- 18 `_()` de pantallas;
+- 244 de datos referenciados (poemwords, textos ocultos, etc.);
+- 1 `config.name`.
+
+La captura de referencia de DDLC tiene 596 cadenas; la extracción profunda
+cubre **389**. Las 207 restantes son mayormente cadenas internas de Ren'Py
+8.x (accesibilidad, sincronización, pantallas de desarrollador) que no
+existen en el motor 6.99 de DDLC, más texto incrustado en imágenes.
+
+### Límites
+
+- **Texto dentro de imágenes/CG**: no es texto de Ren'Py; requeriría OCR y
+  edición de imágenes. Fuera del alcance.
+- **Cadenas construidas en tiempo de ejecución** que no estén en el
+  diccionario (nombres concatenados, fechas formateadas, valores de
+  variables) siguen sin traducirse. El parche solo aplica coincidencias
+  exactas.
+- **Minijuegos con lógica propia** que no lean `.txt/.csv` ni usen `Text`
+  pueden necesitar una regla específica o captura.
+- La captura sigue siendo útil como red de seguridad para esos casos, pero
+  deja de ser obligatoria para menús, pantallas, poemas y textos de datos.
+
+### Verificación
+
+- DDLC, copia ligera, motor propio: 11 272 unidades; lint correcto con las
+  451 cadenas inyectadas y `zz_linguaforge_ui.rpy`.
+- Prueba del parche en Ren'Py 6.99 y 8.5.3: un `Text("happiness")` sin `_()`
+  pasa a mostrar la traducción del diccionario.
+- Tests nuevos: filtrado de datos, pantallas y datos referenciados con SDK
+  real, y presencia del parche al inyectar.
+- Otros juegos reejecutados:
+  - **Summertime**: 38 060 unidades (37 164 diálogo + 896 strings), antes
+    37 842 (678 strings).
+  - **Norika**: 14 182 (13 477 + 705), antes 13 991 (514 strings).
+  - **Stormside**: 40 780 sin cambios; sus scripts vienen como `.rpy` dentro
+    de `.rpa` y la extracción profunda del AST no se activa, pero el SDK ya
+    cubre su diálogo, menús y cadenas `_()`.

@@ -5,15 +5,20 @@ lista de funciones futuras ni una promesa de cobertura.
 
 ## Cobertura de interfaz
 
-- La extracción de diálogo y menús es la vía principal. Los literales de
-  pantallas SL2 no se extraen del AST de un juego solo `.rpyc`; para ellos se
-  usa el **modo de captura**, que solo ve textos que pasan por el motor.
-- La captura depende de que el jugador abra las pantallas y menús. Una cadena
-  que nunca se muestra, o que se construye por código sin pasar por
-  `translate_string`, no aparece.
+- La extracción combina diálogo, menús, literales `_()` del código Python,
+  pantallas SL2 y datos que el juego lee (`poemwords.txt`, textos, CSV).
+- La inyección añade `zz_linguaforge_ui.rpy`, que traduce en tiempo de
+  ejecución cualquier `Text` cuya cadena esté en el diccionario, aunque el
+  juego no la haya envuelto en `_()`. Esto cubre botones, pantallas y
+  palabras de minijuegos creadas por código.
+- El **modo de captura** deja de ser necesario para menús, pantallas,
+  poemarios y textos de datos; sigue disponible como red de seguridad.
 - El texto dentro de imágenes, vídeos o assets gráficos no se puede traducir.
-- Los argumentos no literales y el texto generado dinámicamente pueden quedar
-  fuera de la captura y de la extracción.
+- Las cadenas construidas dinámicamente que no estén en el diccionario
+  (nombres concatenados, fechas formateadas, variables) siguen en el idioma
+  original. El parche solo aplica coincidencias exactas.
+- Un minijuego que use un formato de datos no soportado o lógica propia
+  puede requerir una regla específica o captura.
 
 ## Fuentes
 

@@ -193,12 +193,13 @@ def test_rpa_cli_flow_with_opus(
 
     assert main(["inject", "--project", str(project)]) == 0
     captured = capsys.readouterr()
-    assert "archivos: 7" in captured.out
+    assert "archivos: 8" in captured.out
     tl = game / "game" / "tl" / "spanish_lf"
     assert tl.is_dir()
-    assert len(sorted(tl.glob("*.rpy"))) == 6
+    assert len(sorted(tl.glob("*.rpy"))) == 7
     assert (tl / "zz_linguaforge_strings.rpy").is_file()
     assert (tl / "zz_linguaforge_lang.rpy").is_file()
+    assert (tl / "zz_linguaforge_ui.rpy").is_file()
     forced = game / "game" / "zz_linguaforge_language.rpy"
     assert forced.is_file()
     assert 'os.environ["RENPY_LANGUAGE"] = "spanish_lf"' in forced.read_text(

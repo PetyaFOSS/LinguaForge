@@ -243,6 +243,41 @@ def _unique_backup(base: Path) -> Path:
 _RPYC_MAGIC = b"RENPY RPC2"
 _FONT_SUFFIXES = {".ttf", ".otf", ".ttc"}
 _FALLBACK_FONT = "DejaVuSans.ttf"
+_UI_PATCH_FILE = "zz_linguaforge_ui.rpy"
+_UI_PATCH = """# Archivo generado por LinguaForge: traduce texto dinámico de pantallas.
+init 999 python:
+    import renpy.text.text as _lf_text_module
+
+    try:
+        _lf_text_types = (basestring,)
+    except NameError:
+        _lf_text_types = (str,)
+
+    if not getattr(_lf_text_module.Text, "_lf_ui_patched", False):
+        _lf_ui_original = _lf_text_module.Text.__init__
+
+        def _lf_ui_text_init(self, text, *args, **kwargs):
+            if isinstance(text, _lf_text_types):
+                try:
+                    text = renpy.translation.translate_string(text)
+                except Exception:
+                    pass
+            elif isinstance(text, list):
+                try:
+                    text = [
+                        renpy.translation.translate_string(item)
+                        if isinstance(item, _lf_text_types)
+                        else item
+                        for item in text
+                    ]
+                except Exception:
+                    pass
+            return _lf_ui_original(self, text, *args, **kwargs)
+
+        _lf_text_module.Text.__init__ = _lf_ui_text_init
+        _lf_text_module.Text._lf_ui_patched = True
+"""
+
 _FONT_FILE = "zz_linguaforge_fonts.rpy"
 _BACKUP_DIR = "linguaforge_backups"
 _BACKUP_MARKER = ".linguaforge_backup"
@@ -623,6 +658,7 @@ def _build_outputs(
         outputs[Path("zz_linguaforge_strings.rpy")] = (
             "\n".join(lines).rstrip("\n") + "\n"
         )
+        outputs[Path(_UI_PATCH_FILE)] = _UI_PATCH
 
     if set_default_language:
         outputs[Path("zz_linguaforge_lang.rpy")] = (

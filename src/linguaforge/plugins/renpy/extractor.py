@@ -6,7 +6,7 @@ import json
 import re
 import shutil
 from collections.abc import Mapping
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from linguaforge.core.models import ExtractionResult, TranslationUnit, UnitStatus
@@ -62,9 +62,11 @@ def _count_loose_scripts(game_dir: Path) -> int:
 
 _DUMP_SCRIPT = r"""
 init 999 python:
+    import ast
     import io
     import json
     import os
+    import re
     import renpy.ast
 
     try:
@@ -72,9 +74,109 @@ init 999 python:
     except NameError:
         _lf_string_types = (str,)
 
+    _lf_call_re = re.compile(
+        r"(?<![A-Za-z0-9_])(?:_|__|___|_p)"
+        r"(?:\s*\(\s*)(?:u?)([\"'])((?:\\.|(?!\1).)*)\1",
+        re.S,
+    )
+    _lf_data_re = re.compile(
+        r"(?:renpy\s*\.\s*(?:file|open_file)|open)"
+        r"\s*\(\s*([\"'])([^\"']+)\1"
+    )
+
+    def _lf_literals(_lf_text):
+        _lf_found = []
+        if not _lf_text:
+            return _lf_found
+        for _lf_match in _lf_call_re.finditer(_lf_text):
+            _lf_quote = _lf_match.group(1)
+            _lf_raw = _lf_quote + _lf_match.group(2) + _lf_quote
+            try:
+                _lf_value = ast.literal_eval(_lf_raw)
+            except Exception:
+                continue
+            if (
+                isinstance(_lf_value, _lf_string_types)
+                and _lf_value
+                and _lf_value not in _lf_found
+            ):
+                _lf_found.append(_lf_value)
+        return _lf_found
+
+    _lf_plain_re = re.compile(r"([\"'])((?:\\.|(?!\1).)*)\1", re.S)
+    _lf_asset_suffixes = (
+        ".png", ".jpg", ".jpeg", ".webp", ".gif", ".ogg", ".mp3",
+        ".wav", ".opus", ".ttf", ".otf", ".rpy", ".rpyc",
+    )
+    _lf_text_names = (
+        "Text", "text", "_textbutton", "textbutton", "_label", "label",
+    )
+
+    def _lf_plain_literals(_lf_text):
+        _lf_found = []
+        if not _lf_text:
+            return _lf_found
+        for _lf_match in _lf_plain_re.finditer(_lf_text):
+            _lf_quote = _lf_match.group(1)
+            _lf_raw = _lf_quote + _lf_match.group(2) + _lf_quote
+            try:
+                _lf_value = ast.literal_eval(_lf_raw)
+            except Exception:
+                continue
+            if not isinstance(_lf_value, _lf_string_types) or not _lf_value:
+                continue
+            _lf_flat = re.sub(
+                r"\[[^\[\]]*\]|\{[^{}]*\}", "", _lf_value
+            )
+            if len(re.findall(r"[^\W\d_]", _lf_flat, re.UNICODE)) < 2:
+                continue
+            if _lf_value.startswith(("#", "gui.", "style.")):
+                continue
+            if _lf_value.lower().endswith(_lf_asset_suffixes):
+                continue
+            if _lf_value not in _lf_found:
+                _lf_found.append(_lf_value)
+        return _lf_found
+
+    def _lf_is_text_node(_lf_node):
+        _lf_disp = getattr(_lf_node, "displayable", None)
+        if _lf_disp is None:
+            return False
+        return getattr(_lf_disp, "__name__", "") in _lf_text_names
+
+    def _lf_screen_strings(_lf_node, _lf_out):
+        _lf_positional = getattr(_lf_node, "positional", None) or []
+        if _lf_is_text_node(_lf_node) and _lf_positional:
+            _lf_first = _lf_positional[0]
+            if isinstance(_lf_first, _lf_string_types):
+                for _lf_text in _lf_plain_literals(_lf_first):
+                    if _lf_text not in _lf_out:
+                        _lf_out.append(_lf_text)
+        for _lf_expr in _lf_positional:
+            if isinstance(_lf_expr, _lf_string_types):
+                for _lf_text in _lf_literals(_lf_expr):
+                    if _lf_text not in _lf_out:
+                        _lf_out.append(_lf_text)
+        for _lf_key, _lf_expr in (getattr(_lf_node, "keyword", None) or []):
+            if isinstance(_lf_expr, _lf_string_types):
+                for _lf_text in _lf_literals(_lf_expr):
+                    if _lf_text not in _lf_out:
+                        _lf_out.append(_lf_text)
+        for _lf_child in (getattr(_lf_node, "children", None) or []):
+            _lf_screen_strings(_lf_child, _lf_out)
+        for _lf_entry in (getattr(_lf_node, "entries", None) or []):
+            try:
+                _lf_block = _lf_entry[1]
+            except Exception:
+                continue
+            if _lf_block is not None:
+                _lf_screen_strings(_lf_block, _lf_out)
+
     _lf_units = []
     _lf_translate_items = []
     _lf_menu_items = []
+    _lf_string_items = []
+    _lf_data_files = []
     _lf_menus = 0
     for _lf_node in renpy.game.script.all_stmts:
         _lf_fn = str(getattr(_lf_node, "filename", "") or "")
@@ -86,10 +188,45 @@ init 999 python:
             _lf_origin = os.path.relpath(_lf_fn, os.getcwd())
         except Exception:
             pass
-        if _lf_norm.startswith("renpy/") or _lf_norm.startswith("lib/"):
+        _lf_common = _lf_norm.startswith("renpy/common/")
+        if (
+            _lf_norm.startswith("renpy/") or _lf_norm.startswith("lib/")
+        ) and not _lf_common:
             continue
-        if not _lf_norm.startswith("game/") and "/game/" not in _lf_norm:
+        if (
+            not _lf_common
+            and not _lf_norm.startswith("game/")
+            and "/game/" not in _lf_norm
+        ):
             _lf_origin = "game/" + _lf_norm
+        _lf_line = int(getattr(_lf_node, "linenumber", 0) or 0)
+        _lf_code = getattr(_lf_node, "code", None)
+        _lf_source = getattr(_lf_code, "source", None)
+        if _lf_source:
+            for _lf_text in _lf_literals(_lf_source):
+                _lf_string_items.append({
+                    "source": _lf_text,
+                    "origin": _lf_origin.replace("\\", "/"),
+                    "line": _lf_line,
+                    "from": "code",
+                })
+            for _lf_match in _lf_data_re.finditer(_lf_source):
+                _lf_name = _lf_match.group(2)
+                if _lf_name.lower().endswith((".txt", ".csv")):
+                    if _lf_name not in _lf_data_files:
+                        _lf_data_files.append(_lf_name)
+        if isinstance(_lf_node, renpy.ast.Screen):
+            _lf_screen_found = []
+            _lf_screen_strings(_lf_node.screen, _lf_screen_found)
+            for _lf_text in _lf_screen_found:
+                _lf_string_items.append({
+                    "source": _lf_text,
+                    "origin": _lf_origin.replace("\\", "/"),
+                    "line": _lf_line,
+                    "from": "screen",
+                })
+        if _lf_common:
+            continue
         if isinstance(_lf_node, renpy.ast.Translate):
             _lf_block = getattr(_lf_node, "block", [])
             _lf_first = _lf_block[0] if _lf_block else None
@@ -115,7 +252,7 @@ init 999 python:
                     _lf_menu_items.append({
                         "source": _lf_caption,
                         "origin": _lf_origin if '_lf_origin' in locals() else _lf_norm,
-                        "line": int(getattr(_lf_node, "linenumber", 0) or 0),
+                        "line": _lf_line,
                     })
             continue
         if not isinstance(_lf_node, renpy.ast.Say):
@@ -129,9 +266,24 @@ init 999 python:
             "source": _lf_what,
             "who": None if getattr(_lf_node, "who", None) is None else _lf_node.who,
             "origin": _lf_origin.replace("\\", "/"),
-            "line": int(getattr(_lf_node, "linenumber", 0) or 0),
+            "line": _lf_line,
         })
-    _lf_payload = json.dumps({"say": _lf_units, "translates": _lf_translate_items, "menus": _lf_menus, "menu_items": _lf_menu_items}, ensure_ascii=False)
+    _lf_config_name = getattr(renpy.config, "name", None)
+    if _lf_config_name and _lf_config_name != "A Ren'Py Game":
+        _lf_string_items.append({
+            "source": _lf_config_name,
+            "origin": "game/options.rpy",
+            "line": 0,
+            "from": "config",
+        })
+    _lf_payload = json.dumps({
+        "say": _lf_units,
+        "translates": _lf_translate_items,
+        "menus": _lf_menus,
+        "menu_items": _lf_menu_items,
+        "strings": _lf_string_items,
+        "data_files": _lf_data_files,
+    }, ensure_ascii=False)
     if not isinstance(_lf_payload, bytes):
         _lf_payload = _lf_payload.encode("utf-8")
     with io.open(os.environ["LF_DUMP_PATH"], "wb") as _lf_out:
@@ -170,6 +322,146 @@ def _loose_rpyc_primary(game_dir: Path, archives: list[Path]) -> bool:
     if packed_rpyc:
         return True
     return False
+
+
+
+
+_CSV_FIELD_LIMIT = 64
+_TEXT_LINE_LIMIT = 200
+_DATA_BYTES_LIMIT = 2 * 1024 * 1024
+_DATA_UNITS_LIMIT = 10_000
+
+
+def _safe_data_name(name: str) -> PurePosixPath | None:
+    """Normaliza el nombre de un dato leído por el juego sin aceptar escapes."""
+    normalized = name.replace("\\", "/").strip().lstrip("/")
+    if not normalized:
+        return None
+    path = PurePosixPath(normalized)
+    if path.is_absolute() or any(part == ".." for part in path.parts):
+        return None
+    return path
+
+
+def data_string_candidates(text: str) -> list[str]:
+    """Extrae candidatos visibles de un archivo de datos referenciado.
+
+    Para CSV se usa el primer campo (listas de palabras tipo
+    ``palabra,puntos,...``). Para texto plano se usa la línea completa. Se
+    descartan comentarios, claves y valores demasiado largos.
+    """
+    found: list[str] = []
+    seen: set[str] = set()
+    for raw in text.splitlines():
+        line = raw.strip().lstrip("\ufeff")
+        if not line or line.startswith(("#", "//", ";")):
+            continue
+        if "," in line:
+            value = line.split(",", 1)[0].strip()
+            if len(value) > _CSV_FIELD_LIMIT:
+                continue
+        else:
+            value = line
+            if len(value) > _TEXT_LINE_LIMIT:
+                continue
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1].strip()
+        if not value or value[0] in "{[<" or "=" in value:
+            continue
+        if not re.search(r"[^\W\d_]", value, re.UNICODE):
+            continue
+        if value in seen:
+            continue
+        seen.add(value)
+        found.append(value)
+        if len(found) >= _DATA_UNITS_LIMIT:
+            break
+    return found
+
+
+def _data_units(
+    root: Path,
+    names: list[str],
+    warnings: list[str],
+) -> list[TranslationUnit]:
+    """Añade cadenas de datos que el propio juego lee en tiempo de ejecución.
+
+    Solo se leen archivos referenciados por `renpy.file`, `renpy.open_file`
+    u `open` en el código del juego. Así las listas de palabras de minijuegos
+    (por ejemplo `poemwords.txt`) se traducen sin necesidad de jugar.
+    """
+    if not names:
+        return []
+    game_dir = root / "game"
+    archives = find_archives(game_dir)
+    indexed: list[tuple[Path, dict[str, Any]]] = []
+    for archive in archives:
+        try:
+            indexed.append((archive, rpa_extractor.read_index(archive)))
+        except (rpa_extractor.RpaError, OSError):
+            continue
+    units: list[TranslationUnit] = []
+    seen: set[str] = set()
+    used_files = 0
+    for name in names:
+        safe = _safe_data_name(name)
+        if safe is None:
+            continue
+        content: bytes | None = None
+        loose = game_dir.joinpath(*safe.parts)
+        if loose.is_file():
+            try:
+                if loose.stat().st_size <= _DATA_BYTES_LIMIT:
+                    content = loose.read_bytes()
+            except OSError:
+                content = None
+        if content is None:
+            wanted = safe.as_posix()
+            for archive, index in indexed:
+                for entry_name, entry in index.items():
+                    normalized = entry_name.replace("\\", "/")
+                    if normalized == wanted or normalized.endswith(
+                        "/" + wanted
+                    ):
+                        try:
+                            content = rpa_extractor.read_entry(
+                                archive, entry
+                            )
+                        except (rpa_extractor.RpaError, OSError):
+                            content = None
+                        break
+                if content is not None:
+                    break
+        if not content or len(content) > _DATA_BYTES_LIMIT:
+            continue
+        try:
+            text = content.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = content.decode("latin-1", "replace")
+        candidates = data_string_candidates(text)
+        if candidates:
+            used_files += 1
+        for source in candidates:
+            unit_id = _unit_id_strings(source)
+            if unit_id in seen:
+                continue
+            seen.add(unit_id)
+            units.append(
+                TranslationUnit(
+                    id=unit_id,
+                    source=source,
+                    status=UnitStatus.PENDING,
+                    kind="string",
+                    origin=f"game/{safe.as_posix()}",
+                    notes="cadena de datos referenciada por el juego",
+                )
+            )
+    if units:
+        warnings.append(
+            f"datos: {len(units)} cadenas de {used_files} archivos "
+            "referenciados por el juego"
+        )
+    return units
 
 
 def _extract_rpyc_units(
@@ -287,6 +579,48 @@ def _extract_rpyc_units(
                 origin=str(item.get("origin") or ""),
                 notes="captión de menú extraída de .rpyc",
             )
+        )
+    string_items = data.get("strings") or []
+    for item in string_items:
+        source = str(item.get("source") or "")
+        if not source:
+            continue
+        unit_id = _unit_id_strings(source)
+        if unit_id in seen:
+            continue
+        seen.add(unit_id)
+        units.append(
+            TranslationUnit(
+                id=unit_id,
+                source=source,
+                status=UnitStatus.PENDING,
+                kind="string",
+                origin=str(item.get("origin") or ""),
+                notes=(
+                    "nombre del juego extraído de config.name"
+                    if item.get("from") == "config"
+                    else "cadena _() extraída de "
+                    + (
+                        "una pantalla"
+                        if item.get("from") == "screen"
+                        else "código Python"
+                    )
+                ),
+            )
+        )
+    data_units = _data_units(
+        root,
+        [str(name) for name in (data.get("data_files") or [])],
+        warnings,
+    )
+    for unit in data_units:
+        if unit.id in seen:
+            continue
+        seen.add(unit.id)
+        units.append(unit)
+    if string_items:
+        warnings.append(
+            f"rpyc: {len(string_items)} cadenas _() de código y pantallas"
         )
     if menus:
         warnings.append(
