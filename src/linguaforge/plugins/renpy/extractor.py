@@ -62,9 +62,15 @@ def _count_loose_scripts(game_dir: Path) -> int:
 
 _DUMP_SCRIPT = r"""
 init 999 python:
+    import io
     import json
     import os
     import renpy.ast
+
+    try:
+        _lf_string_types = (basestring,)
+    except NameError:
+        _lf_string_types = (str,)
 
     _lf_units = []
     _lf_translate_items = []
@@ -80,8 +86,10 @@ init 999 python:
             _lf_origin = os.path.relpath(_lf_fn, os.getcwd())
         except Exception:
             pass
-        if "/game/" not in _lf_norm and not _lf_norm.startswith("game/"):
+        if _lf_norm.startswith("renpy/") or _lf_norm.startswith("lib/"):
             continue
+        if not _lf_norm.startswith("game/") and "/game/" not in _lf_norm:
+            _lf_origin = "game/" + _lf_norm
         if isinstance(_lf_node, renpy.ast.Translate):
             _lf_block = getattr(_lf_node, "block", [])
             _lf_first = _lf_block[0] if _lf_block else None
@@ -94,8 +102,8 @@ init 999 python:
             ):
                 _lf_translate_items.append({
                     "id": str(_lf_id),
-                    "source": str(_lf_first.what),
-                    "who": None if getattr(_lf_first, "who", None) is None else str(_lf_first.who),
+                    "source": _lf_first.what,
+                    "who": None if getattr(_lf_first, "who", None) is None else _lf_first.who,
                     "origin": _lf_origin,
                     "line": int(getattr(_lf_first, "linenumber", 0) or 0),
                 })
@@ -103,7 +111,7 @@ init 999 python:
         if isinstance(_lf_node, renpy.ast.Menu):
             _lf_menus += 1
             for _lf_caption, _lf_condition, _lf_block in _lf_node.items:
-                if isinstance(_lf_caption, str) and _lf_caption:
+                if isinstance(_lf_caption, _lf_string_types) and _lf_caption:
                     _lf_menu_items.append({
                         "source": _lf_caption,
                         "origin": _lf_origin if '_lf_origin' in locals() else _lf_norm,
@@ -118,13 +126,16 @@ init 999 python:
             continue
         _lf_units.append({
             "id": str(_lf_id),
-            "source": str(_lf_what),
-            "who": None if getattr(_lf_node, "who", None) is None else str(_lf_node.who),
+            "source": _lf_what,
+            "who": None if getattr(_lf_node, "who", None) is None else _lf_node.who,
             "origin": _lf_origin.replace("\\", "/"),
             "line": int(getattr(_lf_node, "linenumber", 0) or 0),
         })
-    with open(os.environ["LF_DUMP_PATH"], "w", encoding="utf-8") as _lf_out:
-        json.dump({"say": _lf_units, "translates": _lf_translate_items, "menus": _lf_menus, "menu_items": _lf_menu_items}, _lf_out, ensure_ascii=False)
+    _lf_payload = json.dumps({"say": _lf_units, "translates": _lf_translate_items, "menus": _lf_menus, "menu_items": _lf_menu_items}, ensure_ascii=False)
+    if not isinstance(_lf_payload, bytes):
+        _lf_payload = _lf_payload.encode("utf-8")
+    with io.open(os.environ["LF_DUMP_PATH"], "wb") as _lf_out:
+        _lf_out.write(_lf_payload)
 """
 
 
@@ -201,9 +212,9 @@ def _extract_rpyc_units(
                 },
             )
         except Exception:
-            if not dump_json.is_file():
+            if not dump_json.is_file() or dump_json.stat().st_size == 0:
                 raise
-        if not dump_json.is_file():
+        if not dump_json.is_file() or dump_json.stat().st_size == 0:
             raise RuntimeError("el motor no generó el volcado de nodos .rpyc")
         data = json.loads(dump_json.read_text(encoding="utf-8"))
     finally:

@@ -831,3 +831,43 @@ def test_extract_falls_back_on_missing_data_file(
     assert code == 0
     assert "Reintentando con el motor del juego" in captured.err
     assert len(calls) == 2
+
+
+def test_extract_protects_fewer_translated_units(
+    tmp_path: Path, sample_game: Path, monkeypatch, capsys
+) -> None:
+    project = Project.create(tmp_path / "proj_guard", sample_game)
+    previous = [
+        TranslationUnit(
+            id=f"u{i}",
+            source=f"S{i}",
+            target=f"T{i}",
+            kind="string",
+            status=UnitStatus.REVIEWED,
+        )
+        for i in range(10)
+    ]
+    project.save_units(previous)
+
+    def fake_extract(project_obj, sdk=None):
+        return types.SimpleNamespace(
+            units=[
+                TranslationUnit(
+                    id="only",
+                    source="Only",
+                    kind="string",
+                    status=UnitStatus.PENDING,
+                )
+            ],
+            warnings=[],
+        )
+
+    monkeypatch.setattr("linguaforge.cli.pipeline.extract", fake_extract)
+    code = main(["extract", "--project", str(project.path), "--sdk", str(tmp_path / "sdk")])
+    captured = capsys.readouterr()
+    units = project.load_units()
+    project.close()
+    assert code == 8
+    assert "muchas menos" in captured.err
+    assert len(units) == 10
+    assert all(unit.target is not None for unit in units)

@@ -39,6 +39,9 @@ class _CliArgumentError(Exception):
     """Error de argumentos que la CLI convierte en código 2."""
 
 
+_EXTRACTION_MIN_RATIO = 0.80
+
+
 class _GameIncompatibleError(LinguaForgeError):
     """Ninguna estrategia de extracción pudo cargar el juego."""
 
@@ -343,6 +346,14 @@ def _cmd_extract(args: argparse.Namespace) -> int:
     )
 
     project = _project(args.project)
+    previous_units = []
+    try:
+        previous_units = project.load_units()
+    except LinguaForgeError:
+        previous_units = []
+    previous_translated = sum(
+        1 for unit in previous_units if unit.target is not None
+    )
     temp_sdk: Path | None = None
     tolerant_modules: list[str] = []
     tolerant_dir: Path | None = None
@@ -351,6 +362,7 @@ def _cmd_extract(args: argparse.Namespace) -> int:
     tolerant_log = ""
     previous_version = os.environ.get("LINGUAFORGE_GAME_VERSION")
     strategies: list[str] = []
+    strategy_used = "SDK"
     result = None
     try:
         game_version = detect_game_engine_version(project.game_path)
@@ -426,6 +438,7 @@ def _cmd_extract(args: argparse.Namespace) -> int:
             if result is None:
                 strategies.append(f"motor del juego: {error}")
                 raise error  # type: ignore[misc]
+            strategy_used = "motor del juego"
         elif args.sdk:
             sdk = args.sdk
             _warn_sdk_mismatch(game_version, sdk)
@@ -433,6 +446,7 @@ def _cmd_extract(args: argparse.Namespace) -> int:
             if result is None:
                 strategies.append(f"SDK {sdk}: {error}")
                 raise error  # type: ignore[misc]
+            strategy_used = "SDK explícito"
         else:
             configured = _configured_sdk(project)
             sdks = discover_sdks([configured] if configured else [])
@@ -454,6 +468,8 @@ def _cmd_extract(args: argparse.Namespace) -> int:
                 strategies.append(f"SDK recomendado: {error}")
                 if not _fallbackable(str(error)):
                     raise error  # type: ignore[misc]
+            else:
+                strategy_used = "SDK recomendado"
 
         if result is None:
             print(
@@ -478,6 +494,7 @@ def _cmd_extract(args: argparse.Namespace) -> int:
                     "No se pudo extraer el juego. Estrategias probadas: "
                     + "; ".join(strategies)
                 ) from error
+            strategy_used = "motor del juego"
 
         if tolerant_log and Path(tolerant_log).is_file():
             modules = sorted(
@@ -512,6 +529,31 @@ def _cmd_extract(args: argparse.Namespace) -> int:
         if temp_sdk is not None:
             shutil.rmtree(temp_sdk, ignore_errors=True)
         project.close()
+    if (
+        previous_translated
+        and len(result.units)
+        < max(1, int(previous_translated * _EXTRACTION_MIN_RATIO))
+    ):
+        project.save_units(previous_units, engine=project.engine_id)
+        print(
+            "error: la nueva extracción obtuvo muchas menos unidades que "
+            "las ya traducidas; no se sobrescribió el proyecto "
+            f"({len(result.units)} nuevas frente a {previous_translated} "
+            "traducidas).",
+            file=sys.stderr,
+        )
+        return 8
+    from collections import Counter
+
+    kinds = Counter(unit.kind for unit in result.units)
+    print(f"estrategia: {strategy_used}")
+    print(
+        "tipos: "
+        + ", ".join(
+            f"{kind}={kinds[kind]}"
+            for kind in sorted(kinds)
+        )
+    )
     print(f"unidades: {len(result.units)}")
     for warning in result.warnings:
         print(f"aviso: {warning}", file=sys.stderr)

@@ -1245,9 +1245,14 @@ main() {
     if ((extract_rc != 0)); then
       handle_error "$extract_rc"
     fi
-    if (( $(units_total) == 0 )); then
+    local extracted_units extraction_summary
+    extracted_units=$(units_total)
+    if (( extracted_units == 0 )); then
       handle_no_units
     fi
+    extraction_summary=$(grep -aE '^(estrategia|tipos):' "$LOG_FILE" 2>/dev/null \
+      | tail -n 2 | tr '\n' ' ' || true)
+    progress_update 15 "Etapa 2 de 5: extracción terminada - ${extracted_units} unidades ${extraction_summary}"
     if [[ ! -d "$(project_generated_dir)" ]]; then
       handle_no_units
     fi

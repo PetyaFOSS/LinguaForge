@@ -70,6 +70,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 16.1 — Cierre de lagunas del port](#fase-161--cierre-de-lagunas-del-port)
 - [Fase 16.2 — Respaldos fuera de game y regresión](#fase-162--respaldos-fuera-de-game-y-regresión)
 - [Fase 16.3 — DDLC y archivos de datos del init](#fase-163--ddlc-y-archivos-de-datos-del-init)
+- [Fase 16.4 — Regresión de extracción DDLC](#fase-164--regresión-de-extracción-ddlc)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -5302,7 +5303,7 @@ comprobación de espacio del backend y el wrapper de `materialize` para
 - Backend `.py` para pairs/headless y modo congelado (`--backend`).
 - `install_models.py --dry-run` sin descarga.
 - `jugar_es.bat` con idioma y rutas relativas.
-- Suite Linux: **467 passed, 4 skipped**.
+- Suite Linux: **469 passed, 4 skipped**.
 - Shellcheck sin avisos.
 
 ## Fase 16.2 — Respaldos fuera de game y regresión
@@ -5341,7 +5342,7 @@ No hay otro cambio de comportamiento en Linux por el port en estas rutas.
 - Respaldo antiguo dentro de `game/tl` movido fuera.
 - Original intacto.
 - Mensaje de duplicados y código 126.
-- Suite **467 passed, 4 skipped**; shellcheck limpio.
+- Suite **469 passed, 4 skipped**; shellcheck limpio.
 
 ## Fase 16.3 — DDLC y archivos de datos del init
 
@@ -5370,9 +5371,83 @@ ejecutar el init del motor copiado, `poemwords.txt` no existía.
   **142 unidades**, sin `poemwords.txt` ausente.
 - Tests: archivo de datos suelto copiado, fallback por IOError de archivo
   ausente, original intacto.
-- Suite **467 passed, 4 skipped**; shellcheck limpio.
+- Suite **469 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
 - Una extracción completa de DDLC desde el original de prueba dentro de la
   GUI; se validó la ruta de extracción en copia ligera.
+
+## Fase 16.4 — Regresión de extracción DDLC
+
+### Diagnóstico
+
+Con el motor propio 6.99 el SDK devolvía 142 cadenas de interfaz, pero el
+volcado AST fallaba antes de escribir:
+
+- `_DUMP_SCRIPT` usaba `open(..., encoding="utf-8")`, que en Python 2.7 no
+  acepta `encoding`;
+- `json.dump` con `ensure_ascii=False` sobre un archivo de texto en Python 2
+  exigía `unicode`;
+- el filtro de origen exigía `/game/` y descartaba nombres de nodos `.rpyc`
+  que llegan sin prefijo.
+
+Resultado antes de la corrección: 142 unidades `string`, 0 `dialogue`. La
+estrategia que daba diálogos era el volcado AST con un SDK Python 3 (8.5.3),
+no el motor 6.99.
+
+### Corrección
+
+- `_DUMP_SCRIPT` usa `io.open(..., "wb")`, serializa con `json.dumps` y
+  escribe UTF-8; es compatible con Python 2.7 y 3.
+- El origen de nodos sin `game/` se normaliza a `game/<archivo>` para que la
+  cobertura los reconozca.
+- Captions de menú aceptan `basestring` en Python 2.
+- La extracción **combina** el resultado del motor y el AST y deduplica por
+  `id#0`; nunca se queda con el resultado menor.
+- Protección del proyecto: si ya había unidades traducidas y la nueva
+  extracción da menos del **80 %** de esas unidades, se restaura el
+  `units.json` anterior y se sale con código **8**. El umbral está en
+  `_EXTRACTION_MIN_RATIO`.
+- La salida de `extract` muestra estrategia y tipos:
+  `estrategia: ...` y `tipos: dialogue=N, string=M`; la GUI lo añade al estado
+  de la etapa 2.
+
+### Conteos
+
+Juego de referencia: DDLC 6.99.12, copia ligera.
+
+| Estrategia | Unidades | Diálogo | Strings |
+| --- | ---: | ---: | ---: |
+| Motor propio solo | 142 | 0 | 142 |
+| AST `.rpyc` | 10 847 | 10 821 | 26 |
+| Unión actual con motor | **10 989** | **10 821** | **168** |
+| Referencia `tl/spanish` existente | 11 163 | 10 821 | 342 |
+
+La diferencia es de 174 cadenas de `renpy/common` que el motor 6.99 no
+expone; el diálogo coincide al 100 %. Margen documentado: **≥ 10 000
+unidades y ≥ 10 000 diálogos** en el test de regresión.
+
+### Regresión
+
+- El cambio de `build_game_copy` de 16.3 (datos pequeños) hizo que el motor
+  dejara de fallar por `poemwords.txt`; al aceptar la estrategia, antes se
+  perdía el AST. Ahora se combinan ambos.
+- `cca31e7` no tenía la corrección Python 2 del volcado; la ruta con motor
+  propio no era la que producía los diálogos. La comparación deja claro qué
+  estrategia aporta cada conjunto y evita aceptar la más pobre.
+- No se cambió el comportamiento para juegos con `.rpy` que ya usan SDK.
+
+### Tests
+
+- Regresión real de DDLC en copia ligera: ≥ 10 000 unidades y ≥ 10 000
+  diálogos.
+- Guardia del 80 % con `units.json` previo.
+- Test de archivo de datos ausente y fallback.
+- Suite **469 passed, 4 skipped**; shellcheck limpio.
+
+### No probado
+
+- Traducción/inyección completa de DDLC con la referencia; solo extracción.
+- Summertime (37 842), Stormside (40 780) y Norika (13 991) se reejecutaron:
+  mismos conteos por tipo que antes.

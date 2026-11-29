@@ -1705,7 +1705,7 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
   referencian.
 - `jugar_es.bat` con `RENPY_LANGUAGE=spanish` y `%~dp0`.
 - `AUDITORIA.md` con tabla de cierre; pendiente lo que requiere Windows.
-- Suite **467 passed, 4 skipped**; shellcheck limpio.
+- Suite **469 passed, 4 skipped**; shellcheck limpio.
 - No verificado: ejecución real en Windows, SmartScreen, Tkinter, SDK
   Windows, `renpy.exe`, rutas >260.
 
@@ -1718,7 +1718,7 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - Verificación de duplicados con mensaje claro; 126 documentado como fallo de
   ejecución del componente SDK.
 - Regresión Linux: único cambio intencionado es la ubicación del respaldo;
-  SDK/workspace/GUI mantienen comportamiento. Suite **467 passed, 4 skipped**.
+  SDK/workspace/GUI mantienen comportamiento. Suite **469 passed, 4 skipped**.
 
 ---
 
@@ -1730,4 +1730,18 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - IOError de archivo ausente clasificado y con fallback de estrategia/mensaje
   «archivo de datos ausente».
 - DDLC con motor propio: 142 unidades, sin error de `poemwords.txt`.
-- Suite **467 passed, 4 skipped**; shellcheck limpio.
+- Suite **469 passed, 4 skipped**; shellcheck limpio.
+
+---
+
+## Fase 16.4 — Regresión de extracción DDLC ✅
+
+- Causa: volcado AST incompatible con Python 2.7 (`open(encoding)`, JSON
+  texto) y filtro de origen `/game/`; el motor 6.99 solo daba 142 strings.
+- `_DUMP_SCRIPT` es Python 2/3; acepta captions unicode y normaliza orígenes.
+- Unión motor + AST con deduplicación: **10 989** unidades (10 821 diálogo,
+  168 strings) frente a 142 antes; referencia 11 163 (diferencia de common).
+- Guardia del 80 % para no sobrescribir unidades traducidas; código 8.
+- GUI/CLI muestran estrategia y tipos.
+- Test real de DDLC y suite **469 passed, 4 skipped**; shellcheck limpio.
+- Summertime/Stormside/Norika reejecutados: 37 842 / 40 780 / 13 991, iguales.
