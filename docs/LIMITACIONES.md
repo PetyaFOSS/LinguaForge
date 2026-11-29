@@ -102,3 +102,14 @@ lista de funciones futuras ni una promesa de cobertura.
   en inglés; el aviso de calidad indica cuántas revisar.
 - El texto incrustado en imágenes y las cadenas dinámicas fuera del
   diccionario siguen necesitando revisión manual o captura.
+
+
+## Imágenes
+
+- La traducción de imágenes es experimental y se ejecuta antes de jugar, no
+  durante la partida.
+- Solo se reemplazan etiquetas únicas con fondo plano y alta confianza; los
+  logos, menús compuestos y CGs se omiten para no dañar el arte.
+- Las imágenes dentro de `.rpa` todavía no se escanean; se necesitan imágenes
+  sueltas en `game/`.
+- El texto artístico puede requerir inpainting o edición manual.

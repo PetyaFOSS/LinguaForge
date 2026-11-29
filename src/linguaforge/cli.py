@@ -109,6 +109,28 @@ def _build_parser() -> _Parser:
     harvest.add_argument("--include-uncertain", action="store_true")
     harvest.set_defaults(func=_cmd_harvest)
 
+    images = sub.add_parser("images")
+    images_sub = images.add_subparsers(dest="images_command", required=True)
+    images_scan = images_sub.add_parser("scan")
+    images_scan.add_argument("--project", required=True)
+    images_scan.add_argument("--game-path")
+    images_scan.add_argument(
+        "--min-confidence", type=float, default=70.0
+    )
+    images_scan.add_argument("--limit", type=int)
+    images_scan.add_argument("--output")
+    images_scan.add_argument("--offline", action="store_true")
+    images_scan.add_argument("--ocr-language")
+    images_scan.set_defaults(func=_cmd_images_scan)
+    images_apply = images_sub.add_parser("apply")
+    images_apply.add_argument("--project", required=True)
+    images_apply.add_argument("--game-path", required=True)
+    images_apply.add_argument("--report")
+    images_apply.add_argument("--all", action="store_true")
+    images_apply.add_argument("--dry-run", action="store_true")
+    images_apply.add_argument("--font")
+    images_apply.set_defaults(func=_cmd_images_apply)
+
     review = sub.add_parser("review")
     review_sub = review.add_subparsers(dest="review_command", required=True)
     review_export = review_sub.add_parser("export")
@@ -851,6 +873,111 @@ def _cmd_inject(args: argparse.Namespace) -> int:
     if report.backup_path is not None:
         print(f"respaldo: {report.backup_path}")
     return 0
+
+
+def _images_root(args: argparse.Namespace, project: Project) -> Path:
+    root = Path(args.game_path).expanduser() if args.game_path else project.game_path
+    root = root.resolve()
+    if not (root / "game").is_dir() and not root.is_dir():
+        raise LinguaForgeError(f"no se encontró la carpeta game/ en {root}")
+    return root
+
+
+def _cmd_images_scan(args: argparse.Namespace) -> int:
+    from linguaforge.plugins.renpy.image_translation import (
+        report_payload,
+        scan_root,
+        translate_image_entries,
+    )
+
+    project = _project(args.project)
+    try:
+        root = _images_root(args, project)
+        ocr_language = args.ocr_language or {
+            "en": "eng",
+            "ru": "rus",
+            "es": "spa",
+            "fr": "fra",
+            "de": "deu",
+        }.get(project.config.project.source_lang, "eng")
+        entries = scan_root(
+            root,
+            min_confidence=args.min_confidence,
+            limit=args.limit,
+            language=ocr_language,
+        )
+        translate_image_entries(project, entries, offline=args.offline)
+        payload = report_payload(entries, root)
+        output = (
+            Path(args.output).expanduser()
+            if args.output
+            else project.workspace / "images_scan.json"
+        )
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(
+            __import__("json").dumps(payload, ensure_ascii=False, indent=2)
+            + "\n",
+            encoding="utf-8",
+        )
+        print(f"imágenes con texto: {payload['images_with_text']}")
+        print(f"regiones: {payload['regions']}")
+        print(f"seguras: {payload['safe_regions']}")
+        print(f"informe: {output}")
+        return 0
+    finally:
+        project.close()
+
+
+def _cmd_images_apply(args: argparse.Namespace) -> int:
+    from linguaforge.plugins.renpy.image_translation import (
+        apply_scan,
+        load_report,
+    )
+
+    project = _project(args.project)
+    original = project.game_path.expanduser().resolve()
+    try:
+        target = Path(args.game_path).expanduser().resolve()
+        if target == original:
+            print(
+                "error: no se puede aplicar imágenes sobre el juego original",
+                file=sys.stderr,
+            )
+            return 2
+        if not (target / "game").is_dir():
+            print(
+                f"error: --game-path no contiene game/: {target}",
+                file=sys.stderr,
+            )
+            return 2
+        report = (
+            Path(args.report).expanduser()
+            if args.report
+            else project.workspace / "images_scan.json"
+        )
+        if not report.is_file():
+            print(
+                f"error: no existe el informe de imágenes: {report}",
+                file=sys.stderr,
+            )
+            return 2
+        entries = load_report(report)
+        written, skipped, errors = apply_scan(
+            target,
+            entries,
+            only_safe=not args.all,
+            dry_run=args.dry_run,
+            font_path=args.font,
+        )
+        for error in errors:
+            print(f"aviso: {error}", file=sys.stderr)
+        print(f"regiones aplicadas: {written}")
+        print(f"imágenes omitidas: {skipped}")
+        if args.dry_run:
+            print("dry-run: no se escribió nada")
+        return 0
+    finally:
+        project.close()
 
 
 def _csv_text(units: list[TranslationUnit]) -> str:

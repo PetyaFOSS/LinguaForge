@@ -37,6 +37,8 @@ libretranslate = []
 # Ollama y las APIs en la nube usan urllib de la biblioteca estándar.
 ollama = []
 cloud = []
+# Extra opcional: traducción de texto incrustado en imágenes.
+images = ["pillow"]
 dev = ["pytest>=8"]
 
 [project.entry-points."linguaforge.engines"]

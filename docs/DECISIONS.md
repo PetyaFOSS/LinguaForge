@@ -78,6 +78,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 16.9 — Claves de cadenas y menús en juegos multiidioma](#fase-169--claves-de-cadenas-y-menús-en-juegos-multiidioma)
 - [Fase 16.10 — Juegos Windows con .exe](#fase-1610--juegos-windows-con-exe)
 - [Fase 16.11 — Calidad: contexto de escena, UI y OPUS big](#fase-1611--calidad-contexto-de-escena-ui-y-opus-big)
+- [Fase 16.12 — Traducción experimental de imágenes](#fase-1612--traducción-experimental-de-imágenes)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -5310,7 +5311,7 @@ comprobación de espacio del backend y el wrapper de `materialize` para
 - Backend `.py` para pairs/headless y modo congelado (`--backend`).
 - `install_models.py --dry-run` sin descarga.
 - `jugar_es.bat` con idioma y rutas relativas.
-- Suite Linux: **482 passed, 4 skipped**.
+- Suite Linux: **484 passed, 4 skipped**.
 - Shellcheck sin avisos.
 
 ## Fase 16.2 — Respaldos fuera de game y regresión
@@ -5349,7 +5350,7 @@ No hay otro cambio de comportamiento en Linux por el port en estas rutas.
 - Respaldo antiguo dentro de `game/tl` movido fuera.
 - Original intacto.
 - Mensaje de duplicados y código 126.
-- Suite **482 passed, 4 skipped**; shellcheck limpio.
+- Suite **484 passed, 4 skipped**; shellcheck limpio.
 
 ## Fase 16.3 — DDLC y archivos de datos del init
 
@@ -5378,7 +5379,7 @@ ejecutar el init del motor copiado, `poemwords.txt` no existía.
   **142 unidades**, sin `poemwords.txt` ausente.
 - Tests: archivo de datos suelto copiado, fallback por IOError de archivo
   ausente, original intacto.
-- Suite **482 passed, 4 skipped**; shellcheck limpio.
+- Suite **484 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5451,7 +5452,7 @@ unidades y ≥ 10 000 diálogos** en el test de regresión.
   diálogos.
 - Guardia del 80 % con `units.json` previo.
 - Test de archivo de datos ausente y fallback.
-- Suite **482 passed, 4 skipped**; shellcheck limpio.
+- Suite **484 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5493,7 +5494,7 @@ que Ren'Py prioriza.
 - Ida y vuelta de `write_archive`.
 - `rewrite_archive` reemplaza y añade entradas sin tocar el fuente.
 - Cobertura sintética de path traversal y cabecera inválida existente.
-- Suite Linux: **482 passed, 4 skipped**; shellcheck limpio.
+- Suite Linux: **484 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5845,3 +5846,51 @@ Se emite un aviso con el número para revisarlas; no se sobrescribe nada.
   OPUS la mejora viene de traducir oraciones completas y usar el modelo big.
 - No se ha descargado ningún modelo LLM en esta fase; Ollama queda como opción
   del usuario.
+
+## Fase 16.12 — Traducción experimental de imágenes
+
+### Enfoque
+
+La traducción de imágenes se hace **antes de jugar**, nunca con OCR en vivo.
+Así no se añade latencia ni se muestran cajas encima del juego.
+
+Comandos:
+
+```bash
+linguaforge images scan --project ... --offline
+linguaforge images apply --project ... --game-path <copia>
+```
+
+- `scan` recorre imágenes sueltas de la copia/original, ejecuta Tesseract,
+  traduce los bloques detectados y genera `workspace/images_scan.json`.
+- `apply` solo escribe en una copia, nunca en el original, y guarda respaldo
+  en `<copia>/linguaforge_backups/images/`.
+- El modo por defecto es conservador: solo aplica **una etiqueta única** con
+  fondo plano, confianza suficiente, contraste alto y texto traducido. Las
+  imágenes con varias regiones (logos, menús compuestos) se omiten.
+- Las letras se redibujan con una fuente del sistema y el color del texto
+  original; se ajusta el tamaño para que quepa.
+
+### Pruebas
+
+- GentleFall: 503 imágenes, OCR encontró 5 imágenes con texto (7 regiones) y
+  4 regiones seguras; todas pertenecen a un botón con logo y varias líneas,
+  por lo que `apply` las omite y no modifica nada.
+- Imagen sintética de prueba: botón plano `START` → `INICIO`, con respaldo y
+  sin cambiar el tamaño.
+- Prueba automática de OCR + re-render y de rechazo de imágenes con varias
+  regiones.
+
+### Límites
+
+- Las imágenes dentro de `.rpa` aún no se escanean; de momento se trabaja con
+  imágenes sueltas en `game/`.
+- Texto artístico, logotipos o CGs sobre dibujo necesitan inpainting/revisión
+  manual; el modo automático los omite.
+- OCR depende de Tesseract y del paquete de idioma (`eng` instalado; `rus`
+  requiere `tesseract-data-rus`).
+- `apply` no toca el flujo normal de extracción, traducción o inyección.
+
+### Dependencia
+
+El extra opcional `images` instala Pillow. Tesseract es un programa externo.
