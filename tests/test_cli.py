@@ -503,7 +503,7 @@ def test_extract_falls_back_to_game_engine(
     def fake_extract(project_obj, sdk=None):
         calls.append(sdk)
         if len(calls) == 1:
-            raise LinguaForgeError("No module named 'synthetic'")
+            raise LinguaForgeError("box_wrap no soportado por el SDK")
         return types.SimpleNamespace(units=[], warnings=[])
 
     def fake_materialize(game_root, destination):
@@ -871,3 +871,34 @@ def test_extract_protects_fewer_translated_units(
     assert "muchas menos" in captured.err
     assert len(units) == 10
     assert all(unit.target is not None for unit in units)
+
+
+def test_extract_auto_tolerant_after_module_failures(
+    tmp_path: Path, sample_game: Path, monkeypatch, capsys
+) -> None:
+    project = Project.create(tmp_path / "proj_auto_tolerant", sample_game)
+    calls: list[object] = []
+
+    def fake_extract(project_obj, sdk=None):
+        calls.append(sdk)
+        if len(calls) <= 2:
+            raise LinguaForgeError("No module named 'saga'")
+        return types.SimpleNamespace(units=[], warnings=[])
+
+    def fake_materialize(game_root, destination):
+        path = Path(destination)
+        path.mkdir(parents=True, exist_ok=True)
+        (path / "renpy.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        return path
+
+    monkeypatch.setattr("linguaforge.cli.pipeline.extract", fake_extract)
+    monkeypatch.setattr(
+        "linguaforge.plugins.renpy.sdk.materialize_game_engine_sdk",
+        fake_materialize,
+    )
+    code = main(["extract", "--project", str(project.path)])
+    captured = capsys.readouterr()
+    project.close()
+    assert code == 0
+    assert "reintentando automáticamente con extracción tolerante" in captured.err
+    assert len(calls) == 3

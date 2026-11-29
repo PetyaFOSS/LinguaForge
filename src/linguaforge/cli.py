@@ -305,6 +305,15 @@ def _fallbackable(message: str) -> bool:
     )
 
 
+def _tolerant_applicable(message: str) -> bool:
+    text = message.lower()
+    return (
+        "no module named" in text
+        or "modulenotfounderror" in text
+        or "módulos propios" in text
+    )
+
+
 def _setup_tolerant() -> tuple[Path, str | None, str | None, str]:
     directory = Path(tempfile.mkdtemp(prefix="linguaforge-tolerant-"))
     log = directory / "modules.log"
@@ -416,6 +425,30 @@ def _cmd_extract(args: argparse.Namespace) -> int:
                 "demasiados imports ausentes para extracción tolerante"
             )
 
+        def auto_tolerant(sdk_path, error, label):
+            nonlocal tolerant_dir, tolerant_previous_path
+            nonlocal tolerant_previous_log, tolerant_log, strategy_used
+            if args.tolerant_imports or not _tolerant_applicable(str(error)):
+                return None
+            args.tolerant_imports = True
+            (
+                tolerant_dir,
+                tolerant_previous_path,
+                tolerant_previous_log,
+                tolerant_log,
+            ) = _setup_tolerant()
+            print(
+                "aviso: el SDK falló por módulos propios; reintentando "
+                "automáticamente con extracción tolerante (puede ser parcial)",
+                file=sys.stderr,
+            )
+            result, retry_error = run_strategy(sdk_path)
+            if result is None:
+                strategies.append(f"tolerante: {retry_error}")
+                return None
+            strategy_used = f"{label} (tolerante)"
+            return result
+
         if args.game_engine and args.sdk:
             print(
                 "error: --game-engine y --sdk son incompatibles",
@@ -437,16 +470,22 @@ def _cmd_extract(args: argparse.Namespace) -> int:
             result, error = run_strategy(sdk)
             if result is None:
                 strategies.append(f"motor del juego: {error}")
-                raise error  # type: ignore[misc]
-            strategy_used = "motor del juego"
+                result = auto_tolerant(sdk, error, "motor del juego")
+                if result is None:
+                    raise error  # type: ignore[misc]
+            if strategy_used == "SDK":
+                strategy_used = "motor del juego"
         elif args.sdk:
             sdk = args.sdk
             _warn_sdk_mismatch(game_version, sdk)
             result, error = run_strategy(sdk)
             if result is None:
                 strategies.append(f"SDK {sdk}: {error}")
-                raise error  # type: ignore[misc]
-            strategy_used = "SDK explícito"
+                result = auto_tolerant(sdk, error, "SDK explícito")
+                if result is None:
+                    raise error  # type: ignore[misc]
+            if strategy_used == "SDK":
+                strategy_used = "SDK explícito"
         else:
             configured = _configured_sdk(project)
             sdks = discover_sdks([configured] if configured else [])
@@ -466,7 +505,9 @@ def _cmd_extract(args: argparse.Namespace) -> int:
             result, error = run_strategy(sdk)
             if result is None:
                 strategies.append(f"SDK recomendado: {error}")
-                if not _fallbackable(str(error)):
+                if _tolerant_applicable(str(error)):
+                    result = auto_tolerant(sdk, error, "SDK recomendado")
+                if result is None and not _fallbackable(str(error)):
                     raise error  # type: ignore[misc]
             else:
                 strategy_used = "SDK recomendado"
@@ -490,11 +531,16 @@ def _cmd_extract(args: argparse.Namespace) -> int:
             result, error = run_strategy(str(temp_sdk))
             if result is None:
                 strategies.append(f"motor del juego: {error}")
-                raise _GameIncompatibleError(
-                    "No se pudo extraer el juego. Estrategias probadas: "
-                    + "; ".join(strategies)
-                ) from error
-            strategy_used = "motor del juego"
+                result = auto_tolerant(
+                    str(temp_sdk), error, "motor del juego"
+                )
+                if result is None:
+                    raise _GameIncompatibleError(
+                        "No se pudo extraer el juego. Estrategias probadas: "
+                        + "; ".join(strategies)
+                    ) from error
+            if strategy_used == "SDK":
+                strategy_used = "motor del juego"
 
         if tolerant_log and Path(tolerant_log).is_file():
             modules = sorted(

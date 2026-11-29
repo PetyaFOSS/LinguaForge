@@ -72,6 +72,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 16.3 — DDLC y archivos de datos del init](#fase-163--ddlc-y-archivos-de-datos-del-init)
 - [Fase 16.4 — Regresión de extracción DDLC](#fase-164--regresión-de-extracción-ddlc)
 - [Fase 16.5 — Archivos empaquetados: RPA-1/2/3 y escritor](#fase-165--archivos-empaquetados-rpa-123-y-escritor)
+- [Fase 16.6 — Extracción tolerante automática](#fase-166--extracción-tolerante-automática)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -5304,7 +5305,7 @@ comprobación de espacio del backend y el wrapper de `materialize` para
 - Backend `.py` para pairs/headless y modo congelado (`--backend`).
 - `install_models.py --dry-run` sin descarga.
 - `jugar_es.bat` con idioma y rutas relativas.
-- Suite Linux: **472 passed, 4 skipped**.
+- Suite Linux: **473 passed, 4 skipped**.
 - Shellcheck sin avisos.
 
 ## Fase 16.2 — Respaldos fuera de game y regresión
@@ -5343,7 +5344,7 @@ No hay otro cambio de comportamiento en Linux por el port en estas rutas.
 - Respaldo antiguo dentro de `game/tl` movido fuera.
 - Original intacto.
 - Mensaje de duplicados y código 126.
-- Suite **472 passed, 4 skipped**; shellcheck limpio.
+- Suite **473 passed, 4 skipped**; shellcheck limpio.
 
 ## Fase 16.3 — DDLC y archivos de datos del init
 
@@ -5372,7 +5373,7 @@ ejecutar el init del motor copiado, `poemwords.txt` no existía.
   **142 unidades**, sin `poemwords.txt` ausente.
 - Tests: archivo de datos suelto copiado, fallback por IOError de archivo
   ausente, original intacto.
-- Suite **472 passed, 4 skipped**; shellcheck limpio.
+- Suite **473 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5445,7 +5446,7 @@ unidades y ≥ 10 000 diálogos** en el test de regresión.
   diálogos.
 - Guardia del 80 % con `units.json` previo.
 - Test de archivo de datos ausente y fallback.
-- Suite **472 passed, 4 skipped**; shellcheck limpio.
+- Suite **473 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5487,10 +5488,46 @@ que Ren'Py prioriza.
 - Ida y vuelta de `write_archive`.
 - `rewrite_archive` reemplaza y añade entradas sin tocar el fuente.
 - Cobertura sintética de path traversal y cabecera inválida existente.
-- Suite Linux: **472 passed, 4 skipped**; shellcheck limpio.
+- Suite Linux: **473 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
 - Un juego real con RPA-1.0; la prueba es sintética.
 - Cifrados/formatos personalizados no estándar: se rechazan de forma segura.
 - RPA con claves o índices que no sigan el pickle estándar.
+
+## Fase 16.6 — Extracción tolerante automática
+
+Cuando la extracción normal termina con un error de módulo propio
+(`No module named` / `ModuleNotFoundError`), el CLI no se detiene en el
+mensaje de «juego no compatible»:
+
+1. activa stubs de importación **solo en la copia**;
+2. reintenta la estrategia actual;
+3. si funciona, devuelve las unidades con el aviso de que el resultado puede
+   ser parcial;
+4. si también falla, aplica la cadena normal (motor del juego) y, si no queda
+   ninguna, termina en código 9 con la lista de estrategias.
+
+La opción explícita `--tolerant-imports` sigue funcionando igual. La GUI ya no
+necesita que el usuario pulse el reintento para este caso, aunque conserva el
+botón para los errores que lleguen a código 9.
+
+El reintento tolerante se prueba **antes** de caer al motor del juego cuando el
+error es de módulos; así no se pierde un SDK que sí puede extraer el juego. La
+etiqueta de `estrategia:` indica qué ruta funcionó: `SDK recomendado
+(tolerante)`, `SDK explícito (tolerante)` o `motor del juego (tolerante)`.
+
+### Comprobación real
+
+Summertime, sin `--tolerant-imports` (solo `extract --project`):
+
+- antes: error de `saga` y mensaje de juego no compatible;
+- ahora: reintento tolerante automático, módulos `saga` y `saga.pref`
+  sustituidos, **37 842 unidades** (37 164 diálogo, 678 strings), igual que
+  con la opción manual.
+
+Con `--game-engine` el motor propio de Summertime sigue fallando con `saga`;
+la tolerante no puede rescatar esa ruta porque el módulo que trae el juego no
+es sustituible en su copia. La ruta recomendada (SDK) sí funciona y es la que
+usa la GUI por defecto.
