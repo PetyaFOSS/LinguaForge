@@ -1660,3 +1660,20 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - La ventana queda limpia cuando la casilla está desmarcada.
 - `pytest -q -ra`: **442 passed, 4 skipped**; shellcheck limpio.
 - No probado: ciclo completo sobre la copia real de DDLC.
+
+---
+
+## Fase 15.0 — Cierre del flujo en Linux ✅
+
+- Corregida la 14.5 no commiteada: `src/linguaforge/__main__.py` permite
+  `python -m linguaforge`; la GUI usa `harvest` y `inject` a través del mismo
+  intérprete/paquete.
+- GUI: localiza proyecto/captura, muestra leídas/nuevas, ofrece reinyectar sin
+  captura y deja la copia limpia.
+- `harvest` avisa de captura vacía o ausente y muestra rutas probadas.
+- Captura entre sesiones: ya fusiona el JSON previo (`_lf_capture_load`).
+- Errores de proyecto inexistente o sin `linguaforge.toml` con sugerencia.
+- Nuevo `docs/LIMITACIONES.md`.
+- `pytest -q -ra`: **447 passed, 4 skipped**; benchmark ejecutado aparte.
+- No probado: ventana real bajo `xvfb`, instalación de OPUS big, juego real
+  para `LINGUAFORGE_TEST_GAME`.

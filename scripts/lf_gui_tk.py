@@ -24,6 +24,8 @@ from lf_gui_core import (  # noqa: E402
     HeadlessRunner,
     build_env,
     default_paths,
+    harvest_command,
+    inject_command,
     exit_message,
     filter_sdk_lines,
     install_command,
@@ -490,15 +492,9 @@ class LinguaForgeApp:
                 "Importar captura", "Selecciona primero un juego."
             )
             return
-        _copy, project = default_paths(game)
+        copy, project = default_paths(game)
         completed = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "linguaforge",
-                "harvest",
-                str(project),
-            ],
+            harvest_command(project),
             cwd=str(SCRIPT_DIR.parent),
             capture_output=True,
             text=True,
@@ -506,8 +502,24 @@ class LinguaForgeApp:
         output = (completed.stdout or "") + (completed.stderr or "")
         if completed.returncode != 0:
             messagebox.showerror("Importar captura", output.strip() or "Error")
+            return
+        messagebox.showinfo("Importar captura", output.strip() or "Hecho")
+        if not messagebox.askyesno(
+            "Reinyectar",
+            "¿Reinyectar ahora la copia sin modo de captura para dejarla limpia?",
+        ):
+            return
+        reinject = subprocess.run(
+            inject_command(project, copy),
+            cwd=str(SCRIPT_DIR.parent),
+            capture_output=True,
+            text=True,
+        )
+        reinject_output = (reinject.stdout or "") + (reinject.stderr or "")
+        if reinject.returncode != 0:
+            messagebox.showerror("Reinyectar", reinject_output.strip() or "Error")
         else:
-            messagebox.showinfo("Importar captura", output.strip() or "Hecho")
+            messagebox.showinfo("Reinyectar", reinject_output.strip() or "Hecho")
 
     def _save_conf(self) -> None:
         pair = self._selected_pair()

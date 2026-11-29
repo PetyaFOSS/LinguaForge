@@ -65,6 +65,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 14.2 — Escape correcto y validación estática de cadenas](#fase-142--escape-correcto-y-validación-estática-de-cadenas)
 - [Fase 14.4 — Importación de capturas segura](#fase-144--importación-de-capturas-segura)
 - [Fase 14.6 — Retirada de captura previa al inyectar](#fase-146--retirada-de-captura-previa-al-inyectar)
+- [Fase 15.0 — Cierre del flujo en Linux](#fase-150--cierre-del-flujo-en-linux)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -5109,3 +5110,71 @@ nombres de archivo dentro de los archivos empaquetados.
 
 - Repetir el ciclo completo sobre la copia real de DDLC; se validó con copias
   sintéticas y la suite.
+
+## Fase 15.0 — Cierre del flujo en Linux
+
+### Estado de la 14.5
+
+La Fase 14.5 no estaba commiteada. La GUI llamaba a
+`python -m linguaforge harvest`, pero no existía
+`src/linguaforge/__main__.py`; el comando fallaba con
+`No module named linguaforge.__main__`.
+
+Se añadió `src/linguaforge/__main__.py`, que delega en `linguaforge.cli.main`.
+Es la opción más robusta porque usa el mismo intérprete del venv que el resto
+del frontal y no depende de que `linguaforge` esté en `PATH`.
+
+### Importación desde la GUI
+
+- La GUI llama a `harvest` con el proyecto calculado a partir del juego, sin
+  pedir rutas a mano; el CLI busca la captura en la copia y sus rutas
+  habituales.
+- Tras importar, la ventana muestra el informe y ofrece **reinyectar sin
+  captura**. La reinyección usa `inject --game-path <copia> --overwrite`, que
+  deja la copia limpia conforme a 14.6.
+- Si no hay captura, el CLI muestra las rutas probadas y explica que hay que
+  activar el modo, jugar la copia y recorrer los menús.
+- Si la captura está vacía, se avisa y se mantiene el proyecto sin cambios.
+
+### Captura entre sesiones
+
+La captura **fusiona** el JSON anterior al arrancar (`_lf_capture_load`) y
+vuelca la unión del `set` en cada sesión. No se pierde lo capturado
+anteriormente. La documentación de usuario lo indica y hay un test que
+comprueba la presencia de la carga/unión en el script generado.
+
+### Errores de ruta
+
+`_project` comprueba antes de cargar:
+
+- si la ruta no existe: `el proyecto <ruta> no existe; sugerencia: revisa
+  <HOME>/proyectos`;
+- si no es un directorio;
+- si falta `linguaforge.toml`: `no es un proyecto de LinguaForge (falta
+  <archivo>)`.
+
+No se muestra el `No such file or directory` crudo de Python.
+
+### Tests omitidos
+
+| Test | Motivo | Se activa con |
+| --- | --- | --- |
+| `test_tk_smoke_under_xvfb` | no hay `xvfb-run` | instalar `xvfb-run` |
+| `test_fake_zenity_offers_opus_install` | el modelo OPUS-MT big ya está instalado | un entorno sin el modelo big |
+| `test_real_game_is_read_only` | falta `LINGUAFORGE_TEST_GAME` | definir un juego real y `RENPY_SDK` |
+| `test_tm_fuzzy_realistic_benchmark` | benchmark opt-in | `pytest --run-benchmark` |
+
+### Limitaciones
+
+Se añadió `docs/LIMITACIONES.md` con cobertura de captura, fuentes sin
+acentos, SL2 solo `.rpyc`, calidad no medida y validación limitada a Linux
+sin entorno gráfico automatizado.
+
+### Tests de esta fase
+
+- `python -m linguaforge` funciona; GUI usa los mismos helpers de comando.
+- Proyecto inexistente/sin configuración con mensajes claros.
+- Captura/reinyección desde la GUI (comandos) y fusión entre sesiones.
+- `pytest -q -ra`: **447 passed, 4 skipped** (el benchmark se ejecutó aparte
+  con `--run-benchmark`; ver informe final).
+- `shellcheck -x scripts/*.sh scripts/lib/*.sh`: sin avisos.

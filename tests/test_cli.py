@@ -775,3 +775,26 @@ def test_inject_capture_keeps_capture(
     assert rpyc.is_file()
     assert data.is_file()
     assert "captura previa retirada" not in captured.out
+
+
+def test_harvest_missing_project_has_friendly_error(tmp_path: Path, capsys) -> None:
+    missing = tmp_path / "no_existe"
+    code = main(["harvest", str(missing)])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert f"el proyecto {missing} no existe" in captured.err
+    assert "sugerencia" in captured.err
+    assert "No such file or directory" not in captured.err
+
+
+def test_inject_project_without_config_has_friendly_error(
+    tmp_path: Path, capsys
+) -> None:
+    project = tmp_path / "sin_config"
+    project.mkdir()
+    code = main(["inject", "--project", str(project)])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "no es un proyecto de LinguaForge" in captured.err
+    assert "falta" in captured.err
+    assert "No such file or directory" not in captured.err

@@ -203,3 +203,11 @@ def test_harvest_cli_dry_run_does_not_write(tmp_path: Path, sample_game: Path, c
     assert code == 0
     assert "dry-run: no se escribió nada" in output
     assert before == after
+
+
+def test_capture_script_merges_previous_session() -> None:
+    text = capture_script()
+    assert "_lf_capture_load" in text
+    assert "json.load" in text
+    assert "_lf_capture_strings.add" in text
+    assert "zz_linguaforge_capture.json" in text

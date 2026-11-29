@@ -384,3 +384,36 @@ def test_shell_passes_tolerant_flag(tmp_path: Path) -> None:
     assert "Extracción tolerante: puede ser parcial" in text
     assert "LF_CAPTURE" in text
     assert "--capture" in text
+
+
+def test_gui_cli_helpers_use_module_entrypoint(tmp_path: Path) -> None:
+    assert core.harvest_command(tmp_path / "proyecto") == [
+        sys.executable,
+        "-m",
+        "linguaforge",
+        "harvest",
+        str(tmp_path / "proyecto"),
+    ]
+    assert core.inject_command(tmp_path / "proyecto", tmp_path / "copia") == [
+        sys.executable,
+        "-m",
+        "linguaforge",
+        "inject",
+        "--project",
+        str(tmp_path / "proyecto"),
+        "--game-path",
+        str(tmp_path / "copia"),
+        "--overwrite",
+    ]
+
+
+def test_python_module_entrypoint_runs() -> None:
+    completed = subprocess.run(
+        [sys.executable, "-m", "linguaforge", "--help"],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert completed.returncode == 0
+    assert "harvest" in completed.stdout

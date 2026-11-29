@@ -11,6 +11,7 @@ import queue
 import re
 import signal
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -198,6 +199,26 @@ def load_engines(script: str | Path) -> list[Engine]:
 def build_command(script: str | Path) -> list[str]:
     """Orden sin shell para el flujo headless."""
     return ["bash", str(script), "--headless"]
+
+
+def cli_command(*arguments: str) -> list[str]:
+    """Invoca el mismo intérprete y paquete que el resto del frontal."""
+    return [sys.executable, "-m", "linguaforge", *arguments]
+
+
+def harvest_command(project: str | Path) -> list[str]:
+    return cli_command("harvest", str(project))
+
+
+def inject_command(project: str | Path, copy: str | Path) -> list[str]:
+    return cli_command(
+        "inject",
+        "--project",
+        str(project),
+        "--game-path",
+        str(copy),
+        "--overwrite",
+    )
 
 
 def build_env(

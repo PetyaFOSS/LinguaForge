@@ -153,7 +153,25 @@ def _build_parser() -> _Parser:
 
 
 def _project(directory: str) -> Project:
-    return Project.load(directory)
+    path = Path(directory).expanduser()
+    projects_dir = Path.home() / "proyectos"
+    if not path.exists():
+        raise LinguaForgeError(
+            f"el proyecto {path} no existe; "
+            f"sugerencia: revisa {projects_dir}"
+        )
+    if not path.is_dir():
+        raise LinguaForgeError(
+            f"el proyecto {path} no es un directorio; "
+            f"sugerencia: revisa {projects_dir}"
+        )
+    config = path / "linguaforge.toml"
+    if not config.is_file():
+        raise LinguaForgeError(
+            f"no es un proyecto de LinguaForge (falta {config}); "
+            f"sugerencia: revisa {projects_dir}"
+        )
+    return Project.load(path)
 
 
 def _cmd_detect(args: argparse.Namespace) -> int:
@@ -512,7 +530,11 @@ def _cmd_harvest(args: argparse.Namespace) -> int:
                 project.game_path, project.path
             )
         if capture_path is None or not capture_path.is_file():
-            print("error: no se encontró la captura", file=sys.stderr)
+            print(
+                "error: no se encontró la captura; activa el modo de captura, "
+                "juega la copia y recorre los menús en una sola sesión",
+                file=sys.stderr,
+            )
             for path in tried:
                 print(f"  probado: {path}", file=sys.stderr)
             return 2
@@ -522,6 +544,12 @@ def _cmd_harvest(args: argparse.Namespace) -> int:
         except (OSError, ValueError) as exc:
             print(f"error: captura inválida: {exc}", file=sys.stderr)
             return 2
+        if not strings:
+            print(
+                "aviso: la captura está vacía; activa el modo de captura, "
+                "juega la copia y recorre los menús",
+                file=sys.stderr,
+            )
         units = project.load_units()
         merged, report = harvest_units(
             project.game_path,

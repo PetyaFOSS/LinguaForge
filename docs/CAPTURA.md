@@ -66,7 +66,8 @@ Si quieres incluir las cadenas dudosas (probable español o glitch), usa
 `--include-uncertain`.
 
 En la ventana, el botón «Importar captura» ejecuta este paso para el proyecto
-y la copia actuales.
+y la copia actuales, muestra leídas/nuevas y ofrece reinyectar sin captura
+para dejar la copia limpia.
 
 ## 4. Volver a inyectar
 
