@@ -77,6 +77,12 @@ linguaforge inject --project /ruta/proyecto --game-path /ruta/copia
 Las cadenas nuevas se publican en `game/tl/<idioma>/zz_linguaforge_strings.rpy`
 junto con las demás. No se duplica un `old` ya presente.
 
+Si no pasas `--capture` y la copia tiene una captura anterior de LinguaForge,
+`inject` retira `zz_linguaforge_capture.rpy`, `.rpyc` y `.json` para dejar la
+copia limpia. Solo lo hace si el `.rpy` lleva la cabecera de LinguaForge; un
+archivo ajeno con el mismo nombre se conserva. Con `--dry-run` solo informa
+de lo que retiraría.
+
 ## 5. Repetir
 
 Puedes jugar otra vez con la captura activa; el archivo se fusiona con el

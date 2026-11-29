@@ -653,3 +653,125 @@ def test_inject_repairs_generated_files_without_recopying(
     assert "translate spanish strings:" in repaired
     assert keep.read_text(encoding="utf-8") == "no tocar"
     assert hash_tree(sample_game) == before_original
+
+
+def _capture_files(copy: Path) -> tuple[Path, Path, Path]:
+    from linguaforge.plugins.renpy.capture import capture_script
+
+    game = copy / "game"
+    rpy = game / "zz_linguaforge_capture.rpy"
+    rpyc = game / "zz_linguaforge_capture.rpyc"
+    data = game / "zz_linguaforge_capture.json"
+    rpy.write_text(capture_script(), encoding="utf-8")
+    rpyc.write_bytes(b"compiled")
+    data.write_text('{"schema": 1, "strings": []}', encoding="utf-8")
+    return rpy, rpyc, data
+
+
+def test_inject_without_capture_removes_previous_capture(
+    tmp_path: Path, sample_game: Path, hash_tree, capsys
+) -> None:
+    project = _injectable_project(tmp_path, sample_game)
+    copy = tmp_path / "copia_limpiar"
+    shutil.copytree(sample_game, copy)
+    rpy, rpyc, data = _capture_files(copy)
+    before = hash_tree(sample_game)
+    code = main(
+        [
+            "inject",
+            "--project",
+            str(project),
+            "--game-path",
+            str(copy),
+            "--overwrite",
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 0
+    assert "captura previa retirada (3 archivos)" in captured.out
+    assert not rpy.exists()
+    assert not rpyc.exists()
+    assert not data.exists()
+    assert hash_tree(sample_game) == before
+
+
+def test_inject_keeps_capture_without_linguaforge_marker(
+    tmp_path: Path, sample_game: Path, capsys
+) -> None:
+    project = _injectable_project(tmp_path, sample_game)
+    copy = tmp_path / "copia_ajena"
+    shutil.copytree(sample_game, copy)
+    game = copy / "game"
+    rpy = game / "zz_linguaforge_capture.rpy"
+    rpyc = game / "zz_linguaforge_capture.rpyc"
+    data = game / "zz_linguaforge_capture.json"
+    rpy.write_text("# archivo ajeno\n", encoding="utf-8")
+    rpyc.write_bytes(b"ajeno")
+    data.write_text("{}", encoding="utf-8")
+    code = main(
+        [
+            "inject",
+            "--project",
+            str(project),
+            "--game-path",
+            str(copy),
+            "--overwrite",
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 0
+    assert "captura previa retirada" not in captured.out
+    assert rpy.is_file()
+    assert rpyc.is_file()
+    assert data.is_file()
+
+
+def test_inject_dry_run_reports_capture_without_deleting(
+    tmp_path: Path, sample_game: Path, capsys
+) -> None:
+    project = _injectable_project(tmp_path, sample_game)
+    copy = tmp_path / "copia_dry"
+    shutil.copytree(sample_game, copy)
+    rpy, rpyc, data = _capture_files(copy)
+    code = main(
+        [
+            "inject",
+            "--project",
+            str(project),
+            "--game-path",
+            str(copy),
+            "--dry-run",
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 0
+    assert "captura previa a retirar (3 archivos)" in captured.out
+    assert rpy.is_file()
+    assert rpyc.is_file()
+    assert data.is_file()
+
+
+def test_inject_capture_keeps_capture(
+    tmp_path: Path, sample_game: Path, capsys
+) -> None:
+    project = _injectable_project(tmp_path, sample_game)
+    copy = tmp_path / "copia_captura"
+    shutil.copytree(sample_game, copy)
+    rpy, rpyc, data = _capture_files(copy)
+    code = main(
+        [
+            "inject",
+            "--project",
+            str(project),
+            "--game-path",
+            str(copy),
+            "--overwrite",
+            "--capture",
+        ]
+    )
+    captured = capsys.readouterr()
+    assert code == 0
+    assert rpy.is_file()
+    assert rpyc.is_file()
+    assert data.is_file()
+    assert "captura previa retirada" not in captured.out

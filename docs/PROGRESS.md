@@ -1648,3 +1648,15 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - `pytest -q -ra`: **438 passed, 4 skipped**; shellcheck limpio.
 - No probado: partida visual completa, resolución de etiquetas de imagen,
   botón GUI bajo `xvfb`.
+
+---
+
+## Fase 14.6 — Retirada de captura previa al inyectar ✅
+
+- `inject` sin `--capture` retira `.rpy`, `.rpyc` y `.json` de una captura
+  previa solo si el `.rpy` lleva la cabecera de LinguaForge.
+- Una copia con archivos ajenos con el mismo nombre los conserva.
+- `--dry-run` informa sin borrar; `--capture` conserva.
+- La ventana queda limpia cuando la casilla está desmarcada.
+- `pytest -q -ra`: **442 passed, 4 skipped**; shellcheck limpio.
+- No probado: ciclo completo sobre la copia real de DDLC.

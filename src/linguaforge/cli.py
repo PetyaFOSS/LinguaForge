@@ -30,6 +30,7 @@ from linguaforge.core.plugin_loader import (
     select_engine,
 )
 from linguaforge.core.project import Project
+from linguaforge.plugins.renpy.capture import remove_capture_files
 from linguaforge.providers.manual_provider import ManualProvider
 
 
@@ -679,6 +680,13 @@ def _cmd_inject(args: argparse.Namespace) -> int:
     finally:
         project.config.project.game_path = original_value
         project.close()
+    if not args.capture and target != original_path:
+        removed = remove_capture_files(target, dry_run=args.dry_run)
+        if removed:
+            if args.dry_run:
+                print(f"captura previa a retirar ({len(removed)} archivos)")
+            else:
+                print(f"captura previa retirada ({len(removed)} archivos)")
     if args.dry_run:
         print(f"destino: {target}")
         for path in report.written_files:

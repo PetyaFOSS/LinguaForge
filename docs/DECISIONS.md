@@ -64,6 +64,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 14.1 — Verificación final no bloqueante](#fase-141--verificación-final-no-bloqueante)
 - [Fase 14.2 — Escape correcto y validación estática de cadenas](#fase-142--escape-correcto-y-validación-estática-de-cadenas)
 - [Fase 14.4 — Importación de capturas segura](#fase-144--importación-de-capturas-segura)
+- [Fase 14.6 — Retirada de captura previa al inyectar](#fase-146--retirada-de-captura-previa-al-inyectar)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -5078,3 +5079,33 @@ nombres de archivo dentro de los archivos empaquetados.
 - Reproducir la partida completa de DDLC con pantalla real.
 - Resolver las etiquetas `Image '…'` del juego; no son archivos de la copia.
 - Probar el botón de la ventana bajo `xvfb`.
+
+## Fase 14.6 — Retirada de captura previa al inyectar
+
+### Comportamiento
+
+- `inject` sin `--capture` comprueba `game/zz_linguaforge_capture.rpy`.
+- Solo actúa si el archivo empieza por la cabecera generada:
+  `# Archivo generado por LinguaForge: modo de captura.`
+- Si la cabecera es válida, retira `.rpy`, `.rpyc` y `.json` de esa captura.
+- Nunca toca el juego original: el bloqueo de `inject` sobre el original sigue
+  vigente y la limpieza se omite cuando el destino es el original.
+- Informa una sola vez: `captura previa retirada (N archivos)`.
+- `--dry-run` informa `captura previa a retirar (N archivos)` y no borra.
+- `--capture` conserva los archivos existentes; el flujo de la ventana pasa
+  `--capture` solo con la casilla marcada.
+
+### Tests
+
+- Captura marcada + inject sin flag: desaparecen los tres archivos y el
+  original no cambia.
+- Mismo nombre sin cabecera: no se borra.
+- `--dry-run`: no se borra.
+- `--capture`: se conserva.
+- `pytest -q -ra`: **442 passed, 4 skipped**.
+- `shellcheck -x scripts/*.sh scripts/lib/*.sh`: sin avisos.
+
+### No probado
+
+- Repetir el ciclo completo sobre la copia real de DDLC; se validó con copias
+  sintéticas y la suite.

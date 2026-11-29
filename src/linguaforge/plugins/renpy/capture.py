@@ -14,6 +14,7 @@ from linguaforge.plugins.renpy import tl_parser
 
 CAPTURE_FILE = "zz_linguaforge_capture.json"
 CAPTURE_SCRIPT = "zz_linguaforge_capture.rpy"
+CAPTURE_MARKER = "# Archivo generado por LinguaForge: modo de captura."
 SCHEMA = 1
 
 _TAG_RE = re.compile(r"\{[^{}]*\}|\[[^\[\]]*\]")
@@ -138,7 +139,7 @@ def find_capture(
 
 def capture_script() -> str:
     """Código compatible con Python 2.7 y 3 que envuelve translate_string."""
-    return r'''# Archivo generado por LinguaForge: modo de captura.
+    return CAPTURE_MARKER + r'''
 init 999 python:
     import io
     import json
@@ -245,6 +246,39 @@ init 999 python:
         except Exception:
             pass
 '''
+
+
+def remove_capture_files(
+    game_root: Path | str, *, dry_run: bool = False
+) -> list[Path]:
+    """Retira una captura generada por LinguaForge, solo si es nuestra."""
+    root = Path(game_root)
+    game = root / "game" if (root / "game").is_dir() else root
+    script = game / CAPTURE_SCRIPT
+    if not script.is_file():
+        return []
+    try:
+        text = script.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return []
+    if not text.startswith(CAPTURE_MARKER):
+        return []
+    candidates = [
+        script,
+        game / (CAPTURE_SCRIPT + "c"),
+        game / CAPTURE_FILE,
+    ]
+    existing = [path for path in candidates if path.is_file()]
+    if not existing or dry_run:
+        return existing
+    removed: list[Path] = []
+    for path in existing:
+        try:
+            path.unlink()
+        except OSError:
+            continue
+        removed.append(path)
+    return removed
 
 
 def load_capture(path: Path | str) -> list[str]:
