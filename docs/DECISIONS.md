@@ -71,6 +71,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 16.2 — Respaldos fuera de game y regresión](#fase-162--respaldos-fuera-de-game-y-regresión)
 - [Fase 16.3 — DDLC y archivos de datos del init](#fase-163--ddlc-y-archivos-de-datos-del-init)
 - [Fase 16.4 — Regresión de extracción DDLC](#fase-164--regresión-de-extracción-ddlc)
+- [Fase 16.5 — Archivos empaquetados: RPA-1/2/3 y escritor](#fase-165--archivos-empaquetados-rpa-123-y-escritor)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -5303,7 +5304,7 @@ comprobación de espacio del backend y el wrapper de `materialize` para
 - Backend `.py` para pairs/headless y modo congelado (`--backend`).
 - `install_models.py --dry-run` sin descarga.
 - `jugar_es.bat` con idioma y rutas relativas.
-- Suite Linux: **469 passed, 4 skipped**.
+- Suite Linux: **472 passed, 4 skipped**.
 - Shellcheck sin avisos.
 
 ## Fase 16.2 — Respaldos fuera de game y regresión
@@ -5342,7 +5343,7 @@ No hay otro cambio de comportamiento en Linux por el port en estas rutas.
 - Respaldo antiguo dentro de `game/tl` movido fuera.
 - Original intacto.
 - Mensaje de duplicados y código 126.
-- Suite **469 passed, 4 skipped**; shellcheck limpio.
+- Suite **472 passed, 4 skipped**; shellcheck limpio.
 
 ## Fase 16.3 — DDLC y archivos de datos del init
 
@@ -5371,7 +5372,7 @@ ejecutar el init del motor copiado, `poemwords.txt` no existía.
   **142 unidades**, sin `poemwords.txt` ausente.
 - Tests: archivo de datos suelto copiado, fallback por IOError de archivo
   ausente, original intacto.
-- Suite **469 passed, 4 skipped**; shellcheck limpio.
+- Suite **472 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5444,10 +5445,52 @@ unidades y ≥ 10 000 diálogos** en el test de regresión.
   diálogos.
 - Guardia del 80 % con `units.json` previo.
 - Test de archivo de datos ausente y fallback.
-- Suite **469 passed, 4 skipped**; shellcheck limpio.
+- Suite **472 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
 - Traducción/inyección completa de DDLC con la referencia; solo extracción.
 - Summertime (37 842), Stormside (40 780) y Norika (13 991) se reejecutaron:
   mismos conteos por tipo que antes.
+
+## Fase 16.5 — Archivos empaquetados: RPA-1/2/3 y escritor
+
+### Cobertura
+
+- **RPA-3.0**: cabecera con clave XOR, índice zlib + pickle.
+- **RPA-2.0**: cabecera sin clave.
+- **RPA-1.0**: se reconoce la cabecera y se lee el índice con la misma
+  estructura sin XOR; si un archivo antiguo guarda el pickle sin zlib, se
+  prueba el fallback sin compresión.
+- **Claro**: archivos `.rpy`, `.rpyc` y datos sueltos siguen su ruta normal.
+- **Personalizado/ofuscado**: cualquier cabecera no reconocida o índice que no
+  sea un pickle seguro se rechaza con `RpaError` explícito; no se ejecuta
+  código del archivo. No se promete soporte de cifrados arbitrarios.
+
+### Escritura
+
+`rpa_extractor.write_archive()` escribe RPA-2/3 de forma atómica:
+
+- índice pickle + zlib;
+- XOR correcto por entrada en RPA-3;
+- nombres normalizados y sin path traversal;
+- rechazo de duplicados y de rutas no seguras.
+
+`rewrite_archive()` lee un archivo existente, aplica reemplazos/añadidos y
+escribe una **copia** de destino; el archivo fuente no se modifica. La
+inyección normal sigue sin reescribir `.rpa` del juego: publica `tl` físico,
+que Ren'Py prioriza.
+
+### Tests
+
+- Lectura/extracción RPA-1, RPA-2 y RPA-3.
+- Ida y vuelta de `write_archive`.
+- `rewrite_archive` reemplaza y añade entradas sin tocar el fuente.
+- Cobertura sintética de path traversal y cabecera inválida existente.
+- Suite Linux: **472 passed, 4 skipped**; shellcheck limpio.
+
+### No probado
+
+- Un juego real con RPA-1.0; la prueba es sintética.
+- Cifrados/formatos personalizados no estándar: se rechazan de forma segura.
+- RPA con claves o índices que no sigan el pickle estándar.

@@ -246,3 +246,53 @@ def test_physical_tl_wins_over_rpa(tmp_path: Path, sdk_path: Path) -> None:
     assert "PHYSICAL_MARKER" in content
     assert "RPA_MARKER" not in content
     assert sha256(rpa) == before
+
+
+def test_rpa1_header_and_extract(tmp_path: Path) -> None:
+    archive = tmp_path / "v1.rpa"
+    build_rpa(archive, {"hola.txt": b"hola"}, version="RPA-2.0")
+    raw = archive.read_bytes().replace(b"RPA-2.0 ", b"RPA-1.0 ", 1)
+    archive.write_bytes(raw)
+    header = read_header(archive)
+    assert header.version == "RPA-1.0"
+    assert header.key is None
+    index = read_index(archive)
+    assert read_entry(archive, index["hola.txt"]) == b"hola"
+
+
+def test_write_and_rewrite_archive_are_safe(tmp_path: Path) -> None:
+    from linguaforge.plugins.renpy.rpa_extractor import (
+        rewrite_archive,
+        write_archive,
+    )
+
+    source = tmp_path / "source.rpa"
+    write_archive(
+        source,
+        {"a.txt": b"uno", "b.txt": b"dos"},
+        version="RPA-2.0",
+    )
+    assert read_entry(source, read_index(source)["a.txt"]) == b"uno"
+    before = source.read_bytes()
+
+    destination = tmp_path / "destino.rpa"
+    rewrite_archive(
+        source,
+        destination,
+        {"a.txt": b"unos", "c.txt": b"tres"},
+        version="RPA-2.0",
+    )
+    index = read_index(destination)
+    assert read_entry(destination, index["a.txt"]) == b"unos"
+    assert read_entry(destination, index["b.txt"]) == b"dos"
+    assert read_entry(destination, index["c.txt"]) == b"tres"
+    assert source.read_bytes() == before
+
+
+def test_write_rpa1_roundtrip(tmp_path: Path) -> None:
+    from linguaforge.plugins.renpy.rpa_extractor import write_archive
+
+    archive = tmp_path / "uno.rpa"
+    write_archive(archive, {"x.txt": b"x"}, version="RPA-1.0")
+    assert read_header(archive).version == "RPA-1.0"
+    assert read_entry(archive, read_index(archive)["x.txt"]) == b"x"

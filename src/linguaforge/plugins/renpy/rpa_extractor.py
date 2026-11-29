@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import io
+import os
 import pickle
 import struct
 import zlib
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-_HEADER_VERSIONS = {"RPA-2.0", "RPA-3.0"}
+_HEADER_VERSIONS = {"RPA-1.0", "RPA-2.0", "RPA-3.0"}
 
 
 class RpaError(Exception):
@@ -57,6 +58,8 @@ def _parse_header(raw: bytes) -> RpaHeader:
     except ValueError as exc:
         raise RpaError("offset de índice RPA inválido") from exc
     key: int | None = None
+    if version == "RPA-1.0":
+        return RpaHeader(version=version, index_offset=index_offset, key=None)
     if version == "RPA-3.0":
         if len(parts) < 3:
             raise RpaError("cabecera RPA-3.0 sin clave")
@@ -79,10 +82,13 @@ def _read_index_pickle(path: Path, header: RpaHeader) -> object:
     with path.open("rb") as handle:
         handle.seek(header.index_offset)
         compressed = handle.read()
+    raw: bytes | None = None
     try:
         raw = zlib.decompress(compressed)
-    except zlib.error as exc:
-        raise RpaError("el índice RPA no es zlib válido") from exc
+    except zlib.error:
+        # RPA-1.0/archivos personalizados antiguos pueden guardar el pickle
+        # sin compresión; se prueba como compatibilidad, no como RPA normal.
+        raw = compressed
     try:
         return _SafeUnpickler(io.BytesIO(raw)).load()
     except Exception as exc:
@@ -168,6 +174,114 @@ def read_entry(path: Path | str, entry: RpaEntry) -> bytes:
                 chunks.append(data)
                 remaining -= len(data)
     return b"".join(chunks)
+
+
+def write_archive(
+    path: Path | str,
+    files: Mapping[str, bytes],
+    *,
+    version: str = "RPA-3.0",
+    key: int = 0xDEADBEEF,
+) -> Path:
+    """Escribe un RPA-2/3 estándar de forma atómica.
+
+    No modifica archivos existentes salvo el destino, que se reemplaza de
+    forma atómica. Las claves y el índice siguen el formato de Ren'Py.
+    """
+    if version not in {"RPA-1.0", "RPA-2.0", "RPA-3.0"}:
+        raise RpaError("solo se puede escribir RPA-1.0, RPA-2.0 o RPA-3.0")
+    target = Path(path)
+    data = bytearray()
+    index: dict[str, list[tuple[int, int]]] = {}
+    for name, content in files.items():
+        safe = _safe_relative(name)
+        if safe is None:
+            raise RpaError(f"ruta no segura en el archivo: {name}")
+        normalized = safe.as_posix()
+        if normalized in index:
+            raise RpaError(f"entrada duplicada: {normalized}")
+        offset = 0
+        length = len(content)
+        index[normalized] = [(offset, length)]
+        data.extend(content)
+    header_name = version.encode("ascii")
+    header_placeholder = (
+        header_name + b" " + b"0" * 16 + b" " + f"{key:08x}".encode("ascii") + b"\n"
+        if version == "RPA-3.0"
+        else header_name + b" " + b"0" * 16 + b"\n"
+    )
+    # Los offsets se calculan después de conocer el tamaño real de la cabecera.
+    payload = bytearray()
+    real_index: dict[str, list[tuple[int, int]]] = {}
+    for name, content in files.items():
+        normalized = _safe_relative(name)
+        if normalized is None:
+            raise RpaError(f"ruta no segura en el archivo: {name}")
+        posix_name = normalized.as_posix()
+        offset = len(header_placeholder) + len(payload)
+        real_index[posix_name] = [(offset, len(content))]
+        payload.extend(content)
+    if version == "RPA-3.0":
+        real_index = {
+            name: [(offset ^ key, length ^ key)]
+            for name, chunks in real_index.items()
+            for offset, length in chunks
+        }
+    compressed = zlib.compress(pickle.dumps(real_index, protocol=4))
+    index_offset = len(header_placeholder) + len(payload)
+    header = (
+        b"RPA-3.0 "
+        + f"{index_offset:016x}".encode("ascii")
+        + b" "
+        + f"{key:08x}".encode("ascii")
+        + b"\n"
+        if version == "RPA-3.0"
+        else header_name
+        + b" "
+        + f"{index_offset:016x}".encode("ascii")
+        + b"\n"
+    )
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(target.name + ".tmp")
+    temporary.write_bytes(header + bytes(payload) + compressed)
+    try:
+        os.replace(temporary, target)
+    except OSError as exc:
+        temporary.unlink(missing_ok=True)
+        raise RpaError(f"no se pudo publicar el RPA: {exc}") from exc
+    return target
+
+
+def rewrite_archive(
+    source: Path | str,
+    destination: Path | str,
+    replacements: Mapping[str, bytes] | None = None,
+    *,
+    version: str | None = None,
+    key: int | None = None,
+) -> Path:
+    """Reescribe una copia del RPA con entradas sustituidas/añadidas."""
+    source_path = Path(source)
+    header = read_header(source_path)
+    replacement = dict(replacements or {})
+    files: dict[str, bytes] = {}
+    for name, entry in read_index(source_path).items():
+        if name in replacement:
+            files[name] = replacement.pop(name)
+        else:
+            files[name] = read_entry(source_path, entry)
+    files.update(replacement)
+    target_version = version or (
+        header.version
+        if header.version in {"RPA-1.0", "RPA-2.0", "RPA-3.0"}
+        else "RPA-3.0"
+    )
+    return write_archive(
+        destination,
+        files,
+        version=target_version,
+        key=key if key is not None else (header.key or 0xDEADBEEF),
+    )
 
 
 def extract(
