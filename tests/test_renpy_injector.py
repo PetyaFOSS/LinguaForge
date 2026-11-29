@@ -537,3 +537,45 @@ def test_dry_run_with_rpa_reports_isolated_language(tmp_path: Path) -> None:
     assert "spanish_lf" not in forced.name
     assert not (game / "game" / "tl").exists()
     assert not forced.exists()
+
+
+def test_inject_capture_is_opt_in_and_writes_wrapper(tmp_path: Path) -> None:
+    workspace = _workspace(tmp_path)
+    entries = _script_entries()
+    unit = TranslationUnit(
+        id=entries[0].unit_id,
+        source=entries[0].source,
+        target="Hola.",
+        kind="dialogue",
+        status=UnitStatus.MT,
+    )
+    game = _game(tmp_path)
+    report = inject(game, [unit], workspace)
+    capture = game / "game" / "zz_linguaforge_capture.rpy"
+    assert not capture.exists()
+    assert capture not in report.written_files
+
+    report = inject(game, [unit], workspace, {"capture": True})
+    assert capture.is_file()
+    assert capture in report.written_files
+    text = capture.read_text(encoding="utf-8")
+    assert "translate_string" in text
+    assert "zz_linguaforge_capture.json" in text
+    assert "renpy.translation.translate_string = _lf_capture_translate" in text
+
+
+def test_inject_capture_dry_run_reports_without_writing(tmp_path: Path) -> None:
+    workspace = _workspace(tmp_path)
+    entries = _script_entries()
+    unit = TranslationUnit(
+        id=entries[0].unit_id,
+        source=entries[0].source,
+        target="Hola.",
+        kind="dialogue",
+        status=UnitStatus.MT,
+    )
+    game = _game(tmp_path)
+    report = inject(game, [unit], workspace, {"capture": True, "dry_run": True})
+    capture = game / "game" / "zz_linguaforge_capture.rpy"
+    assert capture in report.written_files
+    assert not capture.exists()

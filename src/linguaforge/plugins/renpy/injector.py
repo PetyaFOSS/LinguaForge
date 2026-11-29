@@ -16,6 +16,7 @@ from typing import Any
 
 from linguaforge.core.errors import InjectionError
 from linguaforge.core.models import InjectionReport, TranslationUnit, UnitStatus
+from linguaforge.plugins.renpy import capture as capture_tools
 from linguaforge.plugins.renpy import fonts as font_tools
 from linguaforge.plugins.renpy.rpa_extractor import RpaError, read_entry, read_index
 from linguaforge.plugins.renpy.sdk import detect_game_engine_version
@@ -705,10 +706,13 @@ def inject(
             _write_text(destination, content)
 
     forced_file = root / "game" / "zz_linguaforge_language.rpy"
+    capture_file = root / "game" / capture_tools.CAPTURE_SCRIPT
     intended = sorted(
         root / "game" / "tl" / publish_language / relative
         for relative in outputs
     )
+    if options.get("capture"):
+        intended.append(capture_file)
 
     if options.get("dry_run", False):
         if remapped:
@@ -727,6 +731,14 @@ def inject(
         written.append(forced_file)
     elif forced_file.is_file() and _is_ours(forced_file):
         forced_file.unlink()
+
+    if options.get("capture"):
+        _write_text(capture_file, capture_tools.capture_script())
+        written.append(capture_file)
+        print(
+            "aviso: modo de captura activado: " + str(capture_file),
+            file=sys.stderr,
+        )
 
     return InjectionReport(
         written_files=sorted(written),

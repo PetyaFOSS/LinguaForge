@@ -87,7 +87,15 @@ def _build_parser() -> _Parser:
     inject.add_argument("--overwrite", action="store_true")
     inject.add_argument("--set-default-language", action="store_true")
     inject.add_argument("--dry-run", action="store_true")
+    inject.add_argument("--capture", action="store_true")
     inject.set_defaults(func=_cmd_inject)
+
+    harvest = sub.add_parser("harvest")
+    harvest.add_argument("project")
+    harvest.add_argument("--from", dest="capture_file", required=True)
+    harvest.add_argument("--chain")
+    harvest.add_argument("--offline", action="store_true")
+    harvest.set_defaults(func=_cmd_harvest)
 
     review = sub.add_parser("review")
     review_sub = review.add_subparsers(dest="review_command", required=True)
@@ -483,6 +491,63 @@ def _cmd_extract(args: argparse.Namespace) -> int:
         print(f"aviso: {warning}", file=sys.stderr)
     return 0
 
+def _cmd_harvest(args: argparse.Namespace) -> int:
+    from linguaforge.plugins.renpy.capture import harvest_units, load_capture
+
+    project = _project(args.project)
+    chain = args.chain.split(",") if args.chain else None
+    try:
+        capture_path = Path(args.capture_file).expanduser()
+        if not capture_path.is_file():
+            print(
+                f"error: no existe la captura: {capture_path}",
+                file=sys.stderr,
+            )
+            return 2
+        try:
+            strings = load_capture(capture_path)
+        except (OSError, ValueError) as exc:
+            print(f"error: captura inválida: {exc}", file=sys.stderr)
+            return 2
+        units = project.load_units()
+        merged, report = harvest_units(
+            project.game_path, units, strings
+        )
+        if report["new"]:
+            project.save_units(merged)
+            translated = pipeline.translate(
+                project, chain=chain, offline=args.offline
+            )
+            targets = {
+                unit.id
+                for unit in translated.units
+                if unit.target is not None
+            }
+        else:
+            targets = set()
+    finally:
+        project.close()
+    filtered = ", ".join(
+        f"{cause}={count}"
+        for cause, count in sorted(report["filtered"].items())
+    )
+    print(f"captura leídas: {report['read']}")
+    print(f"filtradas: {filtered or 'ninguna'}")
+    print(f"nuevas: {report['new']}")
+    print(
+        "traducidas: "
+        + str(
+            sum(
+                1
+                for unit in merged
+                if unit.id in targets
+                and unit.source in strings
+            )
+        )
+    )
+    return 0
+
+
 def _cmd_translate(args: argparse.Namespace) -> int:
     project = _project(args.project)
     chain = args.chain.split(",") if args.chain else None
@@ -570,6 +635,12 @@ def _cmd_inject(args: argparse.Namespace) -> int:
             target = _validated_inject_path(project, args.game_path)
             if target is None:
                 return 2
+            if target == original_path and args.capture:
+                print(
+                    "error: --capture no se permite sobre el juego original",
+                    file=sys.stderr,
+                )
+                return 2
             if target == original_path and not args.yes:
                 if not _confirm_original(target):
                     print(
@@ -578,6 +649,10 @@ def _cmd_inject(args: argparse.Namespace) -> int:
                     )
                     return 2
             project.config.project.game_path = str(target)
+        if args.capture:
+            project.config.engine_options.setdefault("renpy", {})[
+                "capture"
+            ] = True
         report = pipeline.inject(
             project,
             sdk=args.sdk,

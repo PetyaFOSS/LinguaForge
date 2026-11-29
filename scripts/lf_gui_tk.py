@@ -59,6 +59,11 @@ HELP_ENGINE = (
     '"big" tarda más y pesa más.'
 )
 HELP_OPEN = "Al terminar, ofrece abrir la copia jugable ya traducida."
+HELP_CAPTURE = (
+    "Guarda en la copia los textos que el juego intenta mostrar sin traducción. "
+    "Después podrás importarlos con linguaforge harvest y volver a inyectar. "
+    "No modifica el original."
+)
 
 
 class LinguaForgeApp:
@@ -108,6 +113,7 @@ class LinguaForgeApp:
         self.engine_var = tk.StringVar()
         self.open_var = tk.BooleanVar(value=True)
         self.game_engine_var = tk.BooleanVar(value=False)
+        self.capture_var = tk.BooleanVar(value=False)
         self.stage_var = tk.StringVar(value="Preparado.")
         self.eta_var = tk.StringVar(value="--:--")
 
@@ -263,10 +269,28 @@ class LinguaForgeApp:
             text="Usar el motor del propio juego (opt-in, se copia fuera del original)",
             variable=self.game_engine_var,
         ).grid(row=2, column=0, columnspan=4, sticky="w", pady=(0, self.pad))
+        capture_row = ttk.Frame(options)
+        capture_row.grid(row=3, column=0, columnspan=4, sticky="w", pady=(0, self.pad))
+        ttk.Checkbutton(
+            capture_row,
+            text="Modo de captura (guarda textos sin traducir mientras juegas)",
+            variable=self.capture_var,
+        ).grid(row=0, column=0, sticky="w")
+        capture_help = ttk.Button(
+            capture_row,
+            text="!",
+            width=2,
+            command=lambda: messagebox.showinfo("Modo de captura", HELP_CAPTURE),
+        )
+        capture_help.grid(row=0, column=1, padx=(self.pad, 0))
+        self._attach_tooltip(capture_help, HELP_CAPTURE)
 
         actions = ttk.Frame(main)
         actions.grid(row=2, column=0, sticky="ew", pady=(0, self.pad))
         actions.columnconfigure(0, weight=1)
+        ttk.Button(
+            actions, text="Importar captura", command=self.harvest_capture
+        ).grid(row=0, column=0, sticky="w")
         self.start_button = ttk.Button(
             actions, text="EMPEZAR", command=self.start_flow
         )
@@ -458,6 +482,42 @@ class LinguaForgeApp:
             installed = next((e for e in self.engines if e.installed), self.engines[0])
             self.engine_var.set(installed.display)
 
+    def harvest_capture(self) -> None:
+        game = self.game_var.get().strip()
+        if not is_game_folder(game):
+            messagebox.showinfo(
+                "Importar captura", "Selecciona primero un juego."
+            )
+            return
+        copy, project = default_paths(game)
+        capture = Path(copy) / "game" / "zz_linguaforge_capture.json"
+        if not capture.is_file():
+            messagebox.showinfo(
+                "Importar captura",
+                "No hay captura. Activa el modo de captura, juega y vuelve "
+                f"a intentarlo.\n\nSe buscó:\n{capture}",
+            )
+            return
+        completed = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "linguaforge",
+                "harvest",
+                str(project),
+                "--from",
+                str(capture),
+            ],
+            cwd=str(SCRIPT_DIR.parent),
+            capture_output=True,
+            text=True,
+        )
+        output = (completed.stdout or "") + (completed.stderr or "")
+        if completed.returncode != 0:
+            messagebox.showerror("Importar captura", output.strip() or "Error")
+        else:
+            messagebox.showinfo("Importar captura", output.strip() or "Hecho")
+
     def _save_conf(self) -> None:
         pair = self._selected_pair()
         engine = self._selected_engine()
@@ -639,6 +699,7 @@ class LinguaForgeApp:
             force_reset=force_reset,
             game_engine=self.game_engine_var.get(),
             tolerant=tolerant,
+            capture=self.capture_var.get(),
         )
         self.runner = HeadlessRunner(GUI_SCRIPT, env)
         try:

@@ -336,6 +336,22 @@ def test_tolerant_imports_env_and_detection(tmp_path: Path) -> None:
     )
     assert on["LF_TOLERANT_IMPORTS"] == "1"
     assert base["LF_TOLERANT_IMPORTS"] == "old"
+    captured = core.build_env(
+        {},
+        game=tmp_path / "juego",
+        sdk=tmp_path / "sdk",
+        engine="argos",
+        pair=pair,
+        capture=True,
+    )
+    assert captured["LF_CAPTURE"] == "1"
+    assert "LF_CAPTURE" not in core.build_env(
+        {},
+        game=tmp_path / "juego",
+        sdk=tmp_path / "sdk",
+        engine="argos",
+        pair=pair,
+    )
     assert core.tolerant_applicable(
         "El SDK no pudo cargar este juego: usa módulos propios (saga)."
     )
@@ -363,3 +379,5 @@ def test_shell_passes_tolerant_flag(tmp_path: Path) -> None:
     assert "--tolerant-imports" in text
     assert "LF_TOLERANT_IMPORTS" in text
     assert "Extracción tolerante: puede ser parcial" in text
+    assert "LF_CAPTURE" in text
+    assert "--capture" in text

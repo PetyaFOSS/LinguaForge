@@ -1249,8 +1249,13 @@ main() {
     run_stage 82 "Etapa 4 de 5: copiando juego" cp -a "$GAME"/. "$COPY"/
     : >"$COPY/.linguaforge_copy_ok"
   fi
-  run_stage 88 "Etapa 5 de 5: inyectando" \
-    "$CLI" inject --project "$PROJECT" --game-path "$COPY"
+  local inject_cmd=(inject --project "$PROJECT" --game-path "$COPY")
+  local inject_label="Etapa 5 de 5: inyectando"
+  if [[ "${LF_CAPTURE:-0}" == "1" ]]; then
+    inject_cmd+=(--capture)
+    inject_label="Etapa 5 de 5: inyectando con modo de captura"
+  fi
+  run_stage 88 "$inject_label" "$CLI" "${inject_cmd[@]}"
   if [[ ! -d "$COPY/game/tl/$RENPY_LANG" && ! -d "$COPY/game/tl/${RENPY_LANG}_lf" ]]; then
     handle_error 6
   fi

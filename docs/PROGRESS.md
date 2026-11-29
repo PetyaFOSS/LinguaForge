@@ -1581,3 +1581,22 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
   literales recuperados: 0.
 - Se detiene tras A; no se toca `src/` ni se añade cobertura a `doctor-game`.
 - `pytest -q -ra`: **408 passed, 3 skipped**; shellcheck limpio.
+
+---
+
+## Fase 14.0 — Modo de captura de textos sin traducir ✅
+
+- Envoltorio de `renpy.translation.translate_string` (+ alias `exports`) en
+  6.99, 7.5, 8.3 y 8.5; devuelve siempre el valor original y captura sin
+  alterar la partida.
+- `inject --capture` escribe `zz_linguaforge_capture.rpy` solo en la copia;
+  JSON en `game/zz_linguaforge_capture.json`, con volcado atómico y callbacks.
+- `harvest` filtra vacíos, números, etiquetas, duplicados, `old`/`new` y `tl`;
+  añade unidades `string` con origen `capture` y las traduce.
+- Ventana: casilla «Modo de captura» y botón «Importar captura»; flujo
+  headless `LF_CAPTURE=1`.
+- Validado en DDLC 6.99 y Stormside 7.5: 1 captura → 1 nueva → 1 traducida;
+  segunda pasada traducida; lint antes/después 0.
+- `pytest -q -ra`: **416 passed, 3 skipped**; shellcheck limpio.
+- No probado: partida visual completa, textos generados por código/imágenes,
+  botón GUI bajo `xvfb`.

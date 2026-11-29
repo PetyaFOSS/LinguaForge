@@ -552,3 +552,73 @@ def test_extract_all_strategies_fail_with_code_9(
     assert captured.err.count("Estrategias probadas") == 1
     assert "SDK recomendado" in captured.err
     assert "motor del juego" in captured.err
+
+
+def test_harvest_adds_new_capture_strings(
+    tmp_path: Path, sample_game: Path, monkeypatch, capsys
+) -> None:
+    project = Project.create(tmp_path / "proj_harvest", sample_game)
+    project.save_units(
+        [
+            TranslationUnit(
+                id="u1",
+                source="Ya extraída",
+                target="Traducida",
+                kind="string",
+                status=UnitStatus.MT,
+            )
+        ]
+    )
+    capture = tmp_path / "capture.json"
+    capture.write_text(
+        '{"schema": 1, "language": "spanish", "strings": '
+        '["Ya extraída", "Traducida", "Nueva cadena", "Nueva cadena"]}',
+        encoding="utf-8",
+    )
+
+    def fake_translate(project_obj, chain=None, offline=False):
+        return types.SimpleNamespace(units=project_obj.load_units())
+
+    monkeypatch.setattr("linguaforge.cli.pipeline.translate", fake_translate)
+    code = main(
+        [
+            "harvest",
+            str(project.path),
+            "--from",
+            str(capture),
+            "--offline",
+        ]
+    )
+    captured = capsys.readouterr()
+    units = project.load_units()
+    project.close()
+    assert code == 0
+    assert "captura leídas: 4" in captured.out
+    assert "nuevas: 1" in captured.out
+    assert [unit.source for unit in units].count("Nueva cadena") == 1
+
+
+def test_inject_capture_flag_writes_only_in_copy(
+    tmp_path: Path, sample_game: Path, hash_tree
+) -> None:
+    project = _injectable_project(tmp_path, sample_game)
+    copy = tmp_path / "copia_captura"
+    shutil.copytree(sample_game, copy)
+    before = hash_tree(sample_game)
+    code = main(
+        [
+            "inject",
+            "--project",
+            str(project),
+            "--game-path",
+            str(copy),
+            "--overwrite",
+            "--capture",
+        ]
+    )
+    assert code == 0
+    capture = copy / "game" / "zz_linguaforge_capture.rpy"
+    assert capture.is_file()
+    assert "translate_string" in capture.read_text(encoding="utf-8")
+    assert not (sample_game / "game" / "zz_linguaforge_capture.rpy").exists()
+    assert hash_tree(sample_game) == before

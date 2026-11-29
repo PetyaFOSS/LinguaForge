@@ -60,6 +60,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 13.4 — Diagnóstico de cadenas de pantalla en juegos solo .rpyc](#fase-134--diagnóstico-de-cadenas-de-pantalla-en-juegos-solo-rpyc)
 - [Fase 13.5 — Diagnóstico de pantallas SL2 por AST](#fase-135--diagnóstico-de-pantallas-sl2-por-ast)
 - [Fase 13.6 — Diagnóstico de captura de pantallas SL2](#fase-136--diagnóstico-de-captura-de-pantallas-sl2)
+- [Fase 14.0 — Modo de captura de textos sin traducir](#fase-140--modo-de-captura-de-textos-sin-traducir)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -4728,3 +4729,103 @@ No se toca `src/`, no se añaden unidades ni el informe de cobertura de
 - Una captura dentro del parser, antes de que se libere el árbol.
 - Re-parseo con un contexto de parser distinto.
 - Render visual de pantallas con literales traducidos.
+
+## Fase 14.0 — Modo de captura de textos sin traducir
+
+### A. Diagnóstico
+
+#### A.1 Punto de enganche
+
+En 6.99, 7.5, 8.3 y 8.5, `renpy.substitutions.substitute()` llama a
+`renpy.translation.translate_string()` por **atributo en tiempo de llamada**.
+También existen las referencias:
+
+- `renpy.exports.translate_string`, alias importado al cargar el módulo;
+- `renpy.minstore.__`, importado como alias (no pasa por el atributo);
+- `renpy.translate_string` cuando el motor lo expone.
+
+El envoltorio se instala sobre `renpy.translation.translate_string` y, si
+existen, sobre `renpy.exports.translate_string` y `renpy.translate_string`.
+Así pasa por él el texto de pantallas (`Text` → `substitute`), `_()` cuando
+llega a `Text`, y el texto de código que use `renpy.translate_string`. Las
+llamadas internas que usan el alias importado `__` no se capturan, pero no son
+la vía de los literales de pantalla.
+
+#### A.2 Prueba del envoltorio
+
+Fixture sintético con `CAPTURE_HIT` (con traducción) y `CAPTURE_MISSING` (sin
+traducción), ejecutado en 6.99.12.4, 7.5.3 y 8.5.3:
+
+| Motor | Capturadas | `CAPTURE_HIT` distinto | `CAPTURE_MISSING` intacto | Alias `exports` |
+| --- | ---: | --- | --- | --- |
+| 6.99.12.4 | 3 | sí | sí | sí |
+| 7.5.3 | 3 | sí | sí | sí |
+| 8.5.3 | 3 | sí | sí | sí |
+
+El resultado devuelto por el envoltorio es siempre el original.
+
+#### A.3 Diálogo ya traducido
+
+Los nodos `Translate` entregan el texto ya traducido y también pueden pasar por
+`translate_string`, generando ruido. `harvest` descarta las cadenas que
+coinciden con un `new` conocido de las unidades o de las `tl` del juego,
+además de las que ya son `old` o están extraídas.
+
+#### A.4 Almacenamiento
+
+La captura se guarda en `game/zz_linguaforge_capture.json` dentro de la copia
+jugable. El envoltorio escribe un JSON temporal y lo renombra; el volcado se
+hace en callbacks periódicos, de interacción, de salida y de fin de proceso
+según estén disponibles. Compatible con Python 2.7 y 3.
+
+### B. Implementación
+
+1. `inject --capture` genera `game/zz_linguaforge_capture.rpy`; está apagado
+   por defecto y nunca escribe en el original. La ventana tiene la casilla
+   «Modo de captura» y el flujo headless usa `LF_CAPTURE=1`.
+2. `linguaforge harvest <proyecto> --from <captura.json>` lee, filtra y añade
+   unidades `string` con origen `capture`, y las traduce con el pipeline.
+3. Filtros: vacías, espacios, solo números/puntuación, solo etiquetas,
+   duplicadas, ya extraídas, ya traducidas y presentes en `tl`. Se conservan
+   `[var]` y `{tag}`.
+4. La inyección publica las nuevas en `zz_linguaforge_strings.rpy` sin
+   duplicar `old`. Importar dos veces no duplica unidades.
+5. En la ventana, «Importar captura» ejecuta `harvest`; el botón y la casilla
+   no se probaron con `xvfb`, pero sí la lógica y el flujo headless.
+
+### Validación
+
+DDLC 6.99.12 y Stormside 7.5.3, copias ligeras con una pantalla sintética:
+
+```
+captura leídas: 1; filtradas: ninguna; nuevas: 1; traducidas: 1
+segunda pasada: translated=true
+lint antes: 0; lint después: 0
+```
+
+### Tabla de soporte
+
+| Juego | Estrategia | Soporte |
+| --- | --- | --- |
+| BloomAgain | SDK recomendado | soportado |
+| DEEP_VAULT | SDK recomendado | soportado |
+| Stormside | motor del juego (`--game-engine` / cadena) | soportado; captura disponible |
+| Norika's Case | SDK + AST `.rpyc` | diálogo + menús; **pantallas por captura** |
+| DDLC | SDK + copia con `python-packages` + `Translate` | diálogo + menús; **pantallas por captura** |
+| Summertime Saga | `--tolerant-imports` | parcial; captura disponible |
+
+### Tests
+
+- Envoltorio sin alterar el resultado y con excepciones silenciadas.
+- Filtros de `harvest`, `[var]`/`{tag}`, deduplicación contra `tl` e
+  idempotencia.
+- `inject --capture` solo en la copia; sin `--capture` no se escribe.
+- `pytest -q -ra`: **416 passed, 3 skipped**.
+- `shellcheck -x scripts/*.sh scripts/lib/*.sh`: sin avisos.
+
+### No probado
+
+- Jugar con pantalla real y abrir todos los menús.
+- Capturar textos construidos por código sin `translate_string`, texto dentro
+  de imágenes o argumentos no literales.
+- El botón «Importar captura» con `xvfb`; sí el comando y el flujo headless.
