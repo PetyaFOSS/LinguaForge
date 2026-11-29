@@ -334,7 +334,10 @@ def test_source_translation_overlay_replaces_base_language(tmp_path: Path) -> No
         'translate english strings:\n'
         '\n'
         '    old "Привет"\n'
-        '    new "Hello"\n',
+        '    new "Hello"\n'
+        '\n'
+        '    old "Только меню"\n'
+        '    new "Menu only"\n',
         encoding="utf-8",
     )
     warnings: list[str] = []
@@ -368,10 +371,17 @@ def test_source_translation_overlay_replaces_base_language(tmp_path: Path) -> No
     result = apply_source_translation(
         units, dialogue, by_id, by_source, "en", warnings
     )
-    assert [unit.id for unit in result] == [
+    assert [unit.id for unit in result][:2] == [
         "start_abc#0",
-        _unit_id_strings("Hello"),
+        string_id,
     ]
-    assert all(unit.source == "Hello" for unit in result)
+    assert len(result) == 3
+    assert result[0].source == "Hello"
+    assert result[1].source == "Привет"
+    assert result[1].mt_source == "Hello"
+    extra = [unit for unit in result if unit.mt_source == "Menu only"]
+    assert len(extra) == 1
+    assert extra[0].source == "Только меню"
+    assert extra[0].id == _unit_id_strings("Только меню")
     assert all(unit.target is None for unit in result)
     assert any("se omiten" in warning for warning in warnings)

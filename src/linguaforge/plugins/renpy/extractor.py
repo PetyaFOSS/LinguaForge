@@ -606,8 +606,10 @@ def apply_source_translation(
         return units
     kept: list[TranslationUnit] = []
     seen: set[str] = set()
+    used_strings: set[str] = set()
     overlaid = 0
     dropped = 0
+    added_strings = 0
     label = f"fuente tl/{_source_language_names(source_lang)[-1]}"
     for unit in units:
         if unit.kind == "dialogue":
@@ -626,10 +628,12 @@ def apply_source_translation(
                 unit.source
             )
             if pair:
+                used_strings.add(unit.id)
                 text = pair[1]
                 if text and text != unit.source:
-                    unit.source = text
-                    unit.id = _unit_id_strings(text)
+                    # La clave de inyección (`old`) debe seguir siendo el
+                    # texto base; el inglés solo se usa como entrada de MT.
+                    unit.mt_source = text
                     unit.target = None
                     unit.status = UnitStatus.PENDING
                     overlaid += 1
@@ -643,15 +647,39 @@ def apply_source_translation(
         if label not in notes:
             unit.notes = f"{notes}; {label}" if notes else label
         kept.append(unit)
+    # Cadenas que solo existen en la traducción de origen (por ejemplo,
+    # menús o pantallas que el texto base no incluía). Se añaden con su
+    # clave base como `source` para que la inyección las encuentre.
+    name = _source_language_names(source_lang)[-1]
+    for unit_id, (base_text, source_text) in strings_by_id.items():
+        if unit_id in used_strings or unit_id in seen:
+            continue
+        if not base_text or not source_text:
+            continue
+        seen.add(unit_id)
+        kept.append(
+            TranslationUnit(
+                id=unit_id,
+                source=base_text,
+                mt_source=source_text,
+                status=UnitStatus.PENDING,
+                kind="string",
+                origin=f"tl/{name}",
+                notes=f"cadena solo en tl/{name}",
+            )
+        )
+        added_strings += 1
     if overlaid:
         warnings.append(
-            f"fuente: {overlaid} unidades usan el texto de "
-            f"tl/{_source_language_names(source_lang)[-1]}"
+            f"fuente: {overlaid} unidades usan el texto de {label}"
+        )
+    if added_strings:
+        warnings.append(
+            f"fuente: {added_strings} cadenas solo existen en {label}"
         )
     if dropped:
         warnings.append(
-            f"fuente: {dropped} unidades sin texto en "
-            f"tl/{_source_language_names(source_lang)[-1]} se omiten; "
+            f"fuente: {dropped} unidades sin texto en {label} se omiten; "
             "esas líneas mostrarán el idioma base"
         )
     return kept

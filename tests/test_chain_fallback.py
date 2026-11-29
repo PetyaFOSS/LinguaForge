@@ -197,3 +197,17 @@ def test_glossary_term_adjacent_to_placeholder_is_fused() -> None:
 
     assert provider.seen == [("full", "XPH0X friend")]
     assert unit.target == "jaja{b} friend"
+
+
+def test_mt_source_is_used_and_source_is_restored() -> None:
+    unit = TranslationUnit(id="u1", source="Привет", mt_source="Hello")
+    provider = SegmentProvider(
+        lambda item: ProviderResult(
+            item.id, f"ES:{item.source}", 1.0, final=True
+        )
+    )
+    chain = ProviderChain([provider], order=[provider.id])
+    result = chain.translate([unit], "en", "es")
+    assert provider.seen == [("full", "Hello")]
+    assert result[0].source == "Привет"
+    assert result[0].target == "ES:Hello"

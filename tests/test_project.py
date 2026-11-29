@@ -40,6 +40,7 @@ def test_units_roundtrip_and_engine(tmp_path: Path, sample_game: Path) -> None:
             TranslationUnit(
                 id="u1",
                 source="Hello",
+                mt_source="Hello from English",
                 target="Hola",
                 status=UnitStatus.REVIEWED,
                 provider="fake",

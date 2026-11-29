@@ -130,7 +130,25 @@ class ProviderChain:
             start=1,
         ):
             batch = eligible[start : start + self.batch_size]
-            self._process_batch(batch, src_lang, tgt_lang, active)
+            # Para cadenas cuya clave de inyección está en el idioma base,
+            # `mt_source` guarda el texto que sí debe traducirse (por ejemplo
+            # el inglés incluido por el juego). El proveedor ve ese texto y
+            # luego se restaura la clave original.
+            original_sources = {
+                unit.id: unit.source
+                for unit in batch
+                if unit.mt_source and unit.mt_source != unit.source
+            }
+            for unit in batch:
+                if unit.id in original_sources:
+                    unit.source = unit.mt_source
+            try:
+                self._process_batch(batch, src_lang, tgt_lang, active)
+            finally:
+                for unit in batch:
+                    original = original_sources.get(unit.id)
+                    if original is not None:
+                        unit.source = original
             if checkpoint is not None:
                 checkpoint(work_units, batch_number)
 

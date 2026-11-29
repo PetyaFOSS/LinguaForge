@@ -235,6 +235,11 @@ class Project:
                 TranslationUnit(
                     id=str(item["id"]),
                     source=str(item["source"]),
+                    mt_source=(
+                        str(item["mt_source"])
+                        if item.get("mt_source") is not None
+                        else None
+                    ),
                     target=(
                         str(item["target"])
                         if item.get("target") is not None

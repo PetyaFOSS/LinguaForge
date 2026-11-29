@@ -75,6 +75,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 16.6 — Extracción tolerante automática](#fase-166--extracción-tolerante-automática)
 - [Fase 16.7 — Extracción profunda y texto dinámico](#fase-167--extracción-profunda-y-texto-dinámico)
 - [Fase 16.8 — Juegos con idioma base distinto del fuente](#fase-168--juegos-con-idioma-base-distinto-del-fuente)
+- [Fase 16.9 — Claves de cadenas y menús en juegos multiidioma](#fase-169--claves-de-cadenas-y-menús-en-juegos-multiidioma)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -5307,7 +5308,7 @@ comprobación de espacio del backend y el wrapper de `materialize` para
 - Backend `.py` para pairs/headless y modo congelado (`--backend`).
 - `install_models.py --dry-run` sin descarga.
 - `jugar_es.bat` con idioma y rutas relativas.
-- Suite Linux: **476 passed, 4 skipped**.
+- Suite Linux: **477 passed, 4 skipped**.
 - Shellcheck sin avisos.
 
 ## Fase 16.2 — Respaldos fuera de game y regresión
@@ -5346,7 +5347,7 @@ No hay otro cambio de comportamiento en Linux por el port en estas rutas.
 - Respaldo antiguo dentro de `game/tl` movido fuera.
 - Original intacto.
 - Mensaje de duplicados y código 126.
-- Suite **476 passed, 4 skipped**; shellcheck limpio.
+- Suite **477 passed, 4 skipped**; shellcheck limpio.
 
 ## Fase 16.3 — DDLC y archivos de datos del init
 
@@ -5375,7 +5376,7 @@ ejecutar el init del motor copiado, `poemwords.txt` no existía.
   **142 unidades**, sin `poemwords.txt` ausente.
 - Tests: archivo de datos suelto copiado, fallback por IOError de archivo
   ausente, original intacto.
-- Suite **476 passed, 4 skipped**; shellcheck limpio.
+- Suite **477 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5448,7 +5449,7 @@ unidades y ≥ 10 000 diálogos** en el test de regresión.
   diálogos.
 - Guardia del 80 % con `units.json` previo.
 - Test de archivo de datos ausente y fallback.
-- Suite **476 passed, 4 skipped**; shellcheck limpio.
+- Suite **477 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5490,7 +5491,7 @@ que Ren'Py prioriza.
 - Ida y vuelta de `write_archive`.
 - `rewrite_archive` reemplaza y añade entradas sin tocar el fuente.
 - Cobertura sintética de path traversal y cabecera inválida existente.
-- Suite Linux: **476 passed, 4 skipped**; shellcheck limpio.
+- Suite Linux: **477 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5702,3 +5703,51 @@ opciones sin cambiar el formulario.
   el arranque forzado sigue mostrando español.
 - Las líneas sin texto inglés se quedan en el idioma base (ruso).
 - El texto incrustado en imágenes sigue fuera de alcance.
+
+## Fase 16.9 — Claves de cadenas y menús en juegos multiidioma
+
+### Problema
+
+En la fase anterior, al usar `tl/english` como fuente, se sustituía el
+`source` de las cadenas por el inglés y se recalculaba su `id`. La inyección
+escribía entonces:
+
+```text
+old "English text"
+new "Texto español"
+```
+
+Pero el juego base llama a `_("texto ruso")`: la clave de búsqueda es el texto
+base, no el inglés. Por eso los diálogos sí se traducían (usan identificadores
+estables) pero menús, botones y pantallas seguían en ruso. Además se perdían
+las cadenas que solo existían en `tl/english`.
+
+### Corrección
+
+- `TranslationUnit` añade `mt_source`: el texto que debe traducir el
+  proveedor cuando difiere de la clave de inyección.
+- `source` sigue siendo la clave base (rusa) y el `id` no cambia.
+- La cadena de proveedores traduce `mt_source`, pero restaura `source` antes
+  de guardar el checkpoint.
+- La inyección escribe `old <texto base> new <español>`.
+- Las cadenas que solo existen en `tl/english` se añaden con su `old` base y
+  su inglés como `mt_source`.
+- El parche de `Text` también busca el texto base que muestra el juego, por
+  lo que menús y botones dinámicos encuentran la traducción.
+
+### DEEP_VAULT 69
+
+- Extracción: 27 756 unidades (25 804 diálogo + 1 952 cadenas).
+- 1 467 claves de cadena siguen en cirílico; 1 952 entradas de cadena.
+- Diálogo en ejecución: 25 804 nodos con texto.
+- `translate_string` sobre una clave base devuelve el español.
+- Se conservaron 25 804 traducciones de diálogo y 1 710 de cadenas; las 242
+  cadenas nuevas se tradujeron aparte.
+- Solo 5 valores de cadena conservan cirílico (nombres propios).
+
+### No se rompe el progreso
+
+- Los diálogos ya traducidos se reutilizaron por identificador.
+- Las cadenas se reutilizaron por su texto inglés (`mt_source`).
+- Respaldos: `.antes-fuente-en` y `.antes-claves`.
+- No se volvió a traducir el diálogo; solo las cadenas nuevas.

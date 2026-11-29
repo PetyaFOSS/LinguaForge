@@ -77,3 +77,13 @@ lista de funciones futuras ni una promesa de cobertura.
   `english_lf` y se redirige el botón inglés con `--alias-language english`.
   Si el menú usa botones propios que no pasan por `Language`/`SetVariable`,
   el alias puede no interceptarlo, aunque el juego arranca en español.
+
+
+## Claves de cadenas en juegos con base no inglesa
+
+- Las cadenas se inyectan con la clave del idioma base (`old`) y el español
+  como `new`; el texto inglés solo se usa como entrada de traducción
+  (`mt_source`). Así los menús y botones que llaman a `_()` con el texto base
+  encuentran la traducción.
+- Las cadenas que solo existen en la traducción de origen se añaden también.
+- Las líneas sin texto en el idioma fuente siguen mostrando el idioma base.

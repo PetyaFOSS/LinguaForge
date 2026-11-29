@@ -25,7 +25,8 @@ class TranslationUnit:
     """Una cadena traducible con su estado y su traducción."""
 
     id: str  # estable entre ejecuciones
-    source: str  # texto original, SIN procesar
+    source: str  # texto original, SIN procesar (clave de inyección)
+    mt_source: str | None = None  # texto para MT si difiere de `source`
     target: str | None = None
     status: UnitStatus = UnitStatus.PENDING
     provider: str | None = None
