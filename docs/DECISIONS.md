@@ -59,6 +59,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 13.3 — Compatibilidad de motores antiguos y respaldo de fuentes](#fase-133--compatibilidad-de-motores-antiguos-y-respaldo-de-fuentes)
 - [Fase 13.4 — Diagnóstico de cadenas de pantalla en juegos solo .rpyc](#fase-134--diagnóstico-de-cadenas-de-pantalla-en-juegos-solo-rpyc)
 - [Fase 13.5 — Diagnóstico de pantallas SL2 por AST](#fase-135--diagnóstico-de-pantallas-sl2-por-ast)
+- [Fase 13.6 — Diagnóstico de captura de pantallas SL2](#fase-136--diagnóstico-de-captura-de-pantallas-sl2)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -4657,3 +4658,73 @@ no se implementa el informe de cobertura de `doctor-game`.
 
 - Extracción de pantallas por una vía alternativa (desensamblado/recompilación).
 - Render visual de las pantallas con los literales traducidos.
+
+## Fase 13.6 — Diagnóstico de captura de pantallas SL2
+
+### A. Diagnóstico
+
+#### A.1 Ciclo de vida de `SLScreen.children`
+
+En 6.99, 7.5, 8.3 y 8.5 el parser rellena `SLScreen.children`; el nodo
+`renpy.ast.Screen` conserva la referencia a `screen.screen`. Sin embargo, en
+las copias de extracción:
+
+- `init 999 python`: `children` es una lista vacía;
+- `init -1000 python`: sigue vacía;
+- tras mostrar/preparar una pantalla: `children` pasa a `None`;
+- `const_ast`/`not_const_ast` no contienen los hijos.
+
+El árbol se libera al compilar/definir la pantalla; no queda disponible para
+un recorrido tardío.
+
+#### A.2 Puntos de captura probados
+
+| Punto | Resultado |
+| --- | --- |
+| `init 999` / `init -1000` | 0 literales |
+| gancho en `renpy.ast.Screen.execute` antes de `define` | 0 literales |
+| `SLScreen.define` / `define_screen` | no hay hijos que recorrer |
+| `SLScreen.analyze_screen` / `prepare_screen` | no se invoca en `lint`; tras invocarlo, los hijos siguen vacíos |
+| re-parseo de `.rpy` con `renpy.parser.parse` | devuelve `Init`/`Label`/`Return`, sin nodos `Screen` utilizables en esta prueba |
+
+Nodos `Screen` vistos y literales recuperados:
+
+| Juego | Nodos `Screen` | Literales recuperados |
+| --- | ---: | ---: |
+| DDLC | 43 | 0 |
+| Norika’s Case | 139 | 0 |
+| BloomAgain | 79 | 0 |
+| Stormside | 224 | 0 |
+| DEEP_VAULT | 240 | 0 |
+
+#### A.3 Conclusión
+
+Ningún punto de captura probado conserva el árbol SL2 con los literales. El
+re-parseo no produjo nodos `Screen` utilizables en la prueba. Por tanto no hay
+una vía fiable para implementar B; se detiene la fase tras A.
+
+No se toca `src/`, no se añaden unidades ni el informe de cobertura de
+`doctor-game`.
+
+### Tabla de soporte
+
+| Juego | Estrategia | Soporte |
+| --- | --- | --- |
+| BloomAgain | SDK recomendado | soportado |
+| DEEP_VAULT | SDK recomendado | soportado |
+| Stormside | motor del juego (`--game-engine` / cadena) | soportado; 40 780 unidades |
+| Norika's Case | SDK + AST `.rpyc` | diálogo + menús; **pantallas pendientes** |
+| DDLC | SDK + copia con `python-packages` + `Translate` | diálogo + menús; **pantallas pendientes** |
+| Summertime Saga | `--tolerant-imports` | parcial; runtime no validado |
+
+### Tests
+
+- No se modificó código ni pruebas en esta fase.
+- `pytest -q -ra`: **408 passed, 3 skipped**.
+- `shellcheck -x scripts/*.sh scripts/lib/*.sh`: sin avisos.
+
+### No probado
+
+- Una captura dentro del parser, antes de que se libere el árbol.
+- Re-parseo con un contexto de parser distinto.
+- Render visual de pantallas con literales traducidos.

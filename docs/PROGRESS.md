@@ -1566,3 +1566,18 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
   literales de pantalla recuperados: 0.
 - Se detiene tras A; no se toca `src/` ni se añade cobertura a `doctor-game`.
 - `pytest -q -ra`: **408 passed, 3 skipped**; shellcheck limpio.
+
+---
+
+## Fase 13.6 — Diagnóstico de captura de pantallas SL2 🛑
+
+- `SLScreen.children` se rellena al parsear, pero en `init 999`/`init -1000`
+  ya está vacío; tras preparar la pantalla pasa a `None`.
+- Ganchos en `Screen.execute`/`define` no ven hijos; `analyze_screen` no se
+  ejecuta en `lint`.
+- Re-parseo de `.rpy` con `renpy.parser.parse` no devolvió nodos `Screen`
+  utilizables en la prueba.
+- Nodos `Screen`: DDLC 43, Norika 139, Bloom 79, Stormside 224, DEEP 240;
+  literales recuperados: 0.
+- Se detiene tras A; no se toca `src/` ni se añade cobertura a `doctor-game`.
+- `pytest -q -ra`: **408 passed, 3 skipped**; shellcheck limpio.
