@@ -1480,3 +1480,19 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
   ni reintentos.
 - `pytest -q -ra`: **386 passed, 3 skipped**; shellcheck limpio.
 - No probado: lector `.rpyc`, imports de relleno, abrir juegos.
+
+---
+
+## Fase 13.1 — DDLC, copia ligera y cadena de estrategias ✅
+
+- DDLC: `Translate` 10 821, todos con `identifier`; `Say.identifier` 0. La
+  copia ligera ahora incluye `.py`/`python-packages`; SDK recomendado extrae
+  **11 163 unidades** (10 821 diálogos + 26 menús + 316 strings).
+- Summertime: stub `saga`/`saga.pref` en copia; AST 37 260 Say (37 253 IDs);
+  extracción tolerante real 37 842 unidades (37 164 diálogos, 678 strings).
+- Cadena extract: SDK → motor del juego en copia → error 9 con estrategias.
+- `--tolerant-imports` crea stubs solo en la copia, los informa y avisa de
+  posible parcialidad.
+- DDLC muestra 300: 300/300 IDs resuelven a traducción con motor propio.
+- `pytest -q -ra`: **390 passed, 3 skipped**; shellcheck limpio.
+- No probado: flujo completo de ambos juegos, lint con assets, abrir pantalla.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from collections.abc import Mapping
 from pathlib import Path
@@ -66,6 +67,7 @@ init 999 python:
     import renpy.ast
 
     _lf_units = []
+    _lf_translate_items = []
     _lf_menu_items = []
     _lf_menus = 0
     for _lf_node in renpy.game.script.all_stmts:
@@ -79,6 +81,24 @@ init 999 python:
         except Exception:
             pass
         if "/game/" not in _lf_norm and not _lf_norm.startswith("game/"):
+            continue
+        if isinstance(_lf_node, renpy.ast.Translate):
+            _lf_block = getattr(_lf_node, "block", [])
+            _lf_first = _lf_block[0] if _lf_block else None
+            _lf_id = getattr(_lf_node, "identifier", None)
+            if (
+                getattr(_lf_node, "language", None) is None
+                and _lf_id
+                and isinstance(_lf_first, renpy.ast.Say)
+                and getattr(_lf_first, "what", None)
+            ):
+                _lf_translate_items.append({
+                    "id": str(_lf_id),
+                    "source": str(_lf_first.what),
+                    "who": None if getattr(_lf_first, "who", None) is None else str(_lf_first.who),
+                    "origin": _lf_origin,
+                    "line": int(getattr(_lf_first, "linenumber", 0) or 0),
+                })
             continue
         if isinstance(_lf_node, renpy.ast.Menu):
             _lf_menus += 1
@@ -104,7 +124,7 @@ init 999 python:
             "line": int(getattr(_lf_node, "linenumber", 0) or 0),
         })
     with open(os.environ["LF_DUMP_PATH"], "w", encoding="utf-8") as _lf_out:
-        json.dump({"say": _lf_units, "menus": _lf_menus, "menu_items": _lf_menu_items}, _lf_out, ensure_ascii=False)
+        json.dump({"say": _lf_units, "translates": _lf_translate_items, "menus": _lf_menus, "menu_items": _lf_menu_items}, _lf_out, ensure_ascii=False)
 """
 
 
@@ -148,12 +168,20 @@ def _extract_rpyc_units(
     language: str,
     timeout: float,
     warnings: list[str],
+    tolerant_modules: list[str] | None = None,
 ) -> list[TranslationUnit]:
     """Carga .rpyc con el SDK y vuelca los nodos Say con su identifier."""
     dump_root = work / "rpyc_dump"
     if dump_root.exists():
         shutil.rmtree(dump_root)
     game_copy = build_game_copy(root, dump_root, mode="scripts")
+    if tolerant_modules:
+        installed = _install_tolerant_modules(game_copy, tolerant_modules)
+        if installed:
+            warnings.append(
+                "tolerant: módulos de relleno instalados: "
+                + ", ".join(installed)
+            )
     copy_root = game_copy.parent
     dump_json = work / "rpyc_nodes.json"
     dump_json.unlink(missing_ok=True)
@@ -206,6 +234,29 @@ def _extract_rpyc_units(
                 notes="extraído de .rpyc con el motor",
             )
         )
+    for item in data.get("translates", []):
+        identifier = str(item.get("id") or "")
+        source = str(item.get("source") or "")
+        if not identifier or not source:
+            continue
+        safe_id = identifier.replace(".", "_")
+        unit_id = f"{safe_id}#0"
+        if unit_id in seen:
+            continue
+        seen.add(unit_id)
+        who = item.get("who")
+        units.append(
+            TranslationUnit(
+                id=unit_id,
+                source=source,
+                status=UnitStatus.PENDING,
+                kind="dialogue",
+                speaker=str(who) if who else None,
+                origin=str(item.get("origin") or ""),
+                notes="extraído de Translate .rpyc",
+            )
+        )
+
     menus = int(data.get("menus") or 0)
     menu_items = data.get("menu_items") or []
     for item in menu_items:
@@ -256,6 +307,77 @@ def _extract_rpyc_units(
     return units
 
 
+def _copy_game_python(source_game: Path, destination_game: Path) -> None:
+    """Copia paquetes Python propios del juego a la copia de extracción."""
+    packages = source_game / "python-packages"
+    if packages.is_dir():
+        shutil.copytree(
+            packages,
+            destination_game / "python-packages",
+            dirs_exist_ok=True,
+        )
+    for path in source_game.iterdir():
+        if path.is_file() and path.suffix.lower() in {".py", ".pyc", ".pyo"}:
+            shutil.copy2(path, destination_game / path.name)
+
+
+
+_STUB_SOURCE = r"""
+__version__ = "0"
+
+class _LinguaForgeStub(object):
+    def __getattr__(self, name):
+        return _LinguaForgeStub()
+
+    def __call__(self, *args, **kwargs):
+        return _LinguaForgeStub()
+
+    def __iter__(self):
+        return iter(())
+
+    def __bool__(self):
+        return False
+
+def __getattr__(name):
+    return _LinguaForgeStub()
+"""
+
+
+def _install_tolerant_modules(
+    game_dir: Path, modules: list[str]
+) -> list[str]:
+    """Crea módulos de relleno SOLO dentro de la copia de extracción."""
+    installed: list[str] = []
+    root = game_dir / "python-packages"
+    for module in modules:
+        if not re.match(r"^[A-Za-z_][A-Za-z0-9_.]*$", module):
+            continue
+        parts = module.split(".")
+        target = root.joinpath(*parts)
+        if len(parts) == 1:
+            target = target.with_suffix(".py")
+            if target.exists():
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(_STUB_SOURCE, encoding="utf-8")
+        else:
+            target.mkdir(parents=True, exist_ok=True)
+            init = target / "__init__.py"
+            if not init.exists():
+                init.write_text(_STUB_SOURCE, encoding="utf-8")
+            # Ensure parent packages exist as stubs only if absent.
+            parent = root
+            for part in parts[:-1]:
+                parent = parent / part
+                if not parent.exists():
+                    parent.mkdir(parents=True)
+                init_parent = parent / "__init__.py"
+                if not init_parent.exists():
+                    init_parent.write_text(_STUB_SOURCE, encoding="utf-8")
+        installed.append(module)
+    return installed
+
+
 def _extract_from_rpa(
     sdk: Path,
     work: Path,
@@ -264,6 +386,8 @@ def _extract_from_rpa(
     language: str,
     timeout: float,
     warnings: list[str],
+    source_game: Path | None = None,
+    tolerant_modules: list[str] | None = None,
 ) -> tuple[Any, Path, Path]:
     """Desempaqueta .rpa, ejecuta el SDK y limpia el temporal."""
     unpacked = work / "game_unpacked"
@@ -295,6 +419,15 @@ def _extract_from_rpa(
         target_tl = game_dir / "tl" / language
         if target_tl.exists():
             shutil.rmtree(target_tl)
+        if source_game is not None:
+            _copy_game_python(source_game, game_dir)
+        if tolerant_modules:
+            installed = _install_tolerant_modules(game_dir, tolerant_modules)
+            if installed:
+                warnings.append(
+                    "tolerant: módulos de relleno instalados: "
+                    + ", ".join(installed)
+                )
         completed = run(
             sdk,
             unpacked,
@@ -329,6 +462,9 @@ def extract(
     copy_mode = str(options.get("copy_mode", "scripts"))
     link_threshold = int(options.get("link_threshold", 50_000_000))
     include_common = bool(options.get("include_common", True))
+    tolerant_modules = [
+        str(item) for item in (options.get("tolerant_modules") or [])
+    ]
 
     game_dir = root / "game"
     archives = find_archives(game_dir)
@@ -346,6 +482,8 @@ def extract(
             language,
             timeout,
             warnings,
+            source_game=game_dir,
+            tolerant_modules=tolerant_modules,
         )
     else:
         game_copy = build_game_copy(
@@ -354,6 +492,13 @@ def extract(
             mode=copy_mode,
             link_threshold=link_threshold,
         )
+        if tolerant_modules:
+            installed = _install_tolerant_modules(game_copy, tolerant_modules)
+            if installed:
+                warnings.append(
+                    "tolerant: módulos de relleno instalados: "
+                    + ", ".join(installed)
+                )
         copy_root = game_copy.parent
 
         completed = run(
@@ -406,7 +551,13 @@ def extract(
     if _loose_rpyc_primary(game_dir, archives):
         try:
             extra_units = _extract_rpyc_units(
-                root, sdk, work, language, timeout, warnings
+                root,
+                sdk,
+                work,
+                language,
+                timeout,
+                warnings,
+                tolerant_modules=tolerant_modules,
             )
         except Exception as exc:
             warnings.append(f"rpyc: no se pudo volcar el AST: {exc}")

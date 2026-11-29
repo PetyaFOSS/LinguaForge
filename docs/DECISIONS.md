@@ -54,6 +54,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 12.0 — Extracción de juegos solo .rpyc](#fase-120--extracción-de-juegos-solo-rpyc)
 - [Fase 12.1 — Validar traducción de juegos solo .rpyc y menús](#fase-121--validar-traducción-de-juegos-solo-rpyc-y-menús)
 - [Fase 13.0 — Diagnóstico de estrategias de extracción](#fase-130--diagnóstico-de-estrategias-de-extracción)
+- [Fase 13.1 — DDLC, copia ligera y cadena de estrategias](#fase-131--ddlc-copia-ligera-y-cadena-de-estrategias)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -4057,4 +4058,101 @@ Según el criterio de la fase, se detiene aquí y no se implementa la Parte B.
 - Ruta B (lector propio de `.rpyc`) para DDLC/Summertime; descartada por
   riesgo y no implementada.
 - Extracción tolerante con módulos de relleno.
+- Abrir los juegos en pantalla.
+
+## Fase 13.1 — DDLC, copia ligera y cadena de estrategias
+
+### A. Diagnóstico
+
+#### A.1 Nodos Translate en DDLC
+
+En la copia ligera con el motor propio 6.99.12:
+
+```
+Translate: 10821
+Translate con identifier: 10821
+EndTranslate: 10821
+Say: 10821
+Say.identifier: 0
+Say.next es Say: 0
+```
+
+Cada `Translate` tiene `block[0]` de clase `Say` y un `identifier`; ese es el
+ID real en DDLC. En Norika (8.3) el ID está en `Say.identifier`, como ya usaba
+12.0. La ruta con `Translate` es por tanto necesaria para DDLC.
+
+#### A.2 Copia ligera
+
+`_SCRIPT_SUFFIXES` solo copiaba `.rpy/.rpyc/.rpym/.rpymc/.rpa`; quedaban
+fuera:
+
+- `game/python-packages/**` (por ejemplo `singleton.py`);
+- `.py/.pyc/.pyo` sueltos del juego;
+- `game/lib.rpa` y otros `.rpa` sí estaban, pero el código Python embebido no;
+- `lib/` y `renpy/` del motor no forman parte de `game/` (los aporta
+  `--game-engine`).
+
+Se corrigió para copiar `.py/.pyc/.pyo` y `python-packages` en la copia normal
+y en la rama `.rpa`; nunca en el original.
+
+#### A.3 SDK con copia corregida
+
+El SDK 8.5.3, sobre una copia con `python-packages`, llega a cargar DDLC y el
+volcado AST produce los mismos 10 821 `Translate` con ID. La extracción real
+con SDK recomendado terminó en **11 163 unidades** (316 strings de motor,
+10 821 diálogos desde `Translate`, 26 captions de menú).
+
+#### A.4 Summertime con relleno
+
+En una copia con un stub `saga` en `python-packages`, el motor propio llegó a
+volcar el AST: **37 260 `Say`** (37 253 con ID) y **255 menus**. La copia
+mínima falló después por assets ausentes (`changelog.txt`/art), pero el
+volcado ya se había producido. La extracción tolerante real devolvió
+**37 842 unidades** (37 164 diálogos, 678 strings; 362 captions de menú).
+
+### B. Implementación
+
+1. `workspace.py` copia `.py/.pyc/.pyo` y `python-packages`; la rama `.rpa`
+   también copia los paquetes Python del juego.
+2. El volcado AST emite unidades desde `Translate.identifier` cuando el `Say`
+   no tiene `identifier`; mismo formato `id#0` y `translate <idioma> <id>:`.
+3. `extract` encadena:
+   - SDK recomendado;
+   - si falla con módulo ausente/parseo, reintenta con una copia del motor del
+     juego (`aviso: Reintentando con el motor del juego en una copia`);
+   - si todo falla, `_GameIncompatibleError` código **9** con la lista de
+     estrategias.
+4. `--tolerant-imports`: crea stubs en la copia de extracción para los
+   módulos que el motor reporte como ausentes (incluido `saga`/`saga.pref`),
+   los reporta y avisa de posible parcialidad. Nunca toca el original.
+5. DDLC: muestra de **300** diálogos traducida e inyectada; con el motor
+   propio y `spanish` activo, **300/300** IDs resuelven a texto distinto del
+   original, 0 errores.
+
+### Tabla de soporte
+
+| Juego | Estrategia | Soporte |
+| --- | --- | --- |
+| BloomAgain | SDK recomendado | soportado |
+| DEEP_VAULT | SDK recomendado | soportado |
+| Stormside | motor del juego (`--game-engine` / cadena) | soportado |
+| Norika's Case | SDK + AST `.rpyc` | diálogo + menús; pantallas pendientes |
+| DDLC | SDK + copia con `python-packages` + `Translate` | **soportado para extracción**; 300/300 muestra |
+| Summertime Saga | SDK/motor con `--tolerant-imports` | **parcial**: AST 37 842; runtime no validado |
+
+### Tests
+
+- SDK falso que falla por módulo y motor falso que funciona → reintento.
+- Ambos fallan → código 9 con estrategias una vez.
+- IDs desde `Translate`.
+- Copia con `python-packages`.
+- Stubs de relleno solo en la copia y hash del original intacto.
+- `pytest -q -ra`: **390 passed, 3 skipped**.
+- `shellcheck -x scripts/*.sh scripts/lib/*.sh`: sin avisos.
+
+### No probado
+
+- Traducción completa e inyección de DDLC/Summertime.
+- Lint con todos los assets; la copia mínima de Summertime falla por
+  `changelog.txt`/art aunque el AST se genera.
 - Abrir los juegos en pantalla.

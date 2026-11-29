@@ -37,6 +37,12 @@ class _CliArgumentError(Exception):
     """Error de argumentos que la CLI convierte en código 2."""
 
 
+class _GameIncompatibleError(LinguaForgeError):
+    """Ninguna estrategia de extracción pudo cargar el juego."""
+
+    exit_code = 9
+
+
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str) -> None:
         raise _CliArgumentError(message)
@@ -63,6 +69,7 @@ def _build_parser() -> _Parser:
     extract.add_argument("--project", required=True)
     extract.add_argument("--sdk")
     extract.add_argument("--game-engine", action="store_true")
+    extract.add_argument("--tolerant-imports", action="store_true")
     extract.set_defaults(func=_cmd_extract)
 
     translate = sub.add_parser("translate")
@@ -181,6 +188,118 @@ def _warn_sdk_mismatch(game_version, sdk_path: str) -> None:
         )
 
 
+_TOLERANT_SITECUSTOMIZE = r"""
+import os
+import sys
+import types
+
+_LOG = os.environ.get("LF_TOLERANT_LOG")
+
+def _log(name):
+    if _LOG:
+        with open(_LOG, "a") as handle:
+            handle.write(name + "\n")
+
+class _Stub(types.ModuleType):
+    def __init__(self, name):
+        types.ModuleType.__init__(self, name)
+        self.__path__ = []
+
+    def __getattr__(self, name):
+        child = _Stub(self.__name__ + "." + name)
+        setattr(self, name, child)
+        return child
+
+    def __call__(self, *args, **kwargs):
+        return _Stub(self.__name__ + "()")
+
+class _Loader(object):
+    def __init__(self, name):
+        self.name = name
+
+    def create_module(self, spec):
+        return _Stub(self.name)
+
+    def exec_module(self, module):
+        return None
+
+    def load_module(self, fullname):
+        if fullname in sys.modules:
+            return sys.modules[fullname]
+        module = _Stub(fullname)
+        module.__loader__ = self
+        sys.modules[fullname] = module
+        _log(fullname)
+        return module
+
+class _Finder(object):
+    def find_module(self, fullname, path=None):
+        return None if fullname in sys.modules else self
+
+    def load_module(self, fullname):
+        return _Loader(fullname).load_module(fullname)
+
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname in sys.modules:
+            return None
+        try:
+            import importlib.util
+            return importlib.util.spec_from_loader(
+                fullname, _Loader(fullname)
+            )
+        except Exception:
+            return None
+
+sys.meta_path.append(_Finder())
+"""
+
+
+def _fallbackable(message: str) -> bool:
+    return any(
+        token in message
+        for token in (
+            "No module named",
+            "ModuleNotFoundError",
+            "box_wrap",
+            "keyword argument",
+            "SyntaxError",
+            "parse",
+        )
+    )
+
+
+def _setup_tolerant() -> tuple[Path, str | None, str | None, str]:
+    directory = Path(tempfile.mkdtemp(prefix="linguaforge-tolerant-"))
+    log = directory / "modules.log"
+    (directory / "sitecustomize.py").write_text(
+        _TOLERANT_SITECUSTOMIZE, encoding="utf-8"
+    )
+    previous_path = os.environ.get("PYTHONPATH")
+    previous_log = os.environ.get("LF_TOLERANT_LOG")
+    os.environ["PYTHONPATH"] = (
+        str(directory)
+        + (os.pathsep + previous_path if previous_path else "")
+    )
+    os.environ["LF_TOLERANT_LOG"] = str(log)
+    return directory, previous_path, previous_log, str(log)
+
+
+def _restore_tolerant(
+    directory: Path,
+    previous_path: str | None,
+    previous_log: str | None,
+) -> None:
+    if previous_path is None:
+        os.environ.pop("PYTHONPATH", None)
+    else:
+        os.environ["PYTHONPATH"] = previous_path
+    if previous_log is None:
+        os.environ.pop("LF_TOLERANT_LOG", None)
+    else:
+        os.environ["LF_TOLERANT_LOG"] = previous_log
+    shutil.rmtree(directory, ignore_errors=True)
+
+
 def _cmd_extract(args: argparse.Namespace) -> int:
     from linguaforge.plugins.renpy.sdk import (
         detect_game_engine_version,
@@ -191,12 +310,64 @@ def _cmd_extract(args: argparse.Namespace) -> int:
 
     project = _project(args.project)
     temp_sdk: Path | None = None
+    tolerant_modules: list[str] = []
+    tolerant_dir: Path | None = None
+    tolerant_previous_path: str | None = None
+    tolerant_previous_log: str | None = None
+    tolerant_log = ""
     previous_version = os.environ.get("LINGUAFORGE_GAME_VERSION")
+    strategies: list[str] = []
+    result = None
     try:
         game_version = detect_game_engine_version(project.game_path)
         if game_version is not None:
             os.environ["LINGUAFORGE_GAME_VERSION"] = ".".join(
                 str(part) for part in game_version
+            )
+        if args.tolerant_imports:
+            (
+                tolerant_dir,
+                tolerant_previous_path,
+                tolerant_previous_log,
+                tolerant_log,
+            ) = _setup_tolerant()
+            print(
+                "aviso: extracción tolerante: módulos ausentes se "
+                "sustituirán solo en la copia",
+                file=sys.stderr,
+            )
+
+        def run_strategy(sdk_path: str | None):
+            for _attempt in range(6):
+                engine_options = project.config.engine_options.setdefault(
+                    "renpy", {}
+                )
+                if args.tolerant_imports:
+                    engine_options["tolerant_modules"] = list(
+                        tolerant_modules
+                    )
+                try:
+                    return pipeline.extract(project, sdk=sdk_path), None
+                except LinguaForgeError as exc:
+                    if args.tolerant_imports:
+                        match = re.search(
+                            r"No module named ['\"]?([A-Za-z0-9_.]+)",
+                            str(exc),
+                        )
+                        if (
+                            match is not None
+                            and match.group(1) not in tolerant_modules
+                        ):
+                            tolerant_modules.append(match.group(1))
+                            print(
+                                "aviso: import ausente tolerado: "
+                                + match.group(1),
+                                file=sys.stderr,
+                            )
+                            continue
+                    return None, exc
+            return None, LinguaForgeError(
+                "demasiados imports ausentes para extracción tolerante"
             )
 
         if args.game_engine and args.sdk:
@@ -205,6 +376,7 @@ def _cmd_extract(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 2
+
         if args.game_engine:
             temp_sdk = Path(
                 tempfile.mkdtemp(prefix="linguaforge-game-engine-")
@@ -216,15 +388,21 @@ def _cmd_extract(args: argparse.Namespace) -> int:
                 "(opt-in, fuera del original)",
                 file=sys.stderr,
             )
+            result, error = run_strategy(sdk)
+            if result is None:
+                strategies.append(f"motor del juego: {error}")
+                raise error  # type: ignore[misc]
         elif args.sdk:
             sdk = args.sdk
             _warn_sdk_mismatch(game_version, sdk)
+            result, error = run_strategy(sdk)
+            if result is None:
+                strategies.append(f"SDK {sdk}: {error}")
+                raise error  # type: ignore[misc]
         else:
             configured = _configured_sdk(project)
             sdks = discover_sdks([configured] if configured else [])
             if game_version is None:
-                # Sin versión del juego no se adivina: se conserva el
-                # comportamiento histórico de locate_sdk.
                 sdk = None
             else:
                 recommendation = recommend_sdk(game_version, sdks)
@@ -237,12 +415,66 @@ def _cmd_extract(args: argparse.Namespace) -> int:
                             f"aviso: {recommendation['warning']}",
                             file=sys.stderr,
                         )
-        result = pipeline.extract(project, sdk=sdk)
+            result, error = run_strategy(sdk)
+            if result is None:
+                strategies.append(f"SDK recomendado: {error}")
+                if not _fallbackable(str(error)):
+                    raise error  # type: ignore[misc]
+
+        if result is None:
+            print(
+                "aviso: Reintentando con el motor del juego en una copia",
+                file=sys.stderr,
+            )
+            temp_sdk = Path(
+                tempfile.mkdtemp(prefix="linguaforge-game-engine-")
+            )
+            try:
+                materialize_game_engine_sdk(project.game_path, temp_sdk)
+            except LinguaForgeError as exc:
+                strategies.append(f"motor del juego: {exc}")
+                raise _GameIncompatibleError(
+                    "No se pudo extraer el juego. Estrategias probadas: "
+                    + "; ".join(strategies)
+                ) from exc
+            result, error = run_strategy(str(temp_sdk))
+            if result is None:
+                strategies.append(f"motor del juego: {error}")
+                raise _GameIncompatibleError(
+                    "No se pudo extraer el juego. Estrategias probadas: "
+                    + "; ".join(strategies)
+                ) from error
+
+        if tolerant_log and Path(tolerant_log).is_file():
+            modules = sorted(
+                {
+                    line.strip()
+                    for line in Path(tolerant_log).read_text(
+                        encoding="utf-8"
+                    ).splitlines()
+                    if line.strip()
+                }
+            )
+            if modules:
+                print(
+                    "aviso: extracción tolerante: módulos sustituidos: "
+                    + ", ".join(modules),
+                    file=sys.stderr,
+                )
+                print(
+                    "aviso: el resultado puede ser parcial; revisa el "
+                    "informe doctor-game",
+                    file=sys.stderr,
+                )
     finally:
         if previous_version is None:
             os.environ.pop("LINGUAFORGE_GAME_VERSION", None)
         else:
             os.environ["LINGUAFORGE_GAME_VERSION"] = previous_version
+        if tolerant_dir is not None:
+            _restore_tolerant(
+                tolerant_dir, tolerant_previous_path, tolerant_previous_log
+            )
         if temp_sdk is not None:
             shutil.rmtree(temp_sdk, ignore_errors=True)
         project.close()
@@ -250,7 +482,6 @@ def _cmd_extract(args: argparse.Namespace) -> int:
     for warning in result.warnings:
         print(f"aviso: {warning}", file=sys.stderr)
     return 0
-
 
 def _cmd_translate(args: argparse.Namespace) -> int:
     project = _project(args.project)

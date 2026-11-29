@@ -6,7 +6,16 @@ import os
 import shutil
 from pathlib import Path
 
-_SCRIPT_SUFFIXES = {".rpy", ".rpyc", ".rpym", ".rpymc", ".rpa"}
+_SCRIPT_SUFFIXES = {
+    ".rpy",
+    ".rpyc",
+    ".rpym",
+    ".rpymc",
+    ".rpa",
+    ".py",
+    ".pyc",
+    ".pyo",
+}
 
 
 def _source_game_dir(game_root: Path) -> Path:

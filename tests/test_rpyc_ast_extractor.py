@@ -183,3 +183,66 @@ def test_real_sdk_compiled_rpyc_extraction(
     assert menus
     assert all(unit.id.startswith("strings#") for unit in menus)
     assert (workspace / "tl_generated" / "spanish" / "rpyc_dump.rpy").is_file()
+
+
+def test_translate_identifier_fallback(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "juego"
+    (root / "game").mkdir(parents=True)
+    (root / "game" / "script.rpyc").write_bytes(b"x")
+    workspace = tmp_path / "work"
+
+    def fake_run(sdk, basedir, args, **kwargs):
+        target = Path((kwargs.get("env_extra") or {})["LF_DUMP_PATH"])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            json.dumps(
+                {
+                    "say": [],
+                    "translates": [
+                        {
+                            "id": "tr_abc",
+                            "source": "Hello",
+                            "who": "e",
+                            "origin": "game/script.rpyc",
+                        }
+                    ],
+                    "menus": 0,
+                    "menu_items": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        return SimpleNamespace(stderr="")
+
+    monkeypatch.setattr(extractor, "run", fake_run)
+    units = _extract_rpyc_units(
+        root, tmp_path / "sdk", workspace, "spanish", 30, []
+    )
+    assert len(units) == 1
+    assert units[0].id == "tr_abc#0"
+    generated = workspace / "tl_generated" / "spanish" / "rpyc_dump.rpy"
+    assert "translate spanish tr_abc:" in generated.read_text(encoding="utf-8")
+
+
+def test_tolerant_modules_only_in_copy(tmp_path: Path) -> None:
+    from linguaforge.plugins.renpy.workspace import build_game_copy
+
+    root = tmp_path / "juego"
+    (root / "game").mkdir(parents=True)
+    (root / "game" / "script.rpy").write_text("label start:\n    return\n")
+    before = {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in root.rglob("*")
+        if path.is_file()
+    }
+    copied = build_game_copy(root, tmp_path / "work")
+    installed = extractor._install_tolerant_modules(copied, ["saga"])
+    assert installed == ["saga"]
+    assert (copied / "python-packages" / "saga.py").is_file()
+    assert not (root / "game" / "python-packages" / "saga.py").exists()
+    after = {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in root.rglob("*")
+        if path.is_file()
+    }
+    assert after == before
