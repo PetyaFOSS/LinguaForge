@@ -57,6 +57,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 13.1 — DDLC, copia ligera y cadena de estrategias](#fase-131--ddlc-copia-ligera-y-cadena-de-estrategias)
 - [Fase 13.2 — Extracción tolerante en la ventana, DDLC completo y glifos](#fase-132--extracción-tolerante-en-la-ventana-ddlc-completo-y-glifos)
 - [Fase 13.3 — Compatibilidad de motores antiguos y respaldo de fuentes](#fase-133--compatibilidad-de-motores-antiguos-y-respaldo-de-fuentes)
+- [Fase 13.4 — Diagnóstico de cadenas de pantalla en juegos solo .rpyc](#fase-134--diagnóstico-de-cadenas-de-pantalla-en-juegos-solo-rpyc)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -4461,3 +4462,109 @@ con aviso, sin modificar fuentes. No hace falta detenerse en A.
 - `{font=...}` con fuente problemática en motores < 8.3 (Stormside/NotoEmoji):
   se avisa y no se envuelve.
 - Traducción e inyección completas de Summertime y lint con todos sus assets.
+
+## Fase 13.4 — Diagnóstico de cadenas de pantalla en juegos solo `.rpyc`
+
+### A. Diagnóstico
+
+#### A.1 Qué escanea el motor
+
+`renpy/translation/scanstrings.py` combina dos fuentes:
+
+1. `translator.additional_strings[filename]`, rellenado al cargar el AST;
+2. `renpy.lexer.list_logical_lines(filename)` con `STRING_RE`, que busca
+   llamadas `_(...)`, `__(...)`, `___(...)` y `_p(...)` en el **texto fuente**.
+
+`renpy.translation.generation.translate_list_files()` solo acepta `.rpy`,
+`.rpym` y `_ren.py`; descarta `tl/` y exige que el archivo exista. Los `.rpyc`
+no entran. `write_strings()` filtra por prioridad y, opcionalmente, por
+`common_only`; el comando `translate` usa `common_only=False` por defecto, pero
+en un juego `.rpyc`-only no hay archivos de guion que escanear: solo quedan los
+`.rpy`/`.rpym` de `renpy/common`. Por eso la extracción anterior solo veía las
+cadenas de `renpy/common` (316 con el SDK 8.5), no las pantallas.
+
+`additional_strings` tampoco aporta pantallas:
+
+- 6.99: solo añade los captions de `Menu`;
+- 8.3: añade `Menu` y `UserStatement` con `translation_strings`;
+- 8.5: generaliza a `Node.get_translation_strings()`, pero `Screen` y los
+  nodos SL2 no lo implementan; solo `Menu` y `UserStatement` devuelven algo.
+
+El regex del escáner solo ve `_()` en fuente. Los literales de `text`/
+`textbutton` sin `_()` no se recogen ni siquiera cuando existe el `.rpy`.
+
+#### A.2 Recuentos en copias ligeras
+
+Copia DDLC 6.99.12 (73 MB) y Norika 8.3.2 (100 MB), con un `init python`
+temporal en la copia. Comparación por SHA-256 con las unidades `string`
+actuales:
+
+| Juego | `translate_list_files` | `scan()` | Ya cubiertas | Nuevas | `additional_strings` | Pantallas |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| DDLC | 71 (45 `.rpy`, 26 `.rpym`) | 190 | 118 | 72 | 48, todas cubiertas | 43 nodos, 0 cadenas |
+| Norika | 89 (59 `.rpy`, 27 `.rpym`, 3 `.py`) | 382 | 299 | 83 | 289, todas cubiertas | 139 nodos, 0 cadenas |
+
+Las 72/83 cadenas nuevas son `_()` de `renpy/common` que no estaban en la
+extracción hecha con el SDK 8.5; no son de pantallas. Las 48/289 de
+`additional_strings` son captions de menú ya presentes en las unidades
+(captions o el mismo texto en diálogo). `UserStatement.translation_strings`
+devolvió 0 cadenas en ambos juegos.
+
+`scan()` devolvió 190/382 cadenas; el filtro `common_only` no fue la causa
+(se ejecutó con `False` y prioridad 0..9999). El límite está en
+`translate_list_files()` y en la ausencia de `.rpy`.
+
+El proceso de `lint` de estas copias terminó con errores del motor
+(`renpy.pure` en 6.99, `renpy.music` en 8.3), pero el script de diagnóstico ya
+había escrito los recuentos. El escáner en sí existe y se ejecutó; el fallo es
+del entorno de lint de la copia mínima.
+
+#### A.3 Aplicación de `translate strings`
+
+Se añadió en las copias un bloque sintético:
+
+```
+translate spanish strings:
+    old "LF_PROBE_SCREEN_STRING"
+    new "LF_PROBE_SCREEN_STRING_ES"
+```
+
+y se llamó a `renpy.translation.translate_string` con `language="spanish"`.
+En DDLC y Norika devolvió el valor distinto del original (`changed=True`), así
+que la vía `old/new` funciona. No hay ninguna cadena de pantalla extraída por
+el escáner que se pueda inyectar por esta vía.
+
+#### A.4 Conclusión
+
+No hay una vía fiable con el escáner del motor para las pantallas de juegos
+solo `.rpyc`:
+
+- el escáner trabaja sobre archivos `.rpy`, no sobre el AST de pantallas;
+- `additional_strings` no incluye `Screen`/SL2;
+- los literales de `text`/`textbutton` sin `_()` no se recogen ni con fuente;
+- para `.rpyc` no hay fuente que escanear.
+
+Se detiene la fase tras A. No se toca `src/`, no se añade el informe de
+cobertura de `doctor-game` y no se implementa la extracción de pantallas.
+
+### Tabla de soporte
+
+| Juego | Estrategia | Soporte |
+| --- | --- | --- |
+| BloomAgain | SDK recomendado | soportado |
+| DEEP_VAULT | SDK recomendado | soportado |
+| Stormside | motor del juego (`--game-engine` / cadena) | soportado; 40 780 unidades |
+| Norika's Case | SDK + AST `.rpyc` | diálogo + menús; **pantallas pendientes** |
+| DDLC | SDK + copia con `python-packages` + `Translate` | diálogo + menús; **pantallas pendientes** |
+| Summertime Saga | `--tolerant-imports` | parcial; runtime no validado |
+
+### Tests
+
+- No se modificó código ni pruebas en esta fase.
+- `pytest -q -ra`: **408 passed, 3 skipped**.
+- `shellcheck -x scripts/*.sh scripts/lib/*.sh`: sin avisos.
+
+### No probado
+
+- Extracción de pantallas por otra vía (no se implementó).
+- Ejecución visual de las pantallas traducidas.

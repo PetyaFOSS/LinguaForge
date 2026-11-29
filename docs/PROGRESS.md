@@ -1536,3 +1536,18 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - `pytest -q -ra`: **408 passed, 3 skipped**; shellcheck limpio.
 - No probado: aspecto visual en pantalla, `{font=...}` problemático en < 8.3,
   flujo completo de Summertime.
+
+---
+
+## Fase 13.4 — Diagnóstico de cadenas de pantalla en juegos solo `.rpyc` 🛑
+
+- `scanstrings.scan()` trabaja sobre archivos `.rpy/.rpym/_ren.py`, no sobre el
+  AST de pantallas. En `.rpyc`-only solo quedan los `.rpy` de `renpy/common`.
+- DDLC: 190 cadenas escaneadas (118 ya cubiertas, 72 nuevas de common),
+  48 captions adicionales ya cubiertas, 43 pantallas con 0 cadenas.
+- Norika: 382 escaneadas (299 cubiertas, 83 nuevas de common), 289 captions ya
+  cubiertas, 139 pantallas con 0 cadenas.
+- `UserStatement.translation_strings`: 0 en ambos. `translate strings`
+  funciona, pero no hay cadenas de pantalla que inyectar.
+- Se detiene tras A; no se toca `src/`, no hay informe nuevo en `doctor-game`.
+- `pytest -q -ra`: **408 passed, 3 skipped**; shellcheck limpio.
