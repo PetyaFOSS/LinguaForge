@@ -602,3 +602,50 @@ def test_legacy_backup_inside_game_tl_is_moved_outside(tmp_path: Path) -> None:
     moved = list((game / "linguaforge_backups").glob("legacy-spanish.bak-*"))
     assert len(moved) == 1
     assert (moved[0] / "old.txt").is_file()
+
+
+@pytest.mark.sdk
+def test_inject_alias_language_lints(tmp_path: Path, sdk_path: Path) -> None:
+    workspace = _workspace(tmp_path)
+    game = _game(tmp_path)
+    units = [
+        TranslationUnit(
+            id="strings#alias",
+            source="Back",
+            target="Atrás",
+            status=UnitStatus.MT,
+            kind="string",
+        )
+    ]
+    inject(
+        game,
+        units,
+        workspace,
+        {
+            "overwrite": True,
+            "publish_language": "english_lf",
+            "alias_language": "english",
+            "set_default_language": True,
+        },
+    )
+    tl = game / "game" / "tl" / "english_lf"
+    assert (tl / "zz_linguaforge_strings.rpy").is_file()
+    alias = game / "game" / "zz_linguaforge_language_alias.rpy"
+    assert alias.is_file()
+    assert "Language" in alias.read_text(encoding="utf-8")
+    forced = game / "game" / "zz_linguaforge_language.rpy"
+    assert "english_lf" in forced.read_text(encoding="utf-8")
+    completed = subprocess.run(
+        [str(sdk_path / "renpy.sh"), str(game), "lint"],
+        env={
+            **os.environ,
+            "SDL_VIDEODRIVER": "dummy",
+            "SDL_AUDIODRIVER": "dummy",
+        },
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    output = completed.stdout + completed.stderr
+    assert completed.returncode == 0, output
+    assert "already exists" not in output

@@ -93,6 +93,8 @@ def _build_parser() -> _Parser:
     inject.add_argument("--set-default-language", action="store_true")
     inject.add_argument("--dry-run", action="store_true")
     inject.add_argument("--capture", action="store_true")
+    inject.add_argument("--publish-language")
+    inject.add_argument("--alias-language")
     inject.set_defaults(func=_cmd_inject)
 
     harvest = sub.add_parser("harvest")
@@ -797,6 +799,8 @@ def _cmd_inject(args: argparse.Namespace) -> int:
             overwrite=args.overwrite,
             dry_run=args.dry_run,
             set_default_language=args.set_default_language,
+            publish_language=args.publish_language,
+            alias_language=args.alias_language,
         )
     finally:
         project.config.project.game_path = original_value

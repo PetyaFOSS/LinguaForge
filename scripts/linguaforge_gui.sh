@@ -1096,12 +1096,18 @@ create_wrapper() {
       launcher_name=""
     fi
   fi
+  local wrapper_lang="$RENPY_LANG"
+  local forced="$COPY/game/zz_linguaforge_language.rpy"
+  if [[ -f "$forced" ]]; then
+    wrapper_lang=$(sed -n 's/.*RENPY_LANGUAGE"\] = "\([^"]*\)".*/\1/p' "$forced" | head -n 1)
+    wrapper_lang=${wrapper_lang:-$RENPY_LANG}
+  fi
   {
     printf '%s\n' '#!/bin/sh'
     printf '%s\n' 'set -eu'
     # shellcheck disable=SC2016
     printf '%s\n' 'cd "$(dirname "$0")"'
-    printf 'export RENPY_LANGUAGE=%s\n' "$RENPY_LANG"
+    printf 'export RENPY_LANGUAGE=%s\n' "$wrapper_lang"
     if [[ -n "$launcher_name" ]]; then
       printf 'exec ./%s "$@"\n' "$launcher_name"
     else
@@ -1287,8 +1293,15 @@ main() {
     inject_cmd+=(--capture)
     inject_label="Etapa 5 de 5: inyectando con modo de captura"
   fi
+  if [[ -n "${LF_PUBLISH_LANGUAGE:-}" ]]; then
+    inject_cmd+=(--publish-language "$LF_PUBLISH_LANGUAGE")
+  fi
+  if [[ -n "${LF_ALIAS_LANGUAGE:-}" ]]; then
+    inject_cmd+=(--alias-language "$LF_ALIAS_LANGUAGE")
+  fi
   run_stage 88 "$inject_label" "$CLI" "${inject_cmd[@]}"
-  if [[ ! -d "$COPY/game/tl/$RENPY_LANG" && ! -d "$COPY/game/tl/${RENPY_LANG}_lf" ]]; then
+  local published="${LF_PUBLISH_LANGUAGE:-$RENPY_LANG}"
+  if [[ ! -d "$COPY/game/tl/$published" && ! -d "$COPY/game/tl/${published}_lf" ]]; then
     handle_error 6
   fi
   # A partir de aquí la inyección ya terminó: la copia debe conservarse

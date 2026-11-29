@@ -43,6 +43,7 @@ def _read_text(path: Path) -> str:
 
 
 _LANGUAGE_MARKER = "# Archivo generado por LinguaForge: idioma forzado.\n"
+_ALIAS_MARKER = "# Archivo generado por LinguaForge: alias de idioma.\n"
 
 
 def _forced_language_file(language: str) -> str:
@@ -54,14 +55,13 @@ def _forced_language_file(language: str) -> str:
         + f"    os.environ[\"RENPY_LANGUAGE\"] = {json.dumps(language)}\n"
         + "\n"
         + f"define config.language = {json.dumps(language)}\n"
-        + f"define config.default_language = {json.dumps(language)}\n"
     )
 
 
 def _is_ours(path: Path) -> bool:
     try:
         with path.open("r", encoding="utf-8", errors="replace") as handle:
-            return handle.readline() == _LANGUAGE_MARKER
+            return handle.readline() in {_LANGUAGE_MARKER, _ALIAS_MARKER}
     except OSError:
         return False
 
@@ -243,6 +243,56 @@ def _unique_backup(base: Path) -> Path:
 _RPYC_MAGIC = b"RENPY RPC2"
 _FONT_SUFFIXES = {".ttf", ".otf", ".ttc"}
 _FALLBACK_FONT = "DejaVuSans.ttf"
+_LANG_ALIAS_FILE = "zz_linguaforge_language_alias.rpy"
+
+
+def _language_alias_source(source_language: str, target_language: str) -> str:
+    """Código que redirige el selector de idioma del juego al español.
+
+    Muchos juegos solo ofrecen el idioma base y el `source_lang` incluido
+    (por ejemplo ruso e inglés). Si publicamos el español en un código
+    aislado, el selector nunca lo elige. Este alias hace que el botón del
+    idioma fuente cargue el código aislado.
+    """
+    return (
+        "# Archivo generado por LinguaForge: alias de idioma.\n"
+        "init 999 python:\n"
+        "    import renpy.store as _lf_store\n"
+        f"    _lf_alias_source = {json.dumps(source_language)}\n"
+        f"    _lf_alias_target = {json.dumps(target_language)}\n"
+        "    if not getattr(_lf_store, \"_lf_language_alias\", False):\n"
+        "        _lf_original_language = getattr(\n"
+        "            _lf_store, \"Language\", None\n"
+        "        )\n"
+        "        if _lf_original_language is not None:\n"
+        "            def _lf_language_alias(\n"
+        "                language, *args, **kwargs\n"
+        "            ):\n"
+        "                if language == _lf_alias_source:\n"
+        "                    language = _lf_alias_target\n"
+        "                return _lf_original_language(\n"
+        "                    language, *args, **kwargs\n"
+        "                )\n"
+        "            _lf_store.Language = _lf_language_alias\n"
+        "        _lf_original_setvariable = getattr(\n"
+        "            _lf_store, \"SetVariable\", None\n"
+        "        )\n"
+        "        if _lf_original_setvariable is not None:\n"
+        "            def _lf_setvariable_alias(\n"
+        "                name, value, *args, **kwargs\n"
+        "            ):\n"
+        "                if (\n"
+        "                    name == \"config.language\"\n"
+        "                    and value == _lf_alias_source\n"
+        "                ):\n"
+        "                    value = _lf_alias_target\n"
+        "                return _lf_original_setvariable(\n"
+        "                    name, value, *args, **kwargs\n"
+        "                )\n"
+        "            _lf_store.SetVariable = _lf_setvariable_alias\n"
+        "        _lf_store._lf_language_alias = True\n"
+    )
+
 _UI_PATCH_FILE = "zz_linguaforge_ui.rpy"
 _UI_PATCH = """# Archivo generado por LinguaForge: traduce texto dinámico de pantallas.
 init 999 python:
@@ -791,9 +841,13 @@ def inject(
     # Si el .rpa ya trae traducciones para este idioma, Ren'Py carga ambas
     # copias y cualquier `old` repetido aborta con "already exists". En ese
     # caso se publica un idioma aislado y se fuerza al arrancar.
-    publish_language = language
-    if _archive_has_language(root, language):
-        publish_language = f"{language}_lf"
+    requested_publish = options.get("publish_language")
+    if requested_publish:
+        publish_language = str(requested_publish)
+    else:
+        publish_language = language
+        if _archive_has_language(root, language):
+            publish_language = f"{language}_lf"
     remapped = publish_language != language
 
     outputs = _build_outputs(
@@ -846,6 +900,8 @@ def inject(
             _write_text(destination, content)
 
     forced_file = root / "game" / "zz_linguaforge_language.rpy"
+    alias_file = root / "game" / _LANG_ALIAS_FILE
+    alias_language = options.get("alias_language")
     capture_file = root / "game" / capture_tools.CAPTURE_SCRIPT
     intended = sorted(
         root / "game" / "tl" / publish_language / relative
@@ -857,6 +913,8 @@ def inject(
     if options.get("dry_run", False):
         if remapped:
             intended.append(forced_file)
+        if alias_language:
+            intended.append(alias_file)
         return InjectionReport(written_files=intended)
 
     written, backup = _publish(
@@ -871,6 +929,15 @@ def inject(
         written.append(forced_file)
     elif forced_file.is_file() and _is_ours(forced_file):
         forced_file.unlink()
+
+    if alias_language:
+        _write_text(
+            alias_file,
+            _language_alias_source(str(alias_language), publish_language),
+        )
+        written.append(alias_file)
+    elif alias_file.is_file() and _is_ours(alias_file):
+        alias_file.unlink()
 
     if options.get("capture"):
         _write_text(capture_file, capture_tools.capture_script())

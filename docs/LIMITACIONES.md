@@ -66,3 +66,14 @@ lista de funciones futuras ni una promesa de cobertura.
   antivirus, OneDrive, rutas >260, Tkinter en Windows ni la GUI.
 - El ZIP portable y la carpeta `port windows` son material de construcción;
   no se ha generado ni ejecutado un binario Windows en este entorno.
+
+
+## Juegos multiidioma con base no inglesa
+
+- Si el juego trae su texto base en ruso (u otro idioma) y una traducción
+  inglesa en `tl/english`, LinguaForge usa esa traducción como fuente.
+- Las líneas que no tengan texto inglés se quedan en el idioma base.
+- Para que el español aparezca en el selector del juego se publica como
+  `english_lf` y se redirige el botón inglés con `--alias-language english`.
+  Si el menú usa botones propios que no pasan por `Language`/`SetVariable`,
+  el alias puede no interceptarlo, aunque el juego arranca en español.

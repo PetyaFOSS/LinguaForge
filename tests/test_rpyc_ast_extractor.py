@@ -312,3 +312,66 @@ def test_data_string_candidates_filters_noise() -> None:
         "sadness",
         "Una línea de texto visible.",
     ]
+
+
+def test_source_translation_overlay_replaces_base_language(tmp_path: Path) -> None:
+    from linguaforge.core.models import TranslationUnit, UnitStatus
+    from linguaforge.plugins.renpy.extractor import (
+        _unit_id_strings,
+        apply_source_translation,
+        source_translation_maps,
+    )
+
+    root = tmp_path / "juego"
+    tl = root / "game" / "tl" / "english"
+    tl.mkdir(parents=True)
+    (tl / "script.rpy").write_text(
+        'translate english start_abc:\n'
+        '\n'
+        '    # "Привет"\n'
+        '    "Hello"\n'
+        '\n'
+        'translate english strings:\n'
+        '\n'
+        '    old "Привет"\n'
+        '    new "Hello"\n',
+        encoding="utf-8",
+    )
+    warnings: list[str] = []
+    dialogue, by_id, by_source, files = source_translation_maps(
+        root, "en", warnings
+    )
+    assert files == 1
+    assert dialogue["start_abc#0"] == "Hello"
+    assert by_source["Привет"][1] == "Hello"
+    string_id = _unit_id_strings("Привет")
+    units = [
+        TranslationUnit(
+            id="start_abc#0",
+            source="Привет",
+            kind="dialogue",
+            status=UnitStatus.PENDING,
+        ),
+        TranslationUnit(
+            id=string_id,
+            source="Привет",
+            kind="string",
+            status=UnitStatus.PENDING,
+        ),
+        TranslationUnit(
+            id="missing",
+            source="Только русский",
+            kind="dialogue",
+            status=UnitStatus.PENDING,
+        ),
+    ]
+    result = apply_source_translation(
+        units, dialogue, by_id, by_source, "en", warnings
+    )
+    assert [unit.id for unit in result] == [
+        "start_abc#0",
+        _unit_id_strings("Hello"),
+    ]
+    assert all(unit.source == "Hello" for unit in result)
+    assert all(unit.target is None for unit in result)
+    assert any("se omiten" in warning for warning in warnings)

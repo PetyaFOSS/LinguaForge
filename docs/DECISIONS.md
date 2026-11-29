@@ -74,6 +74,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 16.5 — Archivos empaquetados: RPA-1/2/3 y escritor](#fase-165--archivos-empaquetados-rpa-123-y-escritor)
 - [Fase 16.6 — Extracción tolerante automática](#fase-166--extracción-tolerante-automática)
 - [Fase 16.7 — Extracción profunda y texto dinámico](#fase-167--extracción-profunda-y-texto-dinámico)
+- [Fase 16.8 — Juegos con idioma base distinto del fuente](#fase-168--juegos-con-idioma-base-distinto-del-fuente)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -5306,7 +5307,7 @@ comprobación de espacio del backend y el wrapper de `materialize` para
 - Backend `.py` para pairs/headless y modo congelado (`--backend`).
 - `install_models.py --dry-run` sin descarga.
 - `jugar_es.bat` con idioma y rutas relativas.
-- Suite Linux: **474 passed, 4 skipped**.
+- Suite Linux: **476 passed, 4 skipped**.
 - Shellcheck sin avisos.
 
 ## Fase 16.2 — Respaldos fuera de game y regresión
@@ -5345,7 +5346,7 @@ No hay otro cambio de comportamiento en Linux por el port en estas rutas.
 - Respaldo antiguo dentro de `game/tl` movido fuera.
 - Original intacto.
 - Mensaje de duplicados y código 126.
-- Suite **474 passed, 4 skipped**; shellcheck limpio.
+- Suite **476 passed, 4 skipped**; shellcheck limpio.
 
 ## Fase 16.3 — DDLC y archivos de datos del init
 
@@ -5374,7 +5375,7 @@ ejecutar el init del motor copiado, `poemwords.txt` no existía.
   **142 unidades**, sin `poemwords.txt` ausente.
 - Tests: archivo de datos suelto copiado, fallback por IOError de archivo
   ausente, original intacto.
-- Suite **474 passed, 4 skipped**; shellcheck limpio.
+- Suite **476 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5447,7 +5448,7 @@ unidades y ≥ 10 000 diálogos** en el test de regresión.
   diálogos.
 - Guardia del 80 % con `units.json` previo.
 - Test de archivo de datos ausente y fallback.
-- Suite **474 passed, 4 skipped**; shellcheck limpio.
+- Suite **476 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5489,7 +5490,7 @@ que Ren'Py prioriza.
 - Ida y vuelta de `write_archive`.
 - `rewrite_archive` reemplaza y añade entradas sin tocar el fuente.
 - Cobertura sintética de path traversal y cabecera inválida existente.
-- Suite Linux: **474 passed, 4 skipped**; shellcheck limpio.
+- Suite Linux: **476 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5624,3 +5625,80 @@ existen en el motor 6.99 de DDLC, más texto incrustado en imágenes.
   - **Stormside**: 40 780 sin cambios; sus scripts vienen como `.rpy` dentro
     de `.rpa` y la extracción profunda del AST no se activa, pero el SDK ya
     cubre su diálogo, menús y cadenas `_()`.
+
+## Fase 16.8 — Juegos con idioma base distinto del fuente
+
+### Problema
+
+DEEP_VAULT 69 tiene el texto base en ruso y una traducción inglesa dentro
+de `archive.rpa` (`tl/english`, 574 archivos). El proyecto estaba configurado
+con `source_lang = "en"`, pero el comando `translate` de Ren'Py genera desde
+el idioma base. Resultado:
+
+- 27 067 de 27 745 unidades tenían texto cirílico;
+- Argos en→es recibió ruso y produjo traducciones inválidas o vacías;
+- la inyección publicó `tl/spanish_lf` porque el archivo ya traía `tl/spanish`;
+- el menú del juego solo ofrece `english` y `None` (ruso), así que al elegir
+  inglés se cargaba `tl/english` y el español nunca aparecía.
+
+### Extracción desde el idioma fuente incluido
+
+`extract` detecta que el texto base es mayoritariamente cirílico y que existe
+`tl/<source_lang>` (suelto o dentro de un `.rpa`). Entonces:
+
+- lee los bloques `translate <source_lang>` y `translate <source_lang> strings:`;
+- sustituye la fuente de cada diálogo por el texto inglés usando su
+  identificador estable;
+- sustituye las cadenas por el `new` inglés y recalcula su `id`;
+- omite las unidades que no tienen texto en el idioma fuente y siguen en
+  cirílico, para no traducirlas con un modelo inglés→español;
+- avisa de cuántas se sustituyeron y cuántas se omitieron.
+
+No se activa en juegos cuyo texto base ya es el idioma fuente (por ejemplo
+DDLC), así que no cambia su extracción.
+
+### Publicación en el hueco del selector
+
+El juego solo conoce `english` y ruso. Para no reescribir el `.rpa` ni el
+menú, la inyección admite:
+
+```bash
+--publish-language english_lf --alias-language english
+```
+
+- publica el español como `tl/english_lf` (código aislado, sin choques con
+  `tl/english` del archivo);
+- genera `zz_linguaforge_language_alias.rpy`, que envuelve `Language` y
+  `SetVariable` para que el botón inglés cargue `english_lf`;
+- el archivo forzado arranca en `english_lf` antes de `_init_language`;
+- el wrapper generado por la GUI lee ese idioma forzado en vez de asumir el
+  código destino.
+
+La GUI acepta `LF_PUBLISH_LANGUAGE` y `LF_ALIAS_LANGUAGE` para pasar estas
+opciones sin cambiar el formulario.
+
+### Resultado DEEP_VAULT 69
+
+| Concepto | Antes | Ahora |
+| --- | ---: | ---: |
+| Unidades | 27 745 (ruso) | 27 470 (inglés) |
+| Diálogo | 26 017 | 25 804 |
+| Strings | 1 728 | 1 666 |
+| Desde inglés | 0 | 27 042 |
+| Omitidas sin inglés | 0 | 249 |
+
+- Traducción: 27 470 unidades con destino español.
+- En ejecución: 26 017 nodos `english_lf`, 25 801 con texto, 1 666 cadenas,
+  solo 6 con cirílico; `config.language = english_lf`.
+- El alias convierte `Language("english")` en `english_lf`.
+- Lint correcto; los avisos restantes son `define` duplicados del propio
+  juego, no de LinguaForge.
+- La captura anterior se retiró y el original no se tocó.
+
+### Límites
+
+- Si el selector del juego no usa `Language` ni `SetVariable` (por ejemplo,
+  botones propios que asignan otra variable), el alias puede no interceptarlo;
+  el arranque forzado sigue mostrando español.
+- Las líneas sin texto inglés se quedan en el idioma base (ruso).
+- El texto incrustado en imágenes sigue fuera de alcance.

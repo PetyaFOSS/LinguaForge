@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import shutil
@@ -10,7 +11,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from linguaforge.core.models import ExtractionResult, TranslationUnit, UnitStatus
-from linguaforge.plugins.renpy import rpa_extractor
+from linguaforge.plugins.renpy import rpa_extractor, tl_parser
 from linguaforge.plugins.renpy.archives import (
     find_archives,
     partial_extraction_warnings,
@@ -463,6 +464,197 @@ def _data_units(
         )
     return units
 
+
+
+
+_LANGUAGE_NAMES = {
+    "en": "english",
+    "es": "spanish",
+    "ru": "russian",
+    "fr": "french",
+    "de": "german",
+    "it": "italian",
+    "pt": "portuguese",
+    "ja": "japanese",
+    "ko": "korean",
+    "zh": "chinese",
+}
+
+
+def _cyrillic_ratio(units: list[TranslationUnit]) -> float:
+    if not units:
+        return 0.0
+    count = sum(
+        1 for unit in units if re.search(r"[\u0400-\u04FF]", unit.source or "")
+    )
+    return count / len(units)
+
+
+def _source_language_names(source_lang: str) -> list[str]:
+    names = [source_lang]
+    full = _LANGUAGE_NAMES.get(source_lang.lower())
+    if full and full not in names:
+        names.append(full)
+    return names
+
+
+def _literal_value(text: str, span: tuple[int, int]) -> str | None:
+    try:
+        value = ast.literal_eval(text[span[0] : span[1]])
+    except (SyntaxError, ValueError):
+        return None
+    if isinstance(value, str) and value:
+        return value
+    return None
+
+
+def source_translation_maps(
+    root: Path,
+    source_lang: str,
+    warnings: list[str],
+) -> tuple[
+    dict[str, str],
+    dict[str, tuple[str, str]],
+    dict[str, tuple[str, str]],
+    int,
+]:
+    """Lee `tl/<source_lang>` y devuelve el texto fuente ya traducido.
+
+    Devuelve mapas por identificador de diálogo y por identificador/fuente de
+    cadena, más el número de archivos leídos. Se usa cuando el idioma base del
+    juego no es el `source_lang` configurado (por ejemplo, base rusa con una
+    traducción inglesa incluida en el propio juego).
+    """
+    game_dir = root / "game"
+    names = _source_language_names(source_lang)
+    texts: list[str] = []
+    loose = game_dir / "tl"
+    if loose.is_dir():
+        for name in names:
+            directory = loose / name
+            if not directory.is_dir():
+                continue
+            for path in sorted(directory.rglob("*.rpy")):
+                try:
+                    texts.append(path.read_text(encoding="utf-8"))
+                except OSError:
+                    continue
+    for archive in find_archives(game_dir):
+        try:
+            index = rpa_extractor.read_index(archive)
+        except (rpa_extractor.RpaError, OSError):
+            continue
+        for name, entry in index.items():
+            normalized = name.replace("\\", "/")
+            if not normalized.endswith(".rpy"):
+                continue
+            parts = normalized.split("/")
+            if len(parts) < 3 or parts[0] != "tl":
+                continue
+            if parts[1] not in names:
+                continue
+            try:
+                texts.append(
+                    rpa_extractor.read_entry(archive, entry).decode(
+                        "utf-8", "replace"
+                    )
+                )
+            except (rpa_extractor.RpaError, OSError):
+                continue
+    dialogue: dict[str, str] = {}
+    strings_by_id: dict[str, tuple[str, str]] = {}
+    strings_by_source: dict[str, tuple[str, str]] = {}
+    for text in texts:
+        try:
+            parsed = tl_parser.parse(text)
+        except Exception:
+            continue
+        for entry in parsed.entries:
+            target = _literal_value(text, entry.target_span)
+            if target is None:
+                continue
+            if entry.kind == "dialogue":
+                dialogue[entry.unit_id] = target
+            else:
+                strings_by_id[entry.unit_id] = (entry.source, target)
+                strings_by_source[entry.source] = (entry.source, target)
+    if texts:
+        warnings.append(
+            f"fuente: tl/{names[-1]} leído para extraer el texto original "
+            f"({len(dialogue)} diálogos, {len(strings_by_id)} cadenas)"
+        )
+    return dialogue, strings_by_id, strings_by_source, len(texts)
+
+
+def apply_source_translation(
+    units: list[TranslationUnit],
+    dialogue: dict[str, str],
+    strings_by_id: dict[str, tuple[str, str]],
+    strings_by_source: dict[str, tuple[str, str]],
+    source_lang: str,
+    warnings: list[str],
+) -> list[TranslationUnit]:
+    """Sustituye el texto base por el del idioma fuente incluido en el juego.
+
+    Las unidades sin traducción al idioma fuente y con texto cirílico se
+    omiten: traducirlas con un modelo inglés→español produciría basura. El
+    juego mostrará su idioma base en esas líneas.
+    """
+    if not dialogue and not strings_by_id:
+        return units
+    if _cyrillic_ratio(units) < 0.2:
+        return units
+    kept: list[TranslationUnit] = []
+    seen: set[str] = set()
+    overlaid = 0
+    dropped = 0
+    label = f"fuente tl/{_source_language_names(source_lang)[-1]}"
+    for unit in units:
+        if unit.kind == "dialogue":
+            text = dialogue.get(unit.id)
+            if text:
+                if unit.source != text:
+                    unit.source = text
+                    unit.target = None
+                    unit.status = UnitStatus.PENDING
+                    overlaid += 1
+            elif re.search(r"[\u0400-\u04FF]", unit.source or ""):
+                dropped += 1
+                continue
+        else:
+            pair = strings_by_id.get(unit.id) or strings_by_source.get(
+                unit.source
+            )
+            if pair:
+                text = pair[1]
+                if text and text != unit.source:
+                    unit.source = text
+                    unit.id = _unit_id_strings(text)
+                    unit.target = None
+                    unit.status = UnitStatus.PENDING
+                    overlaid += 1
+            elif re.search(r"[\u0400-\u04FF]", unit.source or ""):
+                dropped += 1
+                continue
+        if unit.id in seen:
+            continue
+        seen.add(unit.id)
+        notes = unit.notes or ""
+        if label not in notes:
+            unit.notes = f"{notes}; {label}" if notes else label
+        kept.append(unit)
+    if overlaid:
+        warnings.append(
+            f"fuente: {overlaid} unidades usan el texto de "
+            f"tl/{_source_language_names(source_lang)[-1]}"
+        )
+    if dropped:
+        warnings.append(
+            f"fuente: {dropped} unidades sin texto en "
+            f"tl/{_source_language_names(source_lang)[-1]} se omiten; "
+            "esas líneas mostrarán el idioma base"
+        )
+    return kept
 
 def _extract_rpyc_units(
     root: Path,
@@ -926,6 +1118,25 @@ def extract(
                     continue
                 seen.add(unit.id)
                 units.append(unit)
+
+    source_lang = str(options.get("source_lang") or "en")
+    if units and _cyrillic_ratio(units) >= 0.2:
+        try:
+            dialogue, by_id, by_source, _files = source_translation_maps(
+                root, source_lang, warnings
+            )
+        except Exception as exc:
+            warnings.append(f"fuente: no se pudo leer tl/{source_lang}: {exc}")
+        else:
+            if not dialogue and not by_id:
+                warnings.append(
+                    "fuente: el texto base no parece estar en "
+                    f"{source_lang} y no se encontró tl/{source_lang}; "
+                    "revisa source_lang o añade la traducción de origen"
+                )
+            units = apply_source_translation(
+                units, dialogue, by_id, by_source, source_lang, warnings
+            )
 
     warnings.extend(
         warnings_for_archives(warning_game_dir, generated)

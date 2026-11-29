@@ -77,6 +77,7 @@ def extract(
     copy_mode: str | None = None,
     link_threshold: int | None = None,
     include_common: bool | None = None,
+    source_lang: str | None = None,
 ) -> ExtractionResult:
     """Extrae unidades con el plugin de motor y guarda units.json."""
     engine, _ = _engine_for(project)
@@ -89,6 +90,11 @@ def extract(
             "copy_mode": copy_mode,
             "link_threshold": link_threshold,
             "include_common": include_common,
+            "source_lang": (
+                source_lang
+                if source_lang is not None
+                else project.config.project.source_lang
+            ),
         },
     )
     result = engine.extract(project.game_path, project.workspace, options)
@@ -249,6 +255,8 @@ def inject(
     overwrite: bool = False,
     dry_run: bool = False,
     set_default_language: bool = False,
+    publish_language: str | None = None,
+    alias_language: str | None = None,
     timeout: float | None = None,
 ) -> InjectionReport:
     """Inyecta las unidades actuales con el plugin de motor."""
@@ -262,6 +270,8 @@ def inject(
             "overwrite": overwrite,
             "dry_run": dry_run,
             "set_default_language": set_default_language,
+            "publish_language": publish_language,
+            "alias_language": alias_language,
             "timeout": timeout,
         },
     )
