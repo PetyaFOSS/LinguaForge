@@ -6,6 +6,9 @@ import json
 import os
 import re
 import shutil
+import struct
+import sys
+import zlib
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
@@ -13,7 +16,9 @@ from typing import Any
 
 from linguaforge.core.errors import InjectionError
 from linguaforge.core.models import InjectionReport, TranslationUnit, UnitStatus
-from linguaforge.plugins.renpy.rpa_extractor import RpaError, read_index
+from linguaforge.plugins.renpy import fonts as font_tools
+from linguaforge.plugins.renpy.rpa_extractor import RpaError, read_entry, read_index
+from linguaforge.plugins.renpy.sdk import detect_game_engine_version
 from linguaforge.plugins.renpy.tl_parser import (
     _HEADER_RE,
     _line_content,
@@ -181,6 +186,324 @@ def _unique_backup(base: Path) -> Path:
     return candidate
 
 
+_RPYC_MAGIC = b"RENPY RPC2"
+_FONT_SUFFIXES = {".ttf", ".otf", ".ttc"}
+_FALLBACK_FONT = "DejaVuSans.ttf"
+_FONT_FILE = "zz_linguaforge_fonts.rpy"
+
+
+def _rpyc_payloads(data: bytes) -> list[bytes]:
+    """Devuelve los bloques descomprimidos de un .rpyc, si es RPC2."""
+    if not data.startswith(_RPYC_MAGIC):
+        return [data]
+    payloads: list[bytes] = []
+    position = 10
+    while position + 12 <= len(data):
+        slot, start, length = struct.unpack("<III", data[position : position + 12])
+        position += 12
+        if slot == 0:
+            break
+        if not length or start + length > len(data):
+            continue
+        try:
+            payloads.append(zlib.decompress(data[start : start + length]))
+        except zlib.error:
+            continue
+    return payloads
+
+
+def _script_blobs(root: Path):
+    """Bloques de guion utilizables, sin archivos generados por LinguaForge."""
+    game = root / "game"
+    if not game.is_dir():
+        return
+    for path in sorted(game.rglob("*")):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(game)
+        if "tl" in relative.parts[:-1] or path.name.startswith("zz_linguaforge_"):
+            continue
+        if path.suffix == ".rpy":
+            try:
+                yield path.read_bytes()
+            except OSError:
+                continue
+        elif path.suffix == ".rpyc":
+            try:
+                data = path.read_bytes()
+            except OSError:
+                continue
+            for payload in _rpyc_payloads(data):
+                yield payload
+    for archive in sorted(game.glob("*.rpa")):
+        try:
+            index = read_index(archive)
+        except (RpaError, OSError):
+            continue
+        for name, entry in sorted(index.items()):
+            if not name.endswith(".rpyc"):
+                continue
+            if name.startswith("tl/") or Path(name).name.startswith(
+                "zz_linguaforge_"
+            ):
+                continue
+            try:
+                data = read_entry(archive, entry)
+            except (RpaError, OSError):
+                continue
+            for payload in _rpyc_payloads(data):
+                yield payload
+
+
+def _font_references(root: Path, names: set[str]) -> tuple[set[str], set[str]]:
+    """Fuentes mencionadas en el guion y fuentes usadas en ``{font=...}``."""
+    used: set[str] = set()
+    inline: set[str] = set()
+    needles = {name.encode("utf-8"): name for name in names}
+    inline_re = re.compile(rb"\{font=([^}]{1,200})\}", re.IGNORECASE)
+    for blob in _script_blobs(root):
+        for needle, name in needles.items():
+            if needle in blob:
+                used.add(name)
+        for match in inline_re.finditer(blob):
+            value = match.group(1).decode("utf-8", "replace").strip().strip("\"'")
+            base = Path(value).name
+            if base in names:
+                inline.add(base)
+    return used, inline
+
+
+def _collect_fonts(root: Path) -> dict[str, dict[str, Any]]:
+    """Metadatos de fuentes sueltas y empaquetadas, sin extraer nada."""
+    game = root / "game"
+    fonts: dict[str, dict[str, Any]] = {}
+
+    def add(name: str, path: str, data: bytes | None) -> None:
+        key = Path(name).name
+        if key in fonts:
+            return
+        missing = None if data is None else font_tools.missing_spanish(data)
+        if missing is None:
+            return
+        fonts[key] = {
+            "name": key,
+            "path": path,
+            "missing": missing,
+        }
+
+    if game.is_dir():
+        for path in sorted(game.rglob("*")):
+            if not path.is_file() or path.suffix.lower() not in _FONT_SUFFIXES:
+                continue
+            relative = path.relative_to(game)
+            if "tl" in relative.parts[:-1] or path.name.startswith(
+                "zz_linguaforge_"
+            ):
+                continue
+            try:
+                data = path.read_bytes()
+            except OSError:
+                data = None
+            add(path.name, relative.as_posix(), data)
+        for archive in sorted(game.glob("*.rpa")):
+            try:
+                index = read_index(archive)
+            except (RpaError, OSError):
+                continue
+            for name, entry in sorted(index.items()):
+                if Path(name).suffix.lower() not in _FONT_SUFFIXES:
+                    continue
+                if name.startswith("tl/") or Path(name).name.startswith(
+                    "zz_linguaforge_"
+                ):
+                    continue
+                try:
+                    data = read_entry(archive, entry)
+                except (RpaError, OSError):
+                    data = None
+                add(name, name, data)
+    return fonts
+
+
+def _find_fallback(
+    root: Path, options: Mapping[str, Any]
+) -> tuple[str | None, Path | None]:
+    candidates: list[Path] = []
+    sdk = options.get("sdk")
+    if sdk:
+        candidates.append(Path(sdk) / "renpy" / "common" / _FALLBACK_FONT)
+    candidates.append(root / "renpy" / "common" / _FALLBACK_FONT)
+    candidates.append(root / "game" / "renpy" / "common" / _FALLBACK_FONT)
+    for candidate in candidates:
+        if not candidate.is_file():
+            continue
+        try:
+            data = candidate.read_bytes()
+        except OSError:
+            continue
+        if font_tools.missing_spanish(data) == []:
+            return _FALLBACK_FONT, candidate
+    return None, None
+
+
+def font_fallback_outputs(
+    root: Path | str,
+    options: Mapping[str, Any] | None = None,
+) -> tuple[dict[Path, str], dict[str, Any]]:
+    """Genera el archivo de FontGroup para fuentes sin glifos españoles.
+
+    Devuelve ``({ruta: contenido}, informe)``. Si no hace falta o no hay un
+    respaldo completo, devuelve un diccionario vacío y explica el motivo.
+    """
+    settings = dict(options or {})
+    root = Path(root)
+    report: dict[str, Any] = {
+        "enabled": bool(settings.get("font_fallback", True)),
+        "fallback": None,
+        "wrapped": [],
+        "inline_legacy": [],
+        "skipped": [],
+        "message": "",
+    }
+    if not report["enabled"]:
+        report["message"] = "respaldo de fuentes desactivado"
+        return {}, report
+    fallback, fallback_path = _find_fallback(root, settings)
+    if fallback is None or fallback_path is None:
+        report["message"] = (
+            "no se encontró una fuente de respaldo completa "
+            "(DejaVuSans.ttf); no se genera FontGroup"
+        )
+        return {}, report
+    report["fallback"] = str(fallback_path)
+
+    fonts = _collect_fonts(root)
+    problematic = {
+        name: info for name, info in fonts.items() if info["missing"]
+    }
+    if not problematic:
+        report["message"] = "todas las fuentes cubren el español"
+        return {}, report
+    used, inline = _font_references(root, set(problematic))
+    selected = {
+        name: info for name, info in problematic.items() if name in used
+    }
+    if not selected:
+        report["message"] = "ninguna fuente problemática está en uso"
+        return {}, report
+
+    version = detect_game_engine_version(root)
+    legacy = version is not None and tuple(version[:2]) < (8, 3)
+    inline_legacy = sorted(set(inline) & set(selected)) if legacy else []
+    report["inline_legacy"] = inline_legacy
+
+    lines = [
+        "# Archivo generado por LinguaForge: respaldo de glifos por carácter.",
+        "# No modifica ni sustituye las fuentes del juego.",
+        "# Respaldo: " + fallback,
+    ]
+    for name in sorted(selected):
+        item = selected[name]
+        missing = "".join(item["missing"])
+        report["wrapped"].append(
+            {
+                "name": name,
+                "path": item["path"],
+                "missing": missing,
+                "most": len(item["missing"]) >= 10,
+            }
+        )
+        lines.append(
+            f"# {name} ({item['path']}): faltan {missing}"
+        )
+    if inline_legacy:
+        lines.append(
+            "# Motores < 8.3: las etiquetas {font=...} no usan FontGroup."
+        )
+    lines.extend(["", "init 1500 python:", "    _lf_font_groups = {}"])
+
+    for index, name in enumerate(sorted(selected)):
+        item = selected[name]
+        variable = f"_lf_font_{index}"
+        lines.append(f"    {variable} = FontGroup()")
+        for char in item["missing"]:
+            lines.append(
+                f'    {variable}.add("{fallback}", {ord(char)}, {ord(char)})'
+            )
+        lines.append(
+            f'    if renpy.version_tuple[0] >= 7:\n'
+            f'        {variable}.add("{item["path"]}", None, None)\n'
+            f"    else:\n"
+            f'        {variable}.add("{item["path"]}", 0, 0x10ffff)'
+        )
+        lines.append(f'    _lf_font_groups["{item["path"]}"] = {variable}')
+        if Path(item["path"]).name != item["path"]:
+            lines.append(
+                f'    _lf_font_groups["{Path(item["path"]).name}"] = {variable}'
+            )
+
+    lines.extend(
+        [
+            "    _lf_name_map = getattr(renpy.config, \"font_name_map\", None)",
+            "    if _lf_name_map is not None:",
+            "        for _lf_key, _lf_group in _lf_font_groups.items():",
+            "            _lf_name_map[_lf_key] = _lf_group",
+            "    def _lf_apply_font_groups():",
+            "        _lf_changed = False",
+            "        try:",
+            "            _lf_styles = list(renpy.style.styles.values())",
+            "        except Exception:",
+            "            _lf_styles = []",
+            "        for _lf_style in _lf_styles:",
+            "            try:",
+            "                _lf_new = _lf_font_groups.get(_lf_style.font)",
+            "            except Exception:",
+            "                _lf_new = None",
+            "            if _lf_new is not None:",
+            "                _lf_style.font = _lf_new",
+            "                _lf_changed = True",
+            "        try:",
+            "            _lf_character = renpy.character.ADVCharacter",
+            "        except Exception:",
+            "            _lf_character = None",
+            "        if _lf_character is not None:",
+            "            for _lf_name in dir(renpy.store):",
+            "                try:",
+            "                    _lf_value = getattr(renpy.store, _lf_name)",
+            "                except Exception:",
+            "                    continue",
+            "                if not isinstance(_lf_value, _lf_character):",
+            "                    continue",
+            "                for _lf_arg_name in (\"who_args\", \"what_args\"):",
+            "                    _lf_args = getattr(_lf_value, _lf_arg_name, None)",
+            "                    if _lf_args is None:",
+            "                        continue",
+            "                    try:",
+            "                        _lf_new = _lf_font_groups.get(",
+            "                            _lf_args.get(\"font\")",
+            "                        )",
+            "                    except Exception:",
+            "                        _lf_new = None",
+            "                    if _lf_new is not None:",
+            "                        _lf_args[\"font\"] = _lf_new",
+            "                        _lf_changed = True",
+            "        if _lf_changed:",
+            "            try:",
+            "                renpy.style.rebuild()",
+            "            except Exception:",
+            "                pass",
+            "    _lf_apply_font_groups()",
+            "    _lf_start_callbacks = getattr(",
+            "        renpy.config, \"start_callbacks\", None",
+            "    )",
+            "    if _lf_start_callbacks is not None:",
+            "        _lf_start_callbacks.append(_lf_apply_font_groups)",
+            "",
+        ]
+    )
+    return {Path(_FONT_FILE): "\n".join(lines)}, report
+
+
 def _build_outputs(
     generated: Path,
     units: Sequence[TranslationUnit],
@@ -339,6 +662,34 @@ def inject(
         bool(options.get("set_default_language", False)) or remapped,
         publish_language,
     )
+    font_outputs, font_report = font_fallback_outputs(root, options)
+    outputs.update(font_outputs)
+    for item in font_report.get("wrapped", []):
+        print(
+            "aviso: fuente envuelta: "
+            f"{item['name']} (faltan {item['missing']}); respaldo "
+            f"{font_report.get('fallback')}",
+            file=sys.stderr,
+        )
+        if item.get("most"):
+            print(
+                "aviso: "
+                f"{item['name']} no cubre casi nada del español; "
+                "el estilo del texto que la use cambiará",
+                file=sys.stderr,
+            )
+    for name in font_report.get("inline_legacy", []):
+        print(
+            "aviso: "
+            f"{name} aparece en {{font=...}}; en motores < 8.3 no se "
+            "puede envolver por carácter",
+            file=sys.stderr,
+        )
+    if font_report.get("message") and not font_report.get("wrapped"):
+        print(
+            "aviso: respaldo de fuentes: " + str(font_report["message"]),
+            file=sys.stderr,
+        )
 
     output_dir = work / "tl_out" / publish_language
     if output_dir.exists():

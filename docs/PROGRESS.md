@@ -1516,3 +1516,23 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - `pytest -q -ra`: **399 passed, 3 skipped**; shellcheck limpio.
 - No probado: clic real del botón sin `xvfb-run`, flujo completo de
   Summertime, lint con assets, abrir juegos en pantalla.
+
+---
+
+## Fase 13.3 — Compatibilidad de motores antiguos y respaldo de fuentes ✅
+
+- `renpy.pure` no lo provoca la inyección: DDLC 6.99 y Stormside 7.5 pasan lint
+  sin inyectar y después de inyectar. El fallo de 13.2 era del script de
+  diagnóstico que cambiaba el idioma en `init 999`.
+- Los archivos generados solo usan `translate`, `old`, `new`, `define` e
+  `init 1500 python`; no hay API inexistente.
+- `FontGroup` existe en 6.99/7.5/8.3/8.5; `DejaVuSans.ttf` cubre todo el
+  español en los cuatro.
+- Nuevo `zz_linguaforge_fonts.rpy`: envuelve fuentes problemáticas en uso,
+  con la original para el resto y DejaVu para los glifos que faltan; aplica a
+  estilos y `Character`, alias en 8.3+ y avisos de estilo/limitación.
+- Verificado en DDLC (`yuri_text_3` y `console_text`), Norika (alias de
+  `Zametka`) y Stormside (`Dev`, `TeleSys`) con sus motores propios.
+- `pytest -q -ra`: **408 passed, 3 skipped**; shellcheck limpio.
+- No probado: aspecto visual en pantalla, `{font=...}` problemático en < 8.3,
+  flujo completo de Summertime.

@@ -56,6 +56,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 13.0 — Diagnóstico de estrategias de extracción](#fase-130--diagnóstico-de-estrategias-de-extracción)
 - [Fase 13.1 — DDLC, copia ligera y cadena de estrategias](#fase-131--ddlc-copia-ligera-y-cadena-de-estrategias)
 - [Fase 13.2 — Extracción tolerante en la ventana, DDLC completo y glifos](#fase-132--extracción-tolerante-en-la-ventana-ddlc-completo-y-glifos)
+- [Fase 13.3 — Compatibilidad de motores antiguos y respaldo de fuentes](#fase-133--compatibilidad-de-motores-antiguos-y-respaldo-de-fuentes)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -4302,3 +4303,161 @@ modo tolerante por el flujo headless.
 - Traducción e inyección completas de Summertime, y `lint` con todos sus
   assets.
 - Abrir DDLC o Summertime en pantalla.
+
+## Fase 13.3 — Compatibilidad de motores antiguos y respaldo de fuentes
+
+### A. Diagnóstico
+
+#### A.1 `renpy.pure` y API de la inyección
+
+Copias ligeras, solo lectura del original:
+
+| Juego | Motor | Lint sin inyectar | Lint tras inyectar |
+| --- | --- | --- | --- |
+| DDLC | 6.99.12.4 | 0 | 0 |
+| Stormside | 7.5.3 | 0 | 0 |
+
+El fallo `AttributeError: 'module' object has no attribute 'pure'` de la Fase
+13.2 **no lo provoca la inyección**. Se reproduce en la copia **sin inyectar**
+si un `init 999 python` hace `renpy.game.preferences.language = "spanish"`:
+el motor 6.99 llega a `renpy/common/00definitions.rpy:383` antes de que
+`renpy.pure` esté disponible. Sin ese cambio de idioma en `init`, el lint
+pasa. La comprobación de 13.2 era un archivo temporal de diagnóstico, no un
+archivo de LinguaForge.
+
+Los archivos generados revisados son:
+
+- `tl/<idioma>/common.rpy`;
+- `tl/<idioma>/rpyc_dump.rpy`;
+- `tl/<idioma>/zz_linguaforge_strings.rpy`;
+- `tl/<idioma>/zz_linguaforge_fonts.rpy` (nuevo en esta fase);
+- `zz_linguaforge_language.rpy`, solo si se fuerza el idioma.
+
+Solo usan `translate`, `old`, `new`, `define config.default_language` y
+`init 1500 python`. No hay `renpy.pure`, decoradores nuevos ni sintaxis nueva.
+El único `renpy.pure` encontrado está en el motor del juego
+(`renpy/common/00definitions.rpy:383`), no en lo generado.
+
+#### A.2 Mecanismo de fuentes
+
+`FontGroup` existe en los cuatro motores:
+
+| Motor | `FontGroup` | `add(font, None, None)` | `config.font_name_map` |
+| --- | --- | --- | --- |
+| 6.99.12.4 | sí | no | no |
+| 7.5.3 | sí | sí | no |
+| 8.3.2 | sí | sí | sí |
+| 8.5.3 | sí | sí | sí |
+
+En 6.99 solo hay rangos `(font, start, end)` y gana el primer rango. Desde 7.5
+se puede declarar una fuente por defecto con `add(font, None, None)`. Desde
+8.3, `font_name_map` permite resolver un nombre de fuente a un `FontGroup`
+también en etiquetas `{font=...}`; 6.99 y 7.5 no tienen ese mapa.
+
+`config.font_replacement_map` es distinto: mapea la tupla
+`(fuente, negrita, cursiva)` a otra tupla completa y se aplica en `get_font`.
+No permite elegir fuente por carácter; solo sustituye la fuente entera. Por
+eso no sirve para un respaldo por glifo sin cambiar todo el estilo.
+
+`renpy/common/DejaVuSans.ttf` está en los cuatro motores, con el mismo tamaño
+(756 072 bytes) y cobertura completa de
+`á é í ó ú ü ñ ¿ ¡ Á É Í Ó Ú Ü Ñ`.
+
+#### A.3 Dónde se usa cada fuente problemática
+
+| Juego | Fuente | Contexto | Texto afectado |
+| --- | --- | --- | --- |
+| DDLC | `F25_Bank_Printer.ttf` (falta ¡) | `style.console_text` | consola de desarrollo, no diálogo normal |
+| DDLC | `y3.ttf` (faltan todos) | `style.yuri_text_3` | solo el texto que usa ese estilo concreto |
+| BloomAgain | `handwritting.ttf` (faltan todos) | etiquetas `{font=...}` | solo los tramos etiquetados |
+| BloomAgain | `LINESeedSans_Rg.ttf`, `NotoSansMyanmar-Regular.ttf` (faltan todos), `Symbola.ttf` (mayúsculas acentuadas) | referencias del AST | texto que use esos estilos |
+| DEEP_VAULT | `IrinaC_Regular.otf` (faltan ¿ ¡) | no referenciada | ninguno |
+| Stormside | `TeleSys.ttf` (faltan acentos y mayúsculas) | `Character Dev`, `who_font` | el nombre mostrado por ese personaje |
+| Stormside | `NotoEmoji-Regular.ttf` (faltan todos) | etiquetas `{font=...}` | solo emoji; motor 7.5 sin alias |
+| Norika's Case | `Zametka_Parletter.otf` (faltan todos) | etiquetas `{font=...}` | los tramos etiquetados (90 referencias) |
+| Norika's Case | `18068.ttf` (faltan ñ ¿ ¡ Ñ) | no referenciada | ninguno |
+| Summertime Saga | `sourcehansans-mvps.otf` (faltan todos) | no referenciada | ninguno |
+
+DDLC no tiene etiquetas `{font=...}`. Stormside usa `NotoEmoji` en etiquetas
+inline; en 7.5 no se puede envolver por carácter sin tocar la fuente, así que
+se avisa y se deja intacta.
+
+#### A.4 Solución propuesta
+
+Sí hay una forma segura para estilos y `Character`: `FontGroup` con la fuente
+original para todo y `DejaVuSans.ttf` solo para los caracteres españoles que
+faltan. Se puede aplicar en 6.99, 7.5, 8.3 y 8.5; en 6.99 se usa el rango
+`0..0x10FFFF` para la fuente original porque no existe el valor por defecto.
+Para `{font=...}` se usa `config.font_name_map` en 8.3+; en 6.99/7.5 se omite
+con aviso, sin modificar fuentes. No hace falta detenerse en A.
+
+### B. Implementación
+
+1. **Compatibilidad:** no se encontró API inexistente en lo generado; no se
+   cambió el formato de inyección. La cadena de bloques `translate` y los
+   `old`/`new` siguen siendo válidos en 6.99 y 7.5.
+2. **Respaldo de fuentes:** el inyector genera
+   `tl/<idioma>/zz_linguaforge_fonts.rpy` solo en el idioma traducido. El
+   archivo:
+   - detecta fuentes sueltas y dentro de `.rpa`;
+   - solo envuelve fuentes problemáticas **referenciadas** en `.rpy`/`.rpyc`;
+   - crea un `FontGroup` por fuente, con `DejaVuSans.ttf` para los caracteres
+     que faltan y la fuente original para el resto;
+   - aplica el grupo a estilos y a `who_args`/`what_args` de `Character`;
+   - en 8.3+ registra alias en `config.font_name_map` para `{font=...}`;
+   - se ejecuta en `init 1500` y en `config.start_callbacks`, con
+     `renpy.style.rebuild()` si hubo cambios;
+   - no modifica ni sustituye ningún archivo de fuente.
+3. **Avisos:** se informa de cada fuente envuelta y de los caracteres que
+   faltan. Si una fuente no cubre 10 o más de los 14 caracteres, se avisa de
+   que el aspecto del texto cambiará. Si no hay `DejaVuSans.ttf` completa, no
+   se genera el archivo y se avisa. Si una fuente solo aparece en
+   `{font=...}` con motor < 8.3, se avisa de que no se puede envolver.
+4. **Opción:** `[engine.renpy] font_fallback = false` desactiva la generación.
+5. **DDLC:** el lint de línea base y el posterior coinciden (ambos 0), así que
+   DDLC pasa a soportado para extracción e inyección.
+6. **Sin cambios** en las pruebas específicas de BloomAgain, DEEP_VAULT,
+   Stormside y Norika's Case.
+
+### Verificación con motores propios
+
+- DDLC 6.99.12: lint sin inyectar 0; con inyección y respaldo 0. En ejecución
+  real, `style.yuri_text_3` es un `FontGroup` que manda los 14 caracteres a
+  `DejaVuSans.ttf`; `style.console_text` usa `F25` para los acentos y
+  `DejaVuSans.ttf` solo para `¡`.
+- Norika 8.3.2: lint sin inyectar 0; con inyección y respaldo 0. Los alias de
+  `Zametka_Parletter.otf` en `config.font_name_map` son `FontGroup` y mandan
+  los caracteres españoles a `DejaVuSans.ttf`.
+- Stormside 7.5.3: lint sin inyectar 0; con inyección y respaldo 0. El
+  `who_args["font"]` del personaje `Dev` es un `FontGroup` con `TeleSys` y
+  `DejaVuSans.ttf`.
+
+### Tabla de soporte
+
+| Juego | Estrategia | Soporte |
+| --- | --- | --- |
+| BloomAgain | SDK recomendado | soportado |
+| DEEP_VAULT | SDK recomendado | soportado |
+| Stormside | motor del juego (`--game-engine` / cadena) | soportado; 40 780 unidades |
+| Norika's Case | SDK + AST `.rpyc` | diálogo + menús; pantallas pendientes |
+| DDLC | SDK + copia con `python-packages` + `Translate` + `FontGroup` | **soportado**; lint base/post 0; 10 821/10 821 IDs |
+| Summertime Saga | `--tolerant-imports` (ventana o CLI) | parcial; 37 842 unidades; runtime no validado |
+
+### Tests
+
+- Generación de `FontGroup` para fuente usada, fuente no usada y opción
+  desactivada.
+- Respaldo incompleto: no se genera archivo.
+- `init` compatible con 6.99 (`0x10FFFF`) y 7.5 (`None`).
+- Alias `font_name_map` en 8.3+; aviso en 7.5 para `{font=...}`.
+- Fuente que no cubre casi nada marcada para aviso.
+- El archivo generado se publica en `tl/<idioma>/`.
+- `pytest -q -ra`: **408 passed, 3 skipped**.
+- `shellcheck -x scripts/*.sh scripts/lib/*.sh`: sin avisos.
+
+### No probado
+
+- Abrir los juegos en pantalla y comprobar visualmente el cambio de glifos.
+- `{font=...}` con fuente problemática en motores < 8.3 (Stormside/NotoEmoji):
+  se avisa y no se envuelve.
+- Traducción e inyección completas de Summertime y lint con todos sus assets.
