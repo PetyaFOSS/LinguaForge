@@ -114,3 +114,33 @@ def test_build_outputs_escapes_string_controls(tmp_path: Path) -> None:
     assert len(lines) == 2
     assert ast.literal_eval(lines[0].split("old ", 1)[1].strip()) == "Hola"
     assert ast.literal_eval(lines[1].split("new ", 1)[1].strip()) == units[0].target
+
+
+def test_build_outputs_restores_tagged_month(tmp_path: Path) -> None:
+    generated = tmp_path / "generated_month"
+    generated.mkdir()
+    (generated / "script.rpy").write_text(
+        "# game/script.rpy\ntranslate spanish u1:\n\n    # \"Hello\"\n    \"Hola\"\n",
+        encoding="utf-8",
+    )
+    units = [
+        TranslationUnit(
+            id="u1",
+            source="{#month}November",
+            target="{#month}",
+            kind="string",
+            status=UnitStatus.MT,
+        ),
+        TranslationUnit(
+            id="u2",
+            source="Normal",
+            target="Normal ES",
+            kind="string",
+            status=UnitStatus.MT,
+        ),
+    ]
+    text = _build_outputs(generated, units, "spanish", False)[
+        Path("zz_linguaforge_strings.rpy")
+    ]
+    assert 'new "{#month}noviembre"' in text
+    assert 'new "Normal ES"' in text

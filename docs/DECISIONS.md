@@ -63,6 +63,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 14.0 — Modo de captura de textos sin traducir](#fase-140--modo-de-captura-de-textos-sin-traducir)
 - [Fase 14.1 — Verificación final no bloqueante](#fase-141--verificación-final-no-bloqueante)
 - [Fase 14.2 — Escape correcto y validación estática de cadenas](#fase-142--escape-correcto-y-validación-estática-de-cadenas)
+- [Fase 14.4 — Importación de capturas segura](#fase-144--importación-de-capturas-segura)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -4991,3 +4992,89 @@ a leer el archivo: se detuvo antes en `No module named 'saga'`.
 - Reparar la copia real de Summertime (solo se validó la generación completa y
   una copia sintética).
 - Arrancar Summertime con todos sus assets.
+
+## Fase 14.4 — Importación de capturas segura
+
+### A. Diagnóstico
+
+#### A.1 Ubicación y momento del volcado
+
+En 6.99 el envoltorio escribe en `renpy.config.gamedir`, que en una copia con
+`jugar_es.sh` es **`<copia>/game/zz_linguaforge_capture.json`**. El archivo
+de la captura de DDLC existe en esa ruta. El volcado se hace en callbacks
+periódicos/de interacción y, si el motor los tiene, de salida/fin de proceso.
+La captura no depende del directorio de trabajo de `jugar_es.sh`.
+
+La ventana fallaba porque `Importar captura` construía una sola ruta fija y no
+buscaba variantes. Ahora `harvest` y la ventana prueban: juego original,
+`game/`, raíz, `saves/`, copia `*_linguaforge_es` y proyecto; si no hay
+archivo, muestran todas las rutas probadas.
+
+#### A.2 Importación simulada de DDLC
+
+Captura de **1 950** cadenas con el proyecto completo:
+
+| Categoría | Cantidad |
+| --- | ---: |
+| ya traducida (`new` conocida) | 1 446 |
+| ya extraída (`old` conocida) | 77 |
+| duplicada tras normalizar | 44 |
+| mensaje `Image '…' not found.` | 94 |
+| número/fecha/contador | 20 |
+| fecha formateada `{#…}` | 3 |
+| vacía/solo etiquetas | 6 |
+| probablemente español | 3 |
+| solo símbolos | 3 |
+| **nuevas** | **254** |
+
+De las 254 nuevas, **238 son palabras sueltas** (poemario/interfaz) y 16 son
+otras cadenas de interfaz. Las 94 imágenes no corresponden a archivos `.rpa`:
+son etiquetas de imagen que el juego no resuelve.
+
+#### A.3 Cadenas `{#month}`/`{#weekday}`
+
+En DDLC hay **12** unidades con `{#month}` y **7** con `{#weekday}`, todas
+`string` del motor. Dos tenían el nombre vacío tras la etiqueta:
+`November` y `Wednesday`; el resto conservaba un nombre. La traducción de esas
+dos quedó en solo `{#month}`/`{#weekday}`. Se corrige al inyectar, sin tocar
+las demás: se añade el nombre español (`noviembre`, `miércoles`, etc.) cuando
+la etiqueta está presente y el target no tiene texto alfabético detrás.
+
+#### A.4 Imágenes de la copia
+
+Los cuatro `.rpa` de DDLC (`audio`, `fonts`, `images`, `scripts`) tienen el
+mismo nombre y tamaño en original y copia. La copia solo añade
+`zz_linguaforge_capture.*`. No falta ningún `.rpa`: el constructor de la copia
+y la inyección no explican los mensajes; las etiquetas `Image '…'` no son
+nombres de archivo dentro de los archivos empaquetados.
+
+### B. Corrección
+
+- `harvest` normaliza comillas exteriores, espacios y etiquetas antes de
+  comparar.
+- Filtros nuevos: ya `old`/`new` (incluidas las `tl`), mensajes de imagen,
+  números/contadores/fechas, solo etiquetas, probable español y glitch/
+  símbolos. Los dudosos se omiten por defecto y se pueden incluir con
+  `--include-uncertain`.
+- `--dry-run` informa sin escribir nada.
+- `harvest` sin `--from` busca la captura en las rutas habituales y muestra
+  las probadas si no existe.
+- La ventana usa la búsqueda del comando, no una ruta fija.
+- La inyección restaura el nombre del mes/día tras `{#month}`/`{#weekday}`.
+- No se modifica la copia para los `.rpa`: no faltaba ninguno.
+
+### Tests
+
+- Filtros sintéticos de cada categoría y `--include-uncertain`.
+- Diálogo ya traducido con y sin comillas no se reimporta.
+- `{#month}`/`{#weekday}` conservan el nombre; texto glitch no se traduce.
+- `--dry-run` no escribe; búsqueda de captura y rutas probadas.
+- Idempotencia y deduplicación contra `tl`.
+- `pytest -q -ra`: **438 passed, 4 skipped**.
+- `shellcheck -x scripts/*.sh scripts/lib/*.sh`: sin avisos.
+
+### No probado
+
+- Reproducir la partida completa de DDLC con pantalla real.
+- Resolver las etiquetas `Image '…'` del juego; no son archivos de la copia.
+- Probar el botón de la ventana bajo `xvfb`.

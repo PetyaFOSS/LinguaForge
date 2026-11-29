@@ -92,9 +92,11 @@ def _build_parser() -> _Parser:
 
     harvest = sub.add_parser("harvest")
     harvest.add_argument("project")
-    harvest.add_argument("--from", dest="capture_file", required=True)
+    harvest.add_argument("--from", dest="capture_file")
     harvest.add_argument("--chain")
     harvest.add_argument("--offline", action="store_true")
+    harvest.add_argument("--dry-run", action="store_true")
+    harvest.add_argument("--include-uncertain", action="store_true")
     harvest.set_defaults(func=_cmd_harvest)
 
     review = sub.add_parser("review")
@@ -492,18 +494,28 @@ def _cmd_extract(args: argparse.Namespace) -> int:
     return 0
 
 def _cmd_harvest(args: argparse.Namespace) -> int:
-    from linguaforge.plugins.renpy.capture import harvest_units, load_capture
+    from linguaforge.plugins.renpy.capture import (
+        find_capture,
+        harvest_units,
+        load_capture,
+    )
 
     project = _project(args.project)
     chain = args.chain.split(",") if args.chain else None
     try:
-        capture_path = Path(args.capture_file).expanduser()
-        if not capture_path.is_file():
-            print(
-                f"error: no existe la captura: {capture_path}",
-                file=sys.stderr,
+        if args.capture_file:
+            capture_path = Path(args.capture_file).expanduser()
+            tried = [capture_path]
+        else:
+            capture_path, tried = find_capture(
+                project.game_path, project.path
             )
+        if capture_path is None or not capture_path.is_file():
+            print("error: no se encontró la captura", file=sys.stderr)
+            for path in tried:
+                print(f"  probado: {path}", file=sys.stderr)
             return 2
+        print(f"captura: {capture_path}")
         try:
             strings = load_capture(capture_path)
         except (OSError, ValueError) as exc:
@@ -511,9 +523,13 @@ def _cmd_harvest(args: argparse.Namespace) -> int:
             return 2
         units = project.load_units()
         merged, report = harvest_units(
-            project.game_path, units, strings
+            project.game_path,
+            units,
+            strings,
+            include_uncertain=args.include_uncertain,
         )
-        if report["new"]:
+        targets: set[str] = set()
+        if report["new"] and not args.dry_run:
             project.save_units(merged)
             translated = pipeline.translate(
                 project, chain=chain, offline=args.offline
@@ -523,8 +539,6 @@ def _cmd_harvest(args: argparse.Namespace) -> int:
                 for unit in translated.units
                 if unit.target is not None
             }
-        else:
-            targets = set()
     finally:
         project.close()
     filtered = ", ".join(
@@ -545,6 +559,8 @@ def _cmd_harvest(args: argparse.Namespace) -> int:
             )
         )
     )
+    if args.dry_run:
+        print("dry-run: no se escribió nada")
     return 0
 
 

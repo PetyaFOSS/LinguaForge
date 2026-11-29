@@ -1631,3 +1631,20 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
   válidos.
 - `pytest -q -ra`: **433 passed, 3 skipped**; shellcheck limpio.
 - No probado: reparar la copia real de Summertime y arrancarla con assets.
+
+---
+
+## Fase 14.4 — Importación de capturas segura ✅
+
+- Captura DDLC: 1 950 leídas; 1 446 ya traducidas, 77 ya extraídas, 94
+  mensajes de imagen, 20 números/fechas, 44 duplicadas, 6 etiquetas, 3
+  probables español, 3 símbolos; 254 nuevas (238 palabras sueltas, 16 UI).
+- `harvest`: normalización de comillas/etiquetas, filtros por categoría,
+  `--dry-run`, `--include-uncertain` y búsqueda automática de la captura.
+- `{#month}`/`{#weekday}`: 12/7 unidades; November y Wednesday vacíos; la
+  inyección restaura el nombre español.
+- Copia DDLC: los cuatro `.rpa` coinciden en nombre y tamaño con el original;
+  no hay archivo de imagen perdido en la copia.
+- `pytest -q -ra`: **438 passed, 4 skipped**; shellcheck limpio.
+- No probado: partida visual completa, resolución de etiquetas de imagen,
+  botón GUI bajo `xvfb`.

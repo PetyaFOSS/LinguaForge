@@ -578,9 +578,10 @@ def _build_outputs(
             continue
         if unit.kind == "string":
             old = unit.source
+            target = capture_tools.fix_tagged_date(old, unit.target)
             current = string_targets.get(old)
             if current is None or unit.confidence > current[1]:
-                string_targets[old] = (unit.target, unit.confidence, unit.id)
+                string_targets[old] = (target, unit.confidence, unit.id)
         else:
             dialogue_targets[unit.id] = unit.target
 

@@ -32,19 +32,38 @@ volcado es periódico y también al salir.
 ## 3. Importar la captura
 
 ```bash
+linguaforge harvest /ruta/proyecto --offline
+```
+
+`harvest` busca la captura en la copia y en las rutas habituales
+(`<juego>/game`, `<copia>/game`, `<copia>/game/saves`, el proyecto, etc.). Si
+no la encuentra, muestra todas las rutas probadas. También puedes indicarla:
+
+```bash
 linguaforge harvest /ruta/proyecto \
   --from /ruta/copia/game/zz_linguaforge_capture.json \
   --offline
 ```
 
+Para ver qué haría sin escribir nada:
+
+```bash
+linguaforge harvest /ruta/proyecto --dry-run
+```
+
 El comando:
 
-- descarta vacíos, espacios, solo números, solo etiquetas, cadenas ya
-  extraídas y cadenas que ya son un `new` conocido o están en las `tl` del
-  juego;
+- normaliza comillas exteriores, espacios y etiquetas antes de comparar;
+- descarta vacíos, solo etiquetas, números/contadores/fechas, mensajes
+  `Image '…' not found.`, cadenas ya extraídas o ya traducidas, texto
+  probablemente español y texto glitch/símbolos;
+- conserva `[var]` y `{tag}`;
 - añade las restantes como unidades `string` con origen `capture`;
 - las traduce con la cadena de proveedores del proyecto;
-- informa de leídas, filtradas por causa, nuevas y traducidas.
+- informa de leídas, filtradas por categoría, nuevas y traducidas.
+
+Si quieres incluir las cadenas dudosas (probable español o glitch), usa
+`--include-uncertain`.
 
 En la ventana, el botón «Importar captura» ejecuta este paso para el proyecto
 y la copia actuales.

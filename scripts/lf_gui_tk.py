@@ -490,15 +490,7 @@ class LinguaForgeApp:
                 "Importar captura", "Selecciona primero un juego."
             )
             return
-        copy, project = default_paths(game)
-        capture = Path(copy) / "game" / "zz_linguaforge_capture.json"
-        if not capture.is_file():
-            messagebox.showinfo(
-                "Importar captura",
-                "No hay captura. Activa el modo de captura, juega y vuelve "
-                f"a intentarlo.\n\nSe buscó:\n{capture}",
-            )
-            return
+        _copy, project = default_paths(game)
         completed = subprocess.run(
             [
                 sys.executable,
@@ -506,8 +498,6 @@ class LinguaForgeApp:
                 "linguaforge",
                 "harvest",
                 str(project),
-                "--from",
-                str(capture),
             ],
             cwd=str(SCRIPT_DIR.parent),
             capture_output=True,

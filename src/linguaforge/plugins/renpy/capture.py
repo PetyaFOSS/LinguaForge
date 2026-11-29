@@ -18,6 +18,122 @@ SCHEMA = 1
 
 _TAG_RE = re.compile(r"\{[^{}]*\}|\[[^\[\]]*\]")
 _LETTER_RE = re.compile(r"[^\W\d_]", re.UNICODE)
+_IMAGE_NOT_FOUND_RE = re.compile(r"^Image\s+['\"].+['\"]\s+not found\.$", re.IGNORECASE)
+_DATE_TAG_RE = re.compile(r"\{#(?:file_time|month|weekday|date|time)\}", re.IGNORECASE)
+_COUNTER_RE = re.compile(r"^\s*\d+\s*/\s*\d+\s*$")
+_DATE_RE = re.compile(r"^\s*[\d/:.,+\-]+\s*$")
+_SPANISH_WORDS = {
+    "el", "la", "los", "las", "de", "que", "y", "en", "un", "una", "es",
+    "por", "para", "con", "se", "del", "al", "lo", "como", "más", "pero",
+    "sus", "le", "ya", "este", "esta", "entre", "cuando", "muy", "sin",
+    "sobre", "también", "me", "hasta", "hay", "donde", "quien", "desde",
+    "todo", "nos", "durante", "todos", "uno", "les", "ni", "contra",
+    "otros", "ese", "eso", "ellos", "esto", "mi", "mis", "tú", "te", "ti",
+    "tu", "tus", "ellas", "nuestro", "nuestra", "vuestro", "vuestra",
+    "está", "están", "ser", "son", "fue", "era", "tiene", "tienen",
+    "puede", "pueden", "cómo", "qué", "quién", "cuál", "cuando", "donde",
+}
+
+_MONTHS = {
+    "January": "enero", "February": "febrero", "March": "marzo",
+    "April": "abril", "May": "mayo", "June": "junio", "July": "julio",
+    "August": "agosto", "September": "septiembre", "October": "octubre",
+    "November": "noviembre", "December": "diciembre",
+}
+_WEEKDAYS = {
+    "Monday": "lunes", "Tuesday": "martes", "Wednesday": "miércoles",
+    "Thursday": "jueves", "Friday": "viernes", "Saturday": "sábado",
+    "Sunday": "domingo",
+}
+
+
+def normalize_for_match(value: str) -> str:
+    """Normaliza para comparar: comillas exteriores, espacios y etiquetas."""
+    text = value.strip()
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
+        text = text[1:-1].strip()
+    text = _TAG_RE.sub("", text)
+    return re.sub(r"\s+", " ", text).strip().casefold()
+
+
+def _looks_spanish(value: str) -> bool:
+    text = normalize_for_match(value)
+    if re.search(r"[¿¡áéíóúüñÁÉÍÓÚÜÑ]", text):
+        return True
+    words = set(re.findall(r"[a-záéíóúüñ]+", text))
+    return bool(words & _SPANISH_WORDS)
+
+
+def _looks_glitch(value: str) -> bool:
+    text = normalize_for_match(value)
+    if not text:
+        return False
+    letters = sum(1 for char in text if char.isalpha())
+    visible = sum(1 for char in text if not char.isspace())
+    return visible >= 4 and letters / visible < 0.45
+
+
+def fix_tagged_date(source: str, target: str) -> str:
+    """Restaura el nombre del mes/día si el MT dejó solo la etiqueta."""
+    for tag, names in (
+        ("{#month}", _MONTHS),
+        ("{#weekday}", _WEEKDAYS),
+    ):
+        if tag not in source or tag not in target:
+            continue
+        source_tail = source.split(tag, 1)[1]
+        name = None
+        for english, spanish in names.items():
+            if source_tail.lstrip().startswith(english):
+                name = spanish
+                break
+        if name is None:
+            continue
+        position = target.find(tag) + len(tag)
+        tail = target[position:]
+        if not _LETTER_RE.search(tail):
+            target = target[:position] + name + tail
+    return target
+
+
+def find_capture(
+    game_path: Path | str,
+    project_root: Path | str | None = None,
+) -> tuple[Path | None, list[Path]]:
+    """Busca la captura en las rutas habituales, sin ejecutar el juego."""
+    game = Path(game_path).expanduser()
+    root = game.parent if game.name == "game" else game
+    safe = re.sub(r"[^A-Za-z0-9_-]+", "_", root.name)
+    copy = root.parent / f"{safe}_linguaforge_es"
+    candidates: list[Path] = [
+        game / CAPTURE_FILE,
+        root / "game" / CAPTURE_FILE,
+        root / CAPTURE_FILE,
+        game / "saves" / CAPTURE_FILE,
+        root / "game" / "saves" / CAPTURE_FILE,
+        copy / "game" / CAPTURE_FILE,
+        copy / CAPTURE_FILE,
+        copy / "game" / "saves" / CAPTURE_FILE,
+    ]
+    if project_root is not None:
+        project = Path(project_root)
+        candidates.extend(
+            [
+                project / CAPTURE_FILE,
+                project / "workspace" / CAPTURE_FILE,
+            ]
+        )
+    seen: set[Path] = set()
+    tried: list[Path] = []
+    for candidate in candidates:
+        resolved = candidate.resolve()
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        tried.append(candidate)
+        if candidate.is_file():
+            return candidate, tried
+    return None, tried
 
 
 def capture_script() -> str:
@@ -169,17 +285,21 @@ def harvest_units(
     project_root: Path | str,
     units: Iterable[TranslationUnit],
     strings: Iterable[str],
+    *,
+    include_uncertain: bool = False,
 ) -> tuple[list[TranslationUnit], dict[str, object]]:
     """Filtra una captura y devuelve las unidades nuevas."""
     root = Path(project_root)
     existing = list(units)
-    known_old = {unit.source for unit in existing}
+    known_old = {normalize_for_match(unit.source) for unit in existing}
     known_new = {
-        unit.target for unit in existing if unit.target is not None
+        normalize_for_match(unit.target)
+        for unit in existing
+        if unit.target is not None
     }
     tl_old, tl_new = _tl_strings(root)
-    known_old.update(tl_old)
-    known_new.update(tl_new)
+    known_old.update(normalize_for_match(value) for value in tl_old)
+    known_new.update(normalize_for_match(value) for value in tl_new)
 
     reasons: Counter[str] = Counter()
     seen: set[str] = set()
@@ -188,27 +308,41 @@ def harvest_units(
     for raw in strings:
         read += 1
         text = raw.strip()
-        if not text:
-            reasons["vacía"] += 1
+        key = normalize_for_match(text)
+        if not key:
+            reasons["vacía/solo etiquetas"] += 1
             continue
-        if text in seen:
+        if key in seen:
             reasons["duplicada"] += 1
             continue
-        seen.add(text)
-        if text in known_old:
+        seen.add(key)
+        if key in known_old:
             reasons["ya extraída"] += 1
             continue
-        if text in known_new:
+        if key in known_new:
             reasons["ya traducida"] += 1
             continue
-        without_tags = _TAG_RE.sub("", text).strip()
-        if not without_tags:
-            reasons["solo etiquetas"] += 1
+        if _IMAGE_NOT_FOUND_RE.match(text):
+            reasons["mensaje de imagen"] += 1
             continue
-        if not _LETTER_RE.search(without_tags):
-            reasons["solo números/puntuación"] += 1
+        if _COUNTER_RE.match(text) or _DATE_RE.match(text):
+            reasons["número/fecha/contador"] += 1
             continue
-        digest = hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
+        if _DATE_TAG_RE.search(text):
+            reasons["fecha formateada"] += 1
+            continue
+        if not _LETTER_RE.search(key):
+            reasons["solo números/símbolos"] += 1
+            continue
+        if _looks_spanish(text):
+            if not include_uncertain:
+                reasons["probablemente español"] += 1
+                continue
+        if _looks_glitch(text):
+            if not include_uncertain:
+                reasons["glitch/símbolos"] += 1
+                continue
+        digest = hashlib.sha1(key.encode("utf-8")).hexdigest()[:12]
         unit_id = f"capture_{digest}"
         if any(unit.id == unit_id for unit in added):
             reasons["duplicada"] += 1

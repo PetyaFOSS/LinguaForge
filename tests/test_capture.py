@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from linguaforge.core.models import TranslationUnit, UnitStatus
+from linguaforge.core.project import Project
 from linguaforge.plugins.renpy.capture import (
     CAPTURE_SCRIPT,
     capture_script,
@@ -83,9 +84,8 @@ def test_harvest_filters_and_keeps_markers(tmp_path: Path) -> None:
         "Hola [nombre]",
         "Texto {b}visible{/b}",
     }
-    assert report["filtered"]["vacía"] == 2
-    assert report["filtered"]["solo números/puntuación"] == 1
-    assert report["filtered"]["solo etiquetas"] == 1
+    assert report["filtered"]["vacía/solo etiquetas"] == 3
+    assert report["filtered"]["número/fecha/contador"] == 1
     assert report["filtered"]["ya extraída"] == 2
     assert report["filtered"]["ya traducida"] == 2
     assert report["filtered"]["duplicada"] == 1
@@ -103,3 +103,103 @@ def test_harvest_is_idempotent(tmp_path: Path) -> None:
     again, second = harvest_units(game, merged, ["Nueva cadena", "[var] {tag} texto"])
     assert second["new"] == 0
     assert len(again) == len(merged)
+
+
+def test_harvest_filters_noise_categories(tmp_path: Path) -> None:
+    game = tmp_path / "juego"
+    game.mkdir()
+    _merged, report = harvest_units(
+        game,
+        [],
+        [
+            "Image 'bg room' not found.",
+            "{#file_time}2026-11-28",
+            "12/20",
+            '"Hola, ¿qué tal?"',
+            "Texto en español con acentos: áéí",
+            "▸▸▸",
+            "aB#@!1-",
+            "A normal UI string",
+        ],
+    )
+    filtered = report["filtered"]
+    assert filtered["mensaje de imagen"] == 1
+    assert filtered["fecha formateada"] == 1
+    assert filtered["número/fecha/contador"] == 1
+    assert filtered["probablemente español"] == 2
+    assert filtered["glitch/símbolos"] >= 1
+    assert report["new"] == 1
+
+
+def test_harvest_include_uncertain(tmp_path: Path) -> None:
+    game = tmp_path / "juego"
+    game.mkdir()
+    _merged, normal = harvest_units(
+        game, [], ["Hola, ¿qué tal?", "▸▸▸"]
+    )
+    _merged, forced = harvest_units(
+        game, [], ["Hola, ¿qué tal?", "▸▸▸"], include_uncertain=True
+    )
+    assert normal["new"] == 0
+    assert forced["new"] == 1
+
+
+def test_fix_tagged_date_preserves_month_and_weekday() -> None:
+    from linguaforge.plugins.renpy.capture import fix_tagged_date
+
+    assert fix_tagged_date(
+        "{#month}November", "{#month}"
+    ) == "{#month}noviembre"
+    assert fix_tagged_date(
+        "{#weekday}Wednesday", "{#weekday}"
+    ) == "{#weekday}miércoles"
+    assert (
+        fix_tagged_date("{#month}January", "{#month}enero")
+        == "{#month}enero"
+    )
+    assert fix_tagged_date("sin etiqueta", "sin etiqueta") == "sin etiqueta"
+
+
+def test_find_capture_searches_copy_and_reports_tried(tmp_path: Path) -> None:
+    from linguaforge.plugins.renpy.capture import find_capture
+
+    game = tmp_path / "Juego-1.0-pc"
+    (game / "game").mkdir(parents=True)
+    found, tried = find_capture(game)
+    assert found is None
+    assert tried
+
+    copy = tmp_path / "Juego-1_0-pc_linguaforge_es"
+    (copy / "game").mkdir(parents=True)
+    capture = copy / "game" / "zz_linguaforge_capture.json"
+    capture.write_text('{"schema":1,"strings":[]}', encoding="utf-8")
+    found, tried = find_capture(game)
+    assert found == capture
+    assert capture in tried
+
+
+def test_harvest_cli_dry_run_does_not_write(tmp_path: Path, sample_game: Path, capsys) -> None:
+    from linguaforge.cli import main
+
+    project = Project.create(tmp_path / "proj_capture_dry", sample_game)
+    capture = tmp_path / "capture.json"
+    capture.write_text(
+        '{"schema":1,"strings":["Nueva cadena"]}', encoding="utf-8"
+    )
+    before = (project.path / "units.json").read_text(encoding="utf-8")
+    code = main(
+        [
+            "harvest",
+            str(project.path),
+            "--from",
+            str(capture),
+            "--dry-run",
+            "--offline",
+        ]
+    )
+    after = (project.path / "units.json").read_text(encoding="utf-8")
+    output = capsys.readouterr().out
+    project.close()
+    assert code == 0
+    assert "dry-run: no se escribió nada" in output
+    assert before == after
