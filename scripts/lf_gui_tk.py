@@ -19,6 +19,8 @@ from tkinter import filedialog, font as tkfont, messagebox, ttk
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR / "lib"))
 
+from linguaforge import platform as portability  # noqa: E402
+
 from lf_gui_core import (  # noqa: E402
     EtaTracker,
     HeadlessRunner,
@@ -43,7 +45,9 @@ from lf_gui_core import (  # noqa: E402
     write_conf,
 )
 
-GUI_SCRIPT = SCRIPT_DIR / "linguaforge_gui.sh"
+GUI_SCRIPT = Path(
+    os.environ.get("LF_GUI_SCRIPT", SCRIPT_DIR / "linguaforge_gui.sh")
+)
 
 HELP_GAME = (
     'Elige la carpeta que contiene la carpeta "game". Es el juego original: '
@@ -81,11 +85,7 @@ class LinguaForgeApp:
             self.base_font.metrics("linespace") * 27,
         )
 
-        self.conf_path = (
-            Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
-            / "linguaforge"
-            / "launcher.conf"
-        )
+        self.conf_path = portability.config_dir() / "launcher.conf"
         self.pairs = load_pairs(GUI_SCRIPT)
         self.engines = load_engines(GUI_SCRIPT)
         self.engine_by_display = {engine.display: engine for engine in self.engines}
@@ -448,7 +448,8 @@ class LinguaForgeApp:
     def pick_game(self) -> None:
         selected = filedialog.askdirectory(
             title="Carpeta del juego (la que contiene game/)",
-            initialdir=self.game_var.get().strip() or str(Path.home()),
+            initialdir=self.game_var.get().strip()
+            or str(portability.projects_dir()),
         )
         if selected:
             self.game_var.set(selected)
@@ -456,7 +457,8 @@ class LinguaForgeApp:
     def pick_sdk(self) -> None:
         selected = filedialog.askdirectory(
             title="Carpeta del SDK (la que contiene renpy.sh)",
-            initialdir=self.sdk_var.get().strip() or str(Path.home()),
+            initialdir=self.sdk_var.get().strip()
+            or str(portability.sdk_dir()),
         )
         if selected:
             self.sdk_var.set(selected)

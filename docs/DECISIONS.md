@@ -67,6 +67,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 14.6 — Retirada de captura previa al inyectar](#fase-146--retirada-de-captura-previa-al-inyectar)
 - [Fase 15.0 — Cierre del flujo en Linux](#fase-150--cierre-del-flujo-en-linux)
 - [Fase 16.0 — Port a Windows portable](#fase-160--port-a-windows-portable)
+- [Fase 16.1 — Cierre de lagunas del port](#fase-161--cierre-de-lagunas-del-port)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -5254,3 +5255,50 @@ carpeta solo añade lo específico de Windows.
 - Todo lo que requiere Windows: ejecución de `LinguaForge.exe`,
   `renpy.exe`, Tkinter, SmartScreen/antivirus, OneDrive, rutas >260, modelos
   Windows y el workflow real.
+
+## Fase 16.1 — Cierre de lagunas del port
+
+### GUI y plataforma
+
+- `HeadlessRunner.cancel()` delega en `platform.cancel_process()`. En Linux
+  sigue enviando la señal de grupo y la GUI mantiene el código 130; en Windows
+  usa `CTRL_BREAK_EVENT` y cae a `terminate()`.
+- `lf_gui_core` resuelve proyectos con `platform.projects_dir()`, acepta SDK
+  con `renpy.sh`, `renpy.exe` o `renpy.py`, y acepta un backend `.py` además
+  del `.sh` histórico.
+- `lf_gui_tk` toma `LF_GUI_SCRIPT` y usa `platform.config_dir/projects_dir/
+  sdk_dir` en lugar de `Path.home`.
+- `launchers/entrypoint.py --gui` abre la misma ventana Tk, pero apunta
+  `LF_GUI_SCRIPT` a `launchers/gui_backend.py`: un backend Python sin bash ni
+  zenity. En un ejecutable congelado usa `--backend` para ejecutar ese script
+  con el propio `.exe`.
+- `gui_backend.py` implementa `--list-pairs`, `--list-engines`, `PROGRESS`,
+  `RESULT` y `ERROR`, y conserva los códigos 7, 8, 9, 10 y 130 mediante el
+  código de retorno del CLI.
+
+### Modelos y lanzadores
+
+- Nuevo `scripts/install_models.py`: equivalente Python de
+  `install_models.sh`, con `urllib`, `shutil.disk_usage`, `tempfile` y
+  `platform`; sin curl, jq ni bash. `--dry-run` no descarga ni consulta red.
+- `build_windows.ps1` y `models/LEEME_MODELOS.md` lo referencian.
+- `jugar_es.bat` fija `RENPY_LANGUAGE=spanish`, usa `%~dp0` y funciona con
+  rutas con espacios; se documenta `--set-default-language` como alternativa
+  más fiable.
+
+### Auditoría
+
+`AUDITORIA.md` incluye la tabla final hallazgo → resuelto / pendiente /
+requiere Windows. Quedan pendientes de validación Windows:
+`renpy.exe`, Tkinter, SmartScreen/antivirus, OneDrive, rutas largas, la
+comprobación de espacio del backend y el wrapper de `materialize` para
+`--game-engine`.
+
+### Tests
+
+- Cancelación delegada a plataforma.
+- Backend `.py` para pairs/headless y modo congelado (`--backend`).
+- `install_models.py --dry-run` sin descarga.
+- `jugar_es.bat` con idioma y rutas relativas.
+- Suite Linux: **463 passed, 4 skipped**.
+- Shellcheck sin avisos.

@@ -9,7 +9,6 @@ from __future__ import annotations
 import os
 import queue
 import re
-import signal
 import subprocess
 import sys
 import threading
@@ -18,6 +17,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Mapping
+
+from linguaforge import platform as portability
 
 
 # ---------------------------------------------------------------- modelos
@@ -96,8 +97,15 @@ def is_sdk_folder(path: str | Path) -> bool:
         candidate = Path(path).expanduser()
     except (TypeError, ValueError):
         return False
-    launcher = candidate / "renpy.sh"
-    return candidate.is_dir() and launcher.is_file() and os.access(launcher, os.X_OK)
+    if not candidate.is_dir():
+        return False
+    for name in ("renpy.sh", "renpy.exe", "renpy.py"):
+        launcher = candidate / name
+        if launcher.is_file() and (
+            name != "renpy.sh" or os.access(launcher, os.X_OK)
+        ):
+            return True
+    return False
 
 
 def safe_name(name: str) -> str:
@@ -110,7 +118,7 @@ def default_paths(game: str | Path) -> tuple[Path, Path]:
     root = Path(game).expanduser()
     base = safe_name(root.name)
     copy = root.parent / f"{base}_linguaforge_es"
-    project = Path.home() / "proyectos" / f"linguaforge_{base}"
+    project = portability.projects_dir() / f"linguaforge_{base}"
     return copy, project
 
 
@@ -173,9 +181,17 @@ def parse_engines(text: str) -> list[Engine]:
     return engines
 
 
+def _script_command(script: str | Path) -> list[str]:
+    if Path(script).suffix.lower() in {".py", ".pyw"}:
+        if getattr(sys, "frozen", False):
+            return [sys.executable, "--backend", str(script)]
+        return [sys.executable, str(script)]
+    return ["bash", str(script)]
+
+
 def load_pairs(script: str | Path) -> list[Pair]:
     completed = subprocess.run(
-        ["bash", str(script), "--list-pairs"],
+        [*_script_command(script), "--list-pairs"],
         capture_output=True,
         text=True,
         check=False,
@@ -185,7 +201,7 @@ def load_pairs(script: str | Path) -> list[Pair]:
 
 def load_engines(script: str | Path) -> list[Engine]:
     completed = subprocess.run(
-        ["bash", str(script), "--list-engines"],
+        [*_script_command(script), "--list-engines"],
         capture_output=True,
         text=True,
         check=False,
@@ -198,7 +214,7 @@ def load_engines(script: str | Path) -> list[Engine]:
 
 def build_command(script: str | Path) -> list[str]:
     """Orden sin shell para el flujo headless."""
-    return ["bash", str(script), "--headless"]
+    return [*_script_command(script), "--headless"]
 
 
 def cli_command(*arguments: str) -> list[str]:
@@ -523,10 +539,7 @@ class HeadlessRunner:
     def cancel(self) -> None:
         if self.process is None or self.process.poll() is not None:
             return
-        try:
-            os.killpg(os.getpgid(self.process.pid), signal.SIGINT)
-        except (ProcessLookupError, PermissionError, OSError):
-            self.process.send_signal(signal.SIGINT)
+        portability.cancel_process(self.process)
 
     def wait(self, timeout: float | None = None) -> int | None:
         if self.process is None:

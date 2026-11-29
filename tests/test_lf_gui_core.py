@@ -417,3 +417,42 @@ def test_python_module_entrypoint_runs() -> None:
     )
     assert completed.returncode == 0
     assert "harvest" in completed.stdout
+
+
+def test_build_command_uses_python_for_py_script(tmp_path: Path) -> None:
+    script = tmp_path / "backend.py"
+    script.write_text("print('x')\n", encoding="utf-8")
+    assert core.build_command(script) == [
+        sys.executable,
+        str(script),
+        "--headless",
+    ]
+
+
+def test_load_pairs_from_python_backend(tmp_path: Path) -> None:
+    script = tmp_path / "backend.py"
+    script.write_text(
+        "print('en|es|spanish|Inglés a Español')\n", encoding="utf-8"
+    )
+    pairs = core.load_pairs(script)
+    assert len(pairs) == 1
+    assert pairs[0].label == "Inglés a Español"
+
+
+def test_cancel_delegates_to_platform(monkeypatch) -> None:
+    from linguaforge import platform as portability
+
+    calls = []
+    monkeypatch.setattr(portability, "cancel_process", calls.append)
+    script = Path("noexiste.sh")
+    runner = core.HeadlessRunner(script, {})
+
+    class FakeProcess:
+        def poll(self):
+            return None
+
+        pid = 123
+
+    runner.process = FakeProcess()
+    runner.cancel()
+    assert calls == [runner.process]

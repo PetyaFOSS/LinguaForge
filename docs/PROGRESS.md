@@ -1691,3 +1691,20 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - Tests de plataforma en Linux; suite **456 passed, 4 skipped**; shellcheck
   limpio.
 - El port no está validado: no se ejecutó nada en Windows.
+
+---
+
+## Fase 16.1 — Cierre de lagunas del port ✅
+
+- Cancelación GUI a `platform.cancel_process()`; Linux conserva 130.
+- `lf_gui_core`/`lf_gui_tk` usan `platform` para proyectos, SDK, config y
+  backend `.py`.
+- `entrypoint.py --gui` usa `launchers/gui_backend.py`: misma ventana Tk sin
+  bash/zenity; códigos 7/8/9/10/130 a través del CLI.
+- `install_models.py` sustituye curl/jq/bash; build Windows y docs lo
+  referencian.
+- `jugar_es.bat` con `RENPY_LANGUAGE=spanish` y `%~dp0`.
+- `AUDITORIA.md` con tabla de cierre; pendiente lo que requiere Windows.
+- Suite **463 passed, 4 skipped**; shellcheck limpio.
+- No verificado: ejecución real en Windows, SmartScreen, Tkinter, SDK
+  Windows, `renpy.exe`, rutas >260.
