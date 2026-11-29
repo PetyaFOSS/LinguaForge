@@ -1600,3 +1600,18 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - `pytest -q -ra`: **416 passed, 3 skipped**; shellcheck limpio.
 - No probado: partida visual completa, textos generados por código/imágenes,
   botón GUI bajo `xvfb`.
+
+---
+
+## Fase 14.1 — Verificación final no bloqueante ✅
+
+- Causa del fallo de Summertime: `run_stage 95` llamaba a `handle_error` antes
+  de `KEEP_COPY=1`; `cleanup` borraba la copia y no se creaba `jugar_es.sh`.
+- Ahora la copia se conserva desde que termina la inyección; el lint final se
+  clasifica: módulos/assets/tolerante → «Terminado con avisos» (código 0 +
+  `WARN`), parseo inyectado → error real.
+- La ventana muestra «Terminado con avisos» y ofrece abrir el juego.
+- Tests con SDK falso para módulo faltante y parseo inyectado.
+- `pytest -q -ra`: **418 passed, 3 skipped**; shellcheck limpio.
+- No probado: Summertime real con todos los assets; estado visual Tk con
+  `xvfb`.

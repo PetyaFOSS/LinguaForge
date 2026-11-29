@@ -61,6 +61,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 13.5 — Diagnóstico de pantallas SL2 por AST](#fase-135--diagnóstico-de-pantallas-sl2-por-ast)
 - [Fase 13.6 — Diagnóstico de captura de pantallas SL2](#fase-136--diagnóstico-de-captura-de-pantallas-sl2)
 - [Fase 14.0 — Modo de captura de textos sin traducir](#fase-140--modo-de-captura-de-textos-sin-traducir)
+- [Fase 14.1 — Verificación final no bloqueante](#fase-141--verificación-final-no-bloqueante)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -4829,3 +4830,60 @@ lint antes: 0; lint después: 0
 - Capturar textos construidos por código sin `translate_string`, texto dentro
   de imágenes o argumentos no literales.
 - El botón «Importar captura» con `xvfb`; sí el comando y el flujo headless.
+
+## Fase 14.1 — Verificación final no bloqueante
+
+### A. Diagnóstico
+
+La verificación se ejecutaba como:
+
+```sh
+run_stage 95 "Etapa 5 de 5: verificando" "$SDK/renpy.sh" "$COPY" lint
+create_wrapper
+KEEP_COPY=1
+```
+
+`run_stage` llamaba a `handle_error "$rc"` con el código del lint. Para
+`ModuleNotFoundError: No module named 'saga'`, `handle_error` aplicaba
+`sdk_module_hint`, convertía el código a 9 y terminaba. En ese momento
+`KEEP_COPY` todavía era 0, así que `cleanup` ejecutaba
+`remove_created_copy`: la copia —con `tl/` ya inyectado— se borraba. Como
+`create_wrapper` iba después del lint, tampoco existía `jugar_es.sh`. El
+mensaje salía por la ruta de error 9, no por el flujo de éxito; el detalle
+técnico podía quedar como traceback sin la explicación esperada.
+
+### B. Corrección
+
+1. `KEEP_COPY=1` se activa inmediatamente después de que la inyección
+   termina, antes de la verificación. Un fallo posterior ya no borra la copia.
+2. La verificación usa `run_monitored`, no `run_stage`, y clasifica el fallo:
+   - error de parseo en `zz_linguaforge_*` o `tl/<idioma>/` → sigue siendo
+     error y no se crea `jugar_es.sh`;
+   - `No module named` / `ModuleNotFoundError` → «Terminado con avisos» con
+     el mensaje de módulos propios;
+   - extracción tolerante → «Terminado con avisos»;
+   - assets ausentes (`Could not find`, `FileNotFoundError`, etc.) →
+     «Terminado con avisos».
+3. En los casos no concluyentes se crea `jugar_es.sh`, se conserva la copia y
+   se sale con **código 0 + `WARN`**. No se añade un código nuevo; los
+   códigos 7, 8, 9, 10 y 130 conservan su significado.
+4. El aviso se emite una sola vez. El detalle técnico queda en el log y el
+   mensaje final es estable.
+5. La ventana interpreta `WARN`, muestra «Terminado con avisos» y ofrece abrir
+   el juego.
+
+### Tests
+
+- Lint falso con `No module named` tras inyección correcta: código 0, `WARN`
+  una vez, `jugar_es.sh` presente y `tl/` conservado.
+- Lint falso con `ParseError` en un archivo inyectado: sigue siendo error;
+  la copia se conserva y no se crea `jugar_es.sh`.
+- Flujos de Bloom, DEEP_VAULT, Stormside, Norika y DDLC sin cambios.
+- `pytest -q -ra`: **418 passed, 3 skipped**.
+- `shellcheck -x scripts/*.sh scripts/lib/*.sh`: sin avisos.
+
+### No probado
+
+- Reproducir el flujo real de Summertime con todos sus assets; el caso se
+  cubrió con SDK falso y con el diagnóstico del código.
+- Abrir la ventana Tk con `xvfb` para ver el estado «Terminado con avisos».

@@ -95,6 +95,7 @@ class LinguaForgeApp:
         self.result: dict[str, str] = {}
         self.last_error = None
         self.last_log = ""
+        self.last_warning = ""
         self.tolerant_run = False
         self.tolerant_attempted = False
         self.tolerant_modules: list[str] = []
@@ -677,6 +678,7 @@ class LinguaForgeApp:
         self.result = {}
         self.last_error = None
         self.last_log = ""
+        self.last_warning = ""
         self._clear_details()
         self.eta = EtaTracker()
         self.progress.configure(value=0)
@@ -745,6 +747,9 @@ class LinguaForgeApp:
         elif event.kind == "error":
             self.last_error = event
             self.stage_var.set(event.message)
+        elif event.kind == "warning":
+            self.last_warning = event.message
+            self.stage_var.set("Terminado con avisos")
         elif event.kind == "log":
             self.last_log = event.log
 
@@ -864,7 +869,9 @@ class LinguaForgeApp:
         self.runner = None
         if code == 0:
             self.progress.configure(value=100)
-            self.stage_var.set("Terminado.")
+            self.stage_var.set(
+                "Terminado con avisos." if self.last_warning else "Terminado."
+            )
             self._show_success()
             if self.open_var.get() and messagebox.askyesno(
                 "Abrir juego",
@@ -920,11 +927,29 @@ class LinguaForgeApp:
         copy = self.result.get("copy", "")
         wrapper = self.result.get("wrapper", "")
         top = tk.Toplevel(self.root)
-        top.title("Traducción completada")
+        top.title(
+            "Traducción completada con avisos"
+            if self.last_warning
+            else "Traducción completada"
+        )
         top.transient(self.root)
         frame = ttk.Frame(top, padding=self.pad)
         frame.pack(fill="both", expand=True)
-        ttk.Label(frame, text="La copia jugable está lista.").pack(anchor="w")
+        ttk.Label(
+            frame,
+            text=(
+                "La copia jugable está lista, con avisos."
+                if self.last_warning
+                else "La copia jugable está lista."
+            ),
+        ).pack(anchor="w")
+        if self.last_warning:
+            ttk.Label(
+                frame,
+                text=self.last_warning,
+                wraplength=self.base_font.measure("M" * 70),
+                justify="left",
+            ).pack(anchor="w", pady=(self.pad, 0))
         ttk.Label(frame, text=f"Copia: {copy}", wraplength=self.base_font.measure("M" * 70)).pack(anchor="w", pady=(self.pad, 0))
         ttk.Label(frame, text=f"Lanzador: {wrapper}", wraplength=self.base_font.measure("M" * 70)).pack(anchor="w")
         if self.tolerant_run:

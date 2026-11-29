@@ -46,10 +46,21 @@ def prepare_game(root: Path) -> Path:
     return game
 
 
-def fake_sdk(root: Path) -> Path:
+def fake_sdk(root: Path, lint_mode: str = "ok") -> Path:
     sdk = root / "sdk"
     sdk.mkdir()
     launcher = sdk / "renpy.sh"
+    lint_body = "  exit 0\n"
+    if lint_mode == "module":
+        lint_body = (
+            "  echo \"ModuleNotFoundError: No module named 'saga'\" >&2\n"
+            "  exit 1\n"
+        )
+    elif lint_mode == "parse":
+        lint_body = (
+            "  echo 'ParseError: zz_linguaforge_strings.rpy:1: invalid syntax' >&2\n"
+            "  exit 1\n"
+        )
     launcher.write_text(
         "#!/bin/sh\n"
         'if [ "$2" = "translate" ]; then\n'
@@ -59,8 +70,8 @@ def fake_sdk(root: Path) -> Path:
         "  exit 0\n"
         "fi\n"
         'if [ "$2" = "lint" ]; then\n'
-        "  exit 0\n"
-        "fi\n"
+        + lint_body
+        + "fi\n"
         'echo "Ren\'Py 8.4.1.25072401"\n',
         encoding="utf-8",
     )
@@ -468,9 +479,11 @@ def test_headless_with_opus_base(tmp_path: Path) -> None:
     assert "RENPY_LANGUAGE=spanish" in wrapper.read_text(encoding="utf-8")
 
 
-def fake_cli_flow(tmp_path: Path, mode: str = "ok") -> tuple[Path, dict[str, str], Path, Path]:
+def fake_cli_flow(
+    tmp_path: Path, mode: str = "ok", lint_mode: str = "ok"
+) -> tuple[Path, dict[str, str], Path, Path]:
     game = prepare_game(tmp_path)
-    sdk = fake_sdk(tmp_path)
+    sdk = fake_sdk(tmp_path, lint_mode=lint_mode)
     calls = tmp_path / "calls.log"
     tee = tmp_path / "tee.log"
     cli = tmp_path / "bin" / "linguaforge"
@@ -869,3 +882,42 @@ def test_headless_tolerant_flag_reaches_extract(tmp_path: Path) -> None:
     assert completed.returncode == 0, completed.stderr
     assert "Extracción tolerante: puede ser parcial" in completed.stdout
     assert "--tolerant-imports" in args.read_text(encoding="utf-8")
+
+
+def test_final_lint_module_failure_keeps_copy_with_warning(
+    tmp_path: Path,
+) -> None:
+    _cli, env, _calls, _tee = fake_cli_flow(tmp_path, lint_mode="module")
+    completed = subprocess.run(
+        [str(GUI), "--headless"],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "WARN No se pudo verificar la copia con el SDK" in completed.stdout
+    assert completed.stdout.count("No se pudo verificar la copia con el SDK") == 1
+    copy = Path(env["LF_COPY"])
+    assert (copy / "jugar_es.sh").is_file()
+    assert (copy / "game" / "tl" / "spanish").is_dir()
+
+
+def test_final_lint_parse_failure_is_still_an_error(
+    tmp_path: Path,
+) -> None:
+    _cli, env, _calls, _tee = fake_cli_flow(tmp_path, lint_mode="parse")
+    completed = subprocess.run(
+        [str(GUI), "--headless"],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode != 0
+    assert "ERROR " in completed.stderr
+    copy = Path(env["LF_COPY"])
+    assert copy.is_dir()
+    assert not (copy / "jugar_es.sh").exists()

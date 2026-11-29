@@ -62,6 +62,9 @@ def test_events_and_eta() -> None:
     )
     assert result.kind == "result"
     assert result.data["copy"] == "/tmp/c d"
+    warning = core.parse_event("WARN Terminado con avisos")
+    assert warning.kind == "warning"
+    assert warning.message == "Terminado con avisos"
     error = core.parse_event("ERROR 8 Reinicio bloqueado")
     assert error.kind == "error"
     assert error.code == 8

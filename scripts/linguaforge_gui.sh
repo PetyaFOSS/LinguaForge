@@ -1052,6 +1052,24 @@ run_translate() {
   return "$rc"
 }
 
+verification_parse_error() {
+  local lang="${RENPY_LANG:-spanish}"
+  grep -aiE 'ParseError|SyntaxError|invalid syntax|unexpected token|parse error|expected .* at' "$LOG_FILE" 2>/dev/null \
+    | grep -aiE "zz_linguaforge_|tl/${lang}/" \
+    | head -n 1 >/dev/null
+}
+
+verification_nonconclusive() {
+  if [[ "${LF_TOLERANT_IMPORTS:-0}" == "1" ]]; then
+    return 0
+  fi
+  if [[ -n "$(sdk_module_hint)" ]]; then
+    return 0
+  fi
+  grep -aiE 'No module named|ModuleNotFoundError|Could not find|FileNotFoundError|No such file|missing asset|not found' "$LOG_FILE" 2>/dev/null \
+    | head -n 1 >/dev/null
+}
+
 create_wrapper() {
   local launcher="" candidate launcher_name=""
   while IFS= read -r -d '' candidate; do
@@ -1259,19 +1277,52 @@ main() {
   if [[ ! -d "$COPY/game/tl/$RENPY_LANG" && ! -d "$COPY/game/tl/${RENPY_LANG}_lf" ]]; then
     handle_error 6
   fi
-  run_stage 95 "Etapa 5 de 5: verificando" "$SDK/renpy.sh" "$COPY" lint
-  create_wrapper
+  # A partir de aquí la inyección ya terminó: la copia debe conservarse
+  # aunque falle la verificación final.
   KEEP_COPY=1
-  if ! progress_update 100 "Etapa 5 de 5: listo"; then
+  local verify_rc=0
+  local final_warning=""
+  run_monitored 95 "Etapa 5 de 5: verificando" "$SDK/renpy.sh" "$COPY" lint \
+    || verify_rc=$?
+  if ((verify_rc != 0)); then
+    if verification_parse_error; then
+      handle_error "$verify_rc"
+    elif verification_nonconclusive; then
+      if [[ -n "$(sdk_module_hint)" ]]; then
+        final_warning="No se pudo verificar la copia con el SDK: el juego usa módulos propios. La traducción se instaló; pruébala jugando."
+      elif [[ "${LF_TOLERANT_IMPORTS:-0}" == "1" ]]; then
+        final_warning="No se pudo verificar la copia con el SDK tras la extracción tolerante. La traducción se instaló; pruébala jugando."
+      else
+        final_warning="No se pudo verificar la copia con el SDK: faltan assets o no son accesibles. La traducción se instaló; pruébala jugando."
+      fi
+    else
+      handle_error "$verify_rc"
+    fi
+  fi
+  create_wrapper
+  if [[ -n "$final_warning" ]]; then
+    if ! progress_update 100 "Terminado con avisos"; then
+      handle_cancel
+    fi
+  elif ! progress_update 100 "Etapa 5 de 5: listo"; then
     handle_cancel
   fi
   progress_stop
   sanitize_log || true
+  if [[ -n "$final_warning" ]]; then
+    printf 'WARN %s\n' "$final_warning" >>"$LOG_FILE"
+  fi
 
   if ((HEADLESS)); then
+    if [[ -n "$final_warning" ]]; then
+      printf 'WARN %s\n' "$final_warning"
+    fi
     printf 'RESULT game=%s copy=%s project=%s wrapper=%s\n' \
       "$GAME" "$COPY" "$PROJECT" "$COPY/jugar_es.sh"
   else
+    if [[ -n "$final_warning" ]]; then
+      ui_info "Terminado con avisos.\n\n$final_warning\n\nCopia: $COPY"
+    fi
     if ui_question "Listo. ¿Abrir el juego ahora?"; then
       nohup "$COPY/jugar_es.sh" >/dev/null 2>&1 &
     fi

@@ -323,6 +323,9 @@ def parse_event(line: str) -> Event:
         return Event(
             "error", text, code=int(error.group(1)), message=error.group(2)
         )
+    warning = re.match(r"^WARN (.*)$", text)
+    if warning is not None:
+        return Event("warning", text, message=warning.group(1))
     log = re.match(r"^LOG\s+(.+)$", text)
     if log is not None:
         return Event("log", text, log=log.group(1))
