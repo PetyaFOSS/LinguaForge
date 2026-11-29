@@ -1080,7 +1080,7 @@ verification_nonconclusive() {
 }
 
 create_wrapper() {
-  local launcher="" candidate launcher_name=""
+  local launcher="" candidate launcher_name="" exe_launcher=""
   while IFS= read -r -d '' candidate; do
     if [[ -z "$launcher" ]]; then
       launcher=$candidate
@@ -1090,6 +1090,15 @@ create_wrapper() {
       break
     fi
   done < <(find "$COPY" -maxdepth 1 -type f -name '*.sh' -perm -u+x ! -name 'jugar_es.sh' -print0 2>/dev/null)
+  while IFS= read -r -d '' candidate; do
+    if [[ -z "$exe_launcher" ]]; then
+      exe_launcher=$candidate
+    fi
+    if [[ "$(basename "$candidate" .exe)" == "$(basename "$COPY")" ]]; then
+      exe_launcher=$candidate
+      break
+    fi
+  done < <(find "$COPY" -maxdepth 1 -type f -name '*.exe' ! -name 'jugar_es.exe' -print0 2>/dev/null)
   if [[ -n "$launcher" ]]; then
     launcher_name=$(basename "$launcher")
     if [[ ! "$launcher_name" =~ ^[A-Za-z0-9._+-]+$ ]]; then
@@ -1102,21 +1111,51 @@ create_wrapper() {
     wrapper_lang=$(sed -n 's/.*RENPY_LANGUAGE"\] = "\([^"]*\)".*/\1/p' "$forced" | head -n 1)
     wrapper_lang=${wrapper_lang:-$RENPY_LANG}
   fi
-  {
-    printf '%s\n' '#!/bin/sh'
-    printf '%s\n' 'set -eu'
-    # shellcheck disable=SC2016
-    printf '%s\n' 'cd "$(dirname "$0")"'
-    printf 'export RENPY_LANGUAGE=%s\n' "$wrapper_lang"
-    if [[ -n "$launcher_name" ]]; then
+  if [[ -n "$exe_launcher" ]]; then
+    local exe_name
+    exe_name=$(basename "$exe_launcher")
+    {
+      printf '%s\n' '#!/bin/sh'
+      printf '%s\n' 'set -eu'
+      # shellcheck disable=SC2016
+      printf '%s\n' 'cd "$(dirname "$0")"'
+      printf 'export RENPY_LANGUAGE=%s\n' "$wrapper_lang"
+      printf '%s\n' 'if command -v wine >/dev/null 2>&1; then'
+      printf '  exec wine "./%s" "$@"\n' "$exe_name"
+      printf '%s\n' 'fi'
+      printf '%s\n' 'echo "Este juego es de Windows: instala Wine o usa jugar_es.bat en Windows." >&2'
+      printf '%s\n' 'exit 1'
+    } >"$COPY/jugar_es.sh"
+    chmod +x "$COPY/jugar_es.sh"
+    {
+      printf '@echo off\r\n'
+      printf 'set "RENPY_LANGUAGE=%s"\r\n' "$wrapper_lang"
+      printf 'start "" "%%~dp0%s" %%*\r\n' "$exe_name"
+    } >"$COPY/jugar_es.bat"
+  fi
+  if [[ -n "$launcher_name" ]]; then
+    {
+      printf '%s\n' '#!/bin/sh'
+      printf '%s\n' 'set -eu'
+      # shellcheck disable=SC2016
+      printf '%s\n' 'cd "$(dirname "$0")"'
+      printf 'export RENPY_LANGUAGE=%s\n' "$wrapper_lang"
       printf 'exec ./%s "$@"\n' "$launcher_name"
-    else
+    } >"$COPY/jugar_es.sh"
+    chmod +x "$COPY/jugar_es.sh"
+  elif [[ -z "$exe_launcher" ]]; then
+    {
+      printf '%s\n' '#!/bin/sh'
+      printf '%s\n' 'set -eu'
+      # shellcheck disable=SC2016
+      printf '%s\n' 'cd "$(dirname "$0")"'
+      printf 'export RENPY_LANGUAGE=%s\n' "$wrapper_lang"
       printf '%s\n' 'if [ -x ./renpy.sh ]; then exec ./renpy.sh "$@"; fi'
       printf '%s\n' 'echo "No se encontró el lanzador del juego." >&2'
       printf '%s\n' 'exit 1'
-    fi
-  } >"$COPY/jugar_es.sh"
-  chmod +x "$COPY/jugar_es.sh"
+    } >"$COPY/jugar_es.sh"
+    chmod +x "$COPY/jugar_es.sh"
+  fi
 }
 
 main() {

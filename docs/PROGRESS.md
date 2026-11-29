@@ -1705,7 +1705,7 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
   referencian.
 - `jugar_es.bat` con `RENPY_LANGUAGE=spanish` y `%~dp0`.
 - `AUDITORIA.md` con tabla de cierre; pendiente lo que requiere Windows.
-- Suite **477 passed, 4 skipped**; shellcheck limpio.
+- Suite **480 passed, 4 skipped**; shellcheck limpio.
 - No verificado: ejecución real en Windows, SmartScreen, Tkinter, SDK
   Windows, `renpy.exe`, rutas >260.
 
@@ -1718,7 +1718,7 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - Verificación de duplicados con mensaje claro; 126 documentado como fallo de
   ejecución del componente SDK.
 - Regresión Linux: único cambio intencionado es la ubicación del respaldo;
-  SDK/workspace/GUI mantienen comportamiento. Suite **477 passed, 4 skipped**.
+  SDK/workspace/GUI mantienen comportamiento. Suite **480 passed, 4 skipped**.
 
 ---
 
@@ -1730,7 +1730,7 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - IOError de archivo ausente clasificado y con fallback de estrategia/mensaje
   «archivo de datos ausente».
 - DDLC con motor propio: 142 unidades, sin error de `poemwords.txt`.
-- Suite **477 passed, 4 skipped**; shellcheck limpio.
+- Suite **480 passed, 4 skipped**; shellcheck limpio.
 
 ---
 
@@ -1743,7 +1743,7 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
   168 strings) frente a 142 antes; referencia 11 163 (diferencia de common).
 - Guardia del 80 % para no sobrescribir unidades traducidas; código 8.
 - GUI/CLI muestran estrategia y tipos.
-- Test real de DDLC y suite **477 passed, 4 skipped**; shellcheck limpio.
+- Test real de DDLC y suite **480 passed, 4 skipped**; shellcheck limpio.
 - Summertime/Stormside/Norika reejecutados: 37 842 / 40 780 / 13 991, iguales.
 
 ---
@@ -1755,7 +1755,7 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - Escritor atómico RPA-2/3 y `rewrite_archive` para copias, sin tocar el
   archivo fuente.
 - Formatos personalizados no estándar se rechazan con error seguro.
-- Suite **477 passed, 4 skipped**; shellcheck limpio.
+- Suite **480 passed, 4 skipped**; shellcheck limpio.
 - No probado: juego real RPA-1 y cifrados personalizados.
 
 ---
@@ -1772,7 +1772,7 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
   `SDK recomendado (tolerante)`; antes era error de juego no compatible.
 - Con `--game-engine` Summertime sigue fallando por `saga`; la tolerante no
   aplica a ese motor.
-- Suite **477 passed, 4 skipped**; shellcheck limpio.
+- Suite **480 passed, 4 skipped**; shellcheck limpio.
 
 ---
 
@@ -1789,7 +1789,7 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
   Stormside sigue en 40 780 (scripts `.rpy` dentro de `.rpa`).
 - Límites: texto incrustado en imágenes, cadenas dinámicas fuera del
   diccionario y minijuegos con formatos propios.
-- Suite **477 passed, 4 skipped**; shellcheck limpio.
+- Suite **480 passed, 4 skipped**; shellcheck limpio.
 
 ---
 
@@ -1803,7 +1803,7 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - DEEP_VAULT 69: 27 470 unidades desde inglés, 25 804 diálogos + 1 666
   strings; en ejecución 25 801 nodos con texto y 1 666 cadenas.
 - Wrapper de la GUI usa el idioma forzado real.
-- Suite **477 passed, 4 skipped**; shellcheck limpio.
+- Suite **480 passed, 4 skipped**; shellcheck limpio.
 
 ---
 
@@ -1815,4 +1815,14 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - DEEP_VAULT: 27 756 unidades; 1 952 cadenas con 1 467 claves cirílicas; los
   menús y botones ya encuentran la traducción.
 - Progreso conservado: 25 804 diálogos y 1 710 cadenas; 242 cadenas nuevas.
-- Suite **477 passed, 4 skipped**; shellcheck limpio.
+- Suite **480 passed, 4 skipped**; shellcheck limpio.
+
+---
+
+## Fase 16.10 — Juegos Windows con .exe ✅
+
+- El motor del juego copia el `.exe` y lo ejecuta con Wine si no hay `.sh`.
+- Sin Wine, el CLI cae al SDK de Ren'Py en vez de abortar.
+- La GUI genera `jugar_es.sh` (Wine) y `jugar_es.bat` (Windows).
+- GentleFall 0.0: 686 unidades (276 diálogo + 410 cadenas), lint correcto.
+- Suite **480 passed, 4 skipped**; shellcheck limpio.

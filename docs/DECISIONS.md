@@ -76,6 +76,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 16.7 — Extracción profunda y texto dinámico](#fase-167--extracción-profunda-y-texto-dinámico)
 - [Fase 16.8 — Juegos con idioma base distinto del fuente](#fase-168--juegos-con-idioma-base-distinto-del-fuente)
 - [Fase 16.9 — Claves de cadenas y menús en juegos multiidioma](#fase-169--claves-de-cadenas-y-menús-en-juegos-multiidioma)
+- [Fase 16.10 — Juegos Windows con .exe](#fase-1610--juegos-windows-con-exe)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -5308,7 +5309,7 @@ comprobación de espacio del backend y el wrapper de `materialize` para
 - Backend `.py` para pairs/headless y modo congelado (`--backend`).
 - `install_models.py --dry-run` sin descarga.
 - `jugar_es.bat` con idioma y rutas relativas.
-- Suite Linux: **477 passed, 4 skipped**.
+- Suite Linux: **480 passed, 4 skipped**.
 - Shellcheck sin avisos.
 
 ## Fase 16.2 — Respaldos fuera de game y regresión
@@ -5347,7 +5348,7 @@ No hay otro cambio de comportamiento en Linux por el port en estas rutas.
 - Respaldo antiguo dentro de `game/tl` movido fuera.
 - Original intacto.
 - Mensaje de duplicados y código 126.
-- Suite **477 passed, 4 skipped**; shellcheck limpio.
+- Suite **480 passed, 4 skipped**; shellcheck limpio.
 
 ## Fase 16.3 — DDLC y archivos de datos del init
 
@@ -5376,7 +5377,7 @@ ejecutar el init del motor copiado, `poemwords.txt` no existía.
   **142 unidades**, sin `poemwords.txt` ausente.
 - Tests: archivo de datos suelto copiado, fallback por IOError de archivo
   ausente, original intacto.
-- Suite **477 passed, 4 skipped**; shellcheck limpio.
+- Suite **480 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5449,7 +5450,7 @@ unidades y ≥ 10 000 diálogos** en el test de regresión.
   diálogos.
 - Guardia del 80 % con `units.json` previo.
 - Test de archivo de datos ausente y fallback.
-- Suite **477 passed, 4 skipped**; shellcheck limpio.
+- Suite **480 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5491,7 +5492,7 @@ que Ren'Py prioriza.
 - Ida y vuelta de `write_archive`.
 - `rewrite_archive` reemplaza y añade entradas sin tocar el fuente.
 - Cobertura sintética de path traversal y cabecera inválida existente.
-- Suite Linux: **477 passed, 4 skipped**; shellcheck limpio.
+- Suite Linux: **480 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5751,3 +5752,42 @@ las cadenas que solo existían en `tl/english`.
 - Las cadenas se reutilizaron por su texto inglés (`mt_source`).
 - Respaldos: `.antes-fuente-en` y `.antes-claves`.
 - No se volvió a traducir el diálogo; solo las cadenas nuevas.
+
+## Fase 16.10 — Juegos Windows con .exe
+
+### Problema
+
+GentleFall 0.0 está empaquetado solo para Windows: incluye `GentleFall.exe`,
+`lib/py3-windows-x86_64` y `renpy/`, pero ningún `.sh`. La extracción con el
+motor del propio juego fallaba antes de empezar:
+
+```text
+error: no se encontró un lanzador .sh para el motor del juego
+```
+
+### Soporte
+
+- `materialize_game_engine_sdk` copia también el `.exe` del juego.
+- Si no hay `.sh` pero hay `.exe` y **Wine** está disponible, crea un
+  `renpy.sh` que ejecuta el `.exe` con Wine.
+- Si no hay Wine, el CLI no se detiene: avisa y continúa con el SDK de
+  Ren'Py, que puede leer los scripts y el `.rpa` del juego de Windows.
+- La GUI genera para estos juegos:
+  - `jugar_es.sh` con Wine (Linux);
+  - `jugar_es.bat` para ejecutar el `.exe` en Windows.
+- El idioma del wrapper se toma del archivo forzado, igual que en Linux.
+
+### GentleFall 0.0
+
+- Extracción con el motor del juego mediante Wine: **686 unidades**
+  (276 diálogo + 410 cadenas).
+- Traducción e inyección completas.
+- Lint con el SDK: correcto, 276 bloques de diálogo traducidos.
+- Copia con `GentleFall.exe` intacto y wrappers `.sh`/`.bat`.
+- El original no se modificó.
+
+### No se rompe lo existente
+
+- Los juegos Linux siguen usando su `.sh` como antes.
+- El soporte `.exe` solo se activa si no hay `.sh` o si el motor nativo falla.
+- Las opciones de inyección y los datos del proyecto no cambian.

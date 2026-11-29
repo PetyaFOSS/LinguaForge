@@ -902,3 +902,30 @@ def test_extract_auto_tolerant_after_module_failures(
     assert code == 0
     assert "reintentando automáticamente con extracción tolerante" in captured.err
     assert len(calls) == 3
+
+
+def test_extract_windows_engine_without_wine_falls_back_to_sdk(
+    tmp_path: Path, sample_game: Path, monkeypatch, capsys
+) -> None:
+    project = Project.create(tmp_path / "proj_win_fallback", sample_game)
+
+    def fake_materialize(game_root, destination):
+        raise LinguaForgeError(
+            "el motor del juego es de Windows y no hay Wine"
+        )
+
+    def fake_extract(project_obj, sdk=None):
+        return types.SimpleNamespace(units=[], warnings=[])
+
+    monkeypatch.setattr(
+        "linguaforge.plugins.renpy.sdk.materialize_game_engine_sdk",
+        fake_materialize,
+    )
+    monkeypatch.setattr("linguaforge.cli.pipeline.extract", fake_extract)
+    code = main(
+        ["extract", "--project", str(project.path), "--game-engine"]
+    )
+    captured = capsys.readouterr()
+    project.close()
+    assert code == 0
+    assert "usando el SDK de Ren'Py" in captured.err

@@ -242,3 +242,36 @@ def test_materialize_game_engine_sdk(tmp_path: Path) -> None:
     wrapper = destination / "renpy.sh"
     assert wrapper.is_file()
     assert wrapper.stat().st_mode & 0o111
+
+
+def test_materialize_windows_exe_uses_wine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    game = tmp_path / "juego"
+    (game / "renpy").mkdir(parents=True)
+    (game / "lib").mkdir()
+    exe = game / "Game.exe"
+    exe.write_bytes(b"MZ")
+    monkeypatch.setattr(
+        sdk.shutil,
+        "which",
+        lambda name: "/usr/bin/wine" if name == "wine" else None,
+    )
+    destination = tmp_path / "engine-copy"
+    sdk.materialize_game_engine_sdk(game, destination)
+    assert (destination / "Game.exe").is_file()
+    wrapper = (destination / "renpy.sh").read_text(encoding="utf-8")
+    assert "wine" in wrapper
+    assert "Game.exe" in wrapper
+
+
+def test_materialize_windows_exe_without_wine_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    game = tmp_path / "juego"
+    (game / "renpy").mkdir(parents=True)
+    (game / "lib").mkdir()
+    (game / "Game.exe").write_bytes(b"MZ")
+    monkeypatch.setattr(sdk.shutil, "which", lambda name: None)
+    with pytest.raises(LinguaForgeError, match="Wine"):
+        sdk.materialize_game_engine_sdk(game, tmp_path / "engine-copy")

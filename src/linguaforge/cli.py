@@ -462,21 +462,46 @@ def _cmd_extract(args: argparse.Namespace) -> int:
             temp_sdk = Path(
                 tempfile.mkdtemp(prefix="linguaforge-game-engine-")
             )
-            materialize_game_engine_sdk(project.game_path, temp_sdk)
-            sdk = str(temp_sdk)
-            print(
-                "aviso: usando una copia del motor del propio juego "
-                "(opt-in, fuera del original)",
-                file=sys.stderr,
-            )
-            result, error = run_strategy(sdk)
-            if result is None:
-                strategies.append(f"motor del juego: {error}")
-                result = auto_tolerant(sdk, error, "motor del juego")
+            try:
+                materialize_game_engine_sdk(project.game_path, temp_sdk)
+            except LinguaForgeError as exc:
+                strategies.append(f"motor del juego: {exc}")
+                print(
+                    "aviso: no se pudo usar el motor del juego "
+                    f"({exc}); usando el SDK de Ren'Py",
+                    file=sys.stderr,
+                )
+                configured = _configured_sdk(project)
+                sdks = discover_sdks([configured] if configured else [])
+                fallback = configured
+                if game_version is not None:
+                    recommendation = recommend_sdk(game_version, sdks)
+                    if recommendation is not None:
+                        fallback = str(recommendation["path"])
+                result, error = run_strategy(fallback)
                 if result is None:
-                    raise error  # type: ignore[misc]
-            if strategy_used == "SDK":
-                strategy_used = "motor del juego"
+                    strategies.append(f"SDK: {error}")
+                    result = auto_tolerant(
+                        fallback, error, "SDK (motor del juego no nativo)"
+                    )
+                    if result is None:
+                        raise error  # type: ignore[misc]
+                strategy_used = "SDK (motor del juego no nativo)"
+            else:
+                sdk = str(temp_sdk)
+                print(
+                    "aviso: usando una copia del motor del propio juego "
+                    "(opt-in, fuera del original)",
+                    file=sys.stderr,
+                )
+                result, error = run_strategy(sdk)
+                if result is None:
+                    strategies.append(f"motor del juego: {error}")
+                    result = auto_tolerant(sdk, error, "motor del juego")
+                    if result is None:
+                        raise error  # type: ignore[misc]
+                if strategy_used == "SDK":
+                    strategy_used = "motor del juego"
         elif args.sdk:
             sdk = args.sdk
             _warn_sdk_mismatch(game_version, sdk)

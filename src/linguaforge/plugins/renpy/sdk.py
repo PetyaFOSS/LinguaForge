@@ -416,23 +416,40 @@ def materialize_game_engine_sdk(
     shutil.copytree(source / "renpy", target / "renpy", symlinks=use_symlinks)
     shutil.copytree(source / "lib", target / "lib", symlinks=use_symlinks)
     launcher: Path | None = None
+    windows_launcher: Path | None = None
     for candidate in sorted(source.iterdir()):
         if not candidate.is_file():
             continue
-        if candidate.suffix.lower() in {".sh", ".py"}:
+        suffix = candidate.suffix.lower()
+        if suffix in {".sh", ".py", ".exe"}:
             shutil.copy2(candidate, target / candidate.name)
-            if candidate.suffix.lower() == ".sh" and launcher is None:
+            if suffix == ".sh" and launcher is None:
                 launcher = target / candidate.name
+            elif suffix == ".exe" and windows_launcher is None:
+                windows_launcher = target / candidate.name
     wrapper = target / "renpy.sh"
     if not wrapper.is_file():
-        if launcher is None:
-            raise LinguaForgeError(
-                "no se encontró un lanzador .sh para el motor del juego"
+        if launcher is not None:
+            wrapper.write_text(
+                "#!/bin/sh\nexec \"$(dirname \"$0\")/"
+                f"{launcher.name}\" \"$@\"\n",
+                encoding="utf-8",
             )
-        wrapper.write_text(
-            "#!/bin/sh\nexec \"$(dirname \"$0\")/"
-            f"{launcher.name}\" \"$@\"\n",
-            encoding="utf-8",
-        )
+        elif windows_launcher is not None and shutil.which("wine"):
+            wrapper.write_text(
+                "#!/bin/sh\nexec wine \"$(dirname \"$0\")/"
+                f"{windows_launcher.name}\" \"$@\"\n",
+                encoding="utf-8",
+            )
+        elif windows_launcher is not None:
+            raise LinguaForgeError(
+                "el motor del juego es de Windows y no hay Wine; "
+                "se usará el SDK de Ren'Py"
+            )
+        else:
+            raise LinguaForgeError(
+                "no se encontró un lanzador .sh ni .exe para el motor "
+                "del juego"
+            )
         wrapper.chmod(0o755)
     return target

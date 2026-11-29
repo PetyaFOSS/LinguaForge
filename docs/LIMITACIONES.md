@@ -60,8 +60,12 @@ lista de funciones futuras ni una promesa de cobertura.
 
 ## Windows
 
-- El port a Windows **no está validado**. Solo se ha preparado la capa de
-  portabilidad, la documentación y los scripts de construcción en Linux.
+- Los juegos empaquetados solo para Windows (`.exe`, `lib/py3-windows-*`) se
+  pueden extraer con su motor mediante **Wine** o, si no está, con el SDK de
+  Ren'Py. La GUI genera `jugar_es.sh` (Wine) y `jugar_es.bat` (Windows).
+- El port del **programa** a Windows sigue sin validar. Solo se ha preparado
+  la capa de portabilidad, la documentación y los scripts de construcción en
+  Linux.
 - No se ha probado `renpy.exe`, el Python interno del SDK, SmartScreen,
   antivirus, OneDrive, rutas >260, Tkinter en Windows ni la GUI.
 - El ZIP portable y la carpeta `port windows` son material de construcción;
