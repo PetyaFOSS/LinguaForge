@@ -307,6 +307,20 @@ def _extract_rpyc_units(
     return units
 
 
+_DATA_SUFFIXES = (
+    ".txt",
+    ".json",
+    ".csv",
+    ".ini",
+    ".dat",
+    ".yaml",
+    ".yml",
+    ".cfg",
+    ".conf",
+    ".poem",
+)
+
+
 def _copy_game_python(source_game: Path, destination_game: Path) -> None:
     """Copia paquetes Python propios del juego a la copia de extracción."""
     packages = source_game / "python-packages"
@@ -402,7 +416,7 @@ def _extract_from_rpa(
             files = rpa_extractor.extract(
                 archive,
                 game_dir,
-                suffixes=(".rpy", ".rpyc", ".rpym", ".rpymc"),
+                suffixes=(".rpy", ".rpyc", ".rpym", ".rpymc", *_DATA_SUFFIXES),
                 warnings=warnings,
             )
             extracted_total += len(files)

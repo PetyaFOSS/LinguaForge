@@ -124,6 +124,8 @@ def test_backup_and_overwrite(tmp_path: Path) -> None:
     assert report.backup_path.is_dir()
     assert report.backup_path.name.startswith("spanish.bak-")
     assert (report.backup_path / "old.txt").is_file()
+    assert "game" not in report.backup_path.parts
+    assert (report.backup_path / ".linguaforge_backup").is_file()
 
     report2 = inject(game, units, workspace, {"overwrite": True})
     assert report2.backup_path is None
@@ -579,3 +581,24 @@ def test_inject_capture_dry_run_reports_without_writing(tmp_path: Path) -> None:
     capture = game / "game" / "zz_linguaforge_capture.rpy"
     assert capture in report.written_files
     assert not capture.exists()
+
+
+def test_legacy_backup_inside_game_tl_is_moved_outside(tmp_path: Path) -> None:
+    workspace = _workspace(tmp_path)
+    entries = _script_entries()
+    unit = TranslationUnit(
+        id=entries[0].unit_id,
+        source=entries[0].source,
+        target="Hola.",
+        kind="dialogue",
+        status=UnitStatus.MT,
+    )
+    game = _game(tmp_path)
+    legacy = game / "game" / "tl" / "spanish.bak-20260101-010203"
+    legacy.mkdir(parents=True)
+    (legacy / "old.txt").write_text("viejo", encoding="utf-8")
+    report = inject(game, [unit], workspace)
+    assert not legacy.exists()
+    moved = list((game / "linguaforge_backups").glob("legacy-spanish.bak-*"))
+    assert len(moved) == 1
+    assert (moved[0] / "old.txt").is_file()

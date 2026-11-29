@@ -17,6 +17,8 @@ def _tree(tmp_path: Path) -> Path:
     (game / "python-packages").mkdir()
     (game / "python-packages" / "singleton.py").write_text("x = 1\n")
     (game / "image.png").write_bytes(b"png")
+    (game / "poemwords.txt").write_text("palabra\n", encoding="utf-8")
+    (game / "settings.json").write_text("{}", encoding="utf-8")
     (game / "tl" / "spanish" / "script.rpy").write_text("translate spanish x:\n")
     return root
 
@@ -31,6 +33,8 @@ def test_scripts_mode_and_symlinks(tmp_path: Path, hash_tree) -> None:
     assert (copied / "archive.rpa").is_file()
     assert (copied / "tl" / "spanish" / "script.rpy").is_file()
     assert (copied / "python-packages" / "singleton.py").is_file()
+    assert (copied / "poemwords.txt").is_file()
+    assert (copied / "settings.json").is_file()
     assert not (copied / "image.png").exists()
     assert (copied / "archive.rpa").is_symlink()
     assert not (copied / "script.rpy").is_symlink()

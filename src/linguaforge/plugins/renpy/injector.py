@@ -244,6 +244,9 @@ _RPYC_MAGIC = b"RENPY RPC2"
 _FONT_SUFFIXES = {".ttf", ".otf", ".ttc"}
 _FALLBACK_FONT = "DejaVuSans.ttf"
 _FONT_FILE = "zz_linguaforge_fonts.rpy"
+_BACKUP_DIR = "linguaforge_backups"
+_BACKUP_MARKER = ".linguaforge_backup"
+_LEGACY_BACKUP_RE = re.compile(r"^.+\.bak-\d{8}-\d{6}(?:-\d+)?$")
 
 
 def _rpyc_payloads(data: bytes) -> list[bytes]:
@@ -637,6 +640,37 @@ def _build_outputs(
     return outputs
 
 
+def _backup_root(game_root: Path) -> Path:
+    return game_root / _BACKUP_DIR
+
+
+def _mark_backup(path: Path, language: str) -> None:
+    _write_text(
+        path / _BACKUP_MARKER,
+        "LinguaForge backup\n"
+        f"language={language}\n",
+    )
+
+
+def _relocate_legacy_backups(game_root: Path, language: str) -> list[Path]:
+    """Mueve respaldos antiguos fuera de game/tl para que Ren'Py no los lea."""
+    tl = game_root / "game" / "tl"
+    if not tl.is_dir():
+        return []
+    root = _backup_root(game_root)
+    moved: list[Path] = []
+    for path in sorted(tl.iterdir()):
+        if not path.is_dir() or not _LEGACY_BACKUP_RE.match(path.name):
+            continue
+        if not path.name.startswith(f"{language}.bak-"):
+            continue
+        root.mkdir(parents=True, exist_ok=True)
+        destination = _unique_backup(root / f"legacy-{path.name}")
+        path.rename(destination)
+        moved.append(destination)
+    return moved
+
+
 def _publish(
     game_root: Path,
     language: str,
@@ -650,6 +684,7 @@ def _publish(
     game_tl.mkdir(parents=True, exist_ok=True)
     target = game_tl / language
     temporary = game_tl / f".{language}.tmp-{os.getpid()}"
+    backup_root = _backup_root(game_root)
     trash: Path | None = None
     backup: Path | None = None
 
@@ -659,15 +694,17 @@ def _publish(
 
     try:
         if target.exists():
+            backup_root.mkdir(parents=True, exist_ok=True)
             if overwrite:
-                trash = game_tl / f".{language}.old-{os.getpid()}"
+                trash = backup_root / f".{language}.old-{os.getpid()}"
                 if trash.exists():
                     shutil.rmtree(trash)
                 target.rename(trash)
             else:
                 stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-                backup = _unique_backup(game_tl / f"{language}.bak-{stamp}")
+                backup = _unique_backup(backup_root / f"{language}.bak-{stamp}")
                 target.rename(backup)
+                _mark_backup(backup, language)
 
         temporary.rename(target)
     except Exception as exc:
@@ -705,6 +742,12 @@ def inject(
     root = Path(game_root)
     work = Path(workspace)
     language = str(options.get("language_name", "spanish"))
+    moved = _relocate_legacy_backups(root, language)
+    for path in moved:
+        print(
+            "aviso: respaldo antiguo movido fuera de game/tl: " + str(path),
+            file=sys.stderr,
+        )
     generated = work / "tl_generated" / language
     if not generated.is_dir():
         raise InjectionError("ejecuta extract primero")

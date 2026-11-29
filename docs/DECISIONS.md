@@ -68,6 +68,8 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 15.0 — Cierre del flujo en Linux](#fase-150--cierre-del-flujo-en-linux)
 - [Fase 16.0 — Port a Windows portable](#fase-160--port-a-windows-portable)
 - [Fase 16.1 — Cierre de lagunas del port](#fase-161--cierre-de-lagunas-del-port)
+- [Fase 16.2 — Respaldos fuera de game y regresión](#fase-162--respaldos-fuera-de-game-y-regresión)
+- [Fase 16.3 — DDLC y archivos de datos del init](#fase-163--ddlc-y-archivos-de-datos-del-init)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -5300,5 +5302,77 @@ comprobación de espacio del backend y el wrapper de `materialize` para
 - Backend `.py` para pairs/headless y modo congelado (`--backend`).
 - `install_models.py --dry-run` sin descarga.
 - `jugar_es.bat` con idioma y rutas relativas.
-- Suite Linux: **463 passed, 4 skipped**.
+- Suite Linux: **467 passed, 4 skipped**.
 - Shellcheck sin avisos.
+
+## Fase 16.2 — Respaldos fuera de game y regresión
+
+### Corrección
+
+- Los respaldos de `tl/<idioma>` se guardan ahora en
+  `<copia>/linguaforge_backups/<idioma>.bak-<fecha>`, nunca dentro de
+  `game/tl`.
+- Cada respaldo nuevo lleva `.linguaforge_backup` con el idioma.
+- Al inyectar se detectan respaldos antiguos `game/tl/<idioma>.bak-YYYYMMDD-HHMMSS`
+  y se mueven a `linguaforge_backups/legacy-...`; no se borran.
+- El `trash` temporal de `--overwrite` también queda fuera de `game/tl`.
+- La verificación GUI detecta `already exists` por respaldos en `game/tl` y
+  muestra «traducciones duplicadas por respaldos»; no se limita a un código
+  126. `exit_message 126` explica que no se pudo ejecutar un componente del
+  SDK (permiso/ruta).
+
+### Regresión
+
+Se comparó el estado `cca31e7` (`linux-estable`) con `HEAD`:
+
+- el cambio intencionado es la ubicación del respaldo (antes dentro de
+  `game/tl`, ahora fuera);
+- `sdk._command_prefix` cambió en 16.0 a la capa `platform`, pero en Linux
+  resuelve `renpy.sh` igual; los tests de SDK y la suite lo confirman;
+- `workspace.build_game_copy` conserva symlinks en Linux
+  (`can_use_symlinks()` es verdadero);
+- la GUI mantiene los códigos 7/8/9/10/130 y el flujo tolerante; los tests de
+  `test_scripts`/`test_lf_gui_core` pasan.
+No hay otro cambio de comportamiento en Linux por el port en estas rutas.
+
+### Tests
+
+- Respaldo fuera de `game/` con marcador.
+- Respaldo antiguo dentro de `game/tl` movido fuera.
+- Original intacto.
+- Mensaje de duplicados y código 126.
+- Suite **467 passed, 4 skipped**; shellcheck limpio.
+
+## Fase 16.3 — DDLC y archivos de datos del init
+
+### Diagnóstico
+
+`poemwords.txt` está dentro de `game/scripts.rpa`. Una copia ligera de solo
+scripts conserva el `.rpa` (visible para Ren'Py), pero la ruta de extracción
+`_extract_from_rpa` descomprimía únicamente `.rpy/.rpyc/.rpym/.rpymc`; al
+ejecutar el init del motor copiado, `poemwords.txt` no existía.
+
+### Corrección
+
+- `workspace.build_game_copy` copia datos pequeños sueltos con extensiones
+  `.txt`, `.json`, `.csv`, `.ini`, `.dat`, `.yaml`, `.yml`, `.cfg`, `.conf`,
+  `.poem`, además de scripts y `.rpa`.
+- `_extract_from_rpa` extrae esas mismas extensiones de datos.
+- `sdk._failure_message` reconoce `Couldn't find file`/`No such file` y
+  explica «archivo de datos ausente»; `cli._fallbackable` incluye esos casos,
+  por lo que la cadena pasa a la siguiente estrategia en vez de terminar en
+  código 1.
+- El original no se toca; las pruebas usan copias.
+
+### Verificación
+
+- Copia ligera de DDLC y `extract --game-engine` con el motor propio:
+  **142 unidades**, sin `poemwords.txt` ausente.
+- Tests: archivo de datos suelto copiado, fallback por IOError de archivo
+  ausente, original intacto.
+- Suite **467 passed, 4 skipped**; shellcheck limpio.
+
+### No probado
+
+- Una extracción completa de DDLC desde el original de prueba dentro de la
+  GUI; se validó la ruta de extracción en copia ligera.

@@ -798,3 +798,36 @@ def test_inject_project_without_config_has_friendly_error(
     assert "no es un proyecto de LinguaForge" in captured.err
     assert "falta" in captured.err
     assert "No such file or directory" not in captured.err
+
+
+def test_extract_falls_back_on_missing_data_file(
+    tmp_path: Path, sample_game: Path, monkeypatch, capsys
+) -> None:
+    project = Project.create(tmp_path / "proj_data_fallback", sample_game)
+    calls: list[object] = []
+
+    def fake_extract(project_obj, sdk=None):
+        calls.append(sdk)
+        if len(calls) == 1:
+            raise LinguaForgeError(
+                "IOError: Couldn't find file 'poemwords.txt'"
+            )
+        return types.SimpleNamespace(units=[], warnings=[])
+
+    def fake_materialize(game_root, destination):
+        path = Path(destination)
+        path.mkdir(parents=True, exist_ok=True)
+        (path / "renpy.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        return path
+
+    monkeypatch.setattr("linguaforge.cli.pipeline.extract", fake_extract)
+    monkeypatch.setattr(
+        "linguaforge.plugins.renpy.sdk.materialize_game_engine_sdk",
+        fake_materialize,
+    )
+    code = main(["extract", "--project", str(project.path)])
+    captured = capsys.readouterr()
+    project.close()
+    assert code == 0
+    assert "Reintentando con el motor del juego" in captured.err
+    assert len(calls) == 2

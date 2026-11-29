@@ -19,6 +19,19 @@ _SCRIPT_SUFFIXES = {
     ".pyo",
 }
 
+_DATA_SUFFIXES = {
+    ".txt",
+    ".json",
+    ".csv",
+    ".ini",
+    ".dat",
+    ".yaml",
+    ".yml",
+    ".cfg",
+    ".conf",
+    ".poem",
+}
+
 
 def _source_game_dir(game_root: Path) -> Path:
     if (game_root / "game").is_dir():
@@ -76,7 +89,11 @@ def build_game_copy(
             include = True
         else:
             in_tl = "tl" in relative.parts[:-1]
-            include = in_tl or source.suffix.lower() in _SCRIPT_SUFFIXES
+            include = (
+                in_tl
+                or source.suffix.lower() in _SCRIPT_SUFFIXES
+                or source.suffix.lower() in _DATA_SUFFIXES
+            )
 
         if include:
             _copy_regular_file(source, destination, link_threshold)

@@ -147,6 +147,7 @@ exit_message() {
     8) printf '%s\n' "Reinicio bloqueado: hay trabajo sin respaldar" ;;
     9) printf '%s\n' "Juego no compatible" ;;
     10) printf '%s\n' "Espacio insuficiente" ;;
+    126) printf '%s\n' "No se pudo ejecutar un componente del SDK (permiso o ruta)" ;;
     *) printf 'Error desconocido (%s)\n' "$1" ;;
   esac
 }
@@ -1052,6 +1053,14 @@ run_translate() {
   return "$rc"
 }
 
+verification_duplicate_backups() {
+  if compgen -G "$COPY/game/tl/*.bak-*" >/dev/null 2>&1; then
+    return 0
+  fi
+  grep -aiE 'A translation for .* already exists|already exists at .*game/tl/.*\.bak-' "$LOG_FILE" 2>/dev/null \
+    | head -n 1 >/dev/null
+}
+
 verification_parse_error() {
   local lang="${RENPY_LANG:-spanish}"
   grep -aiE 'ParseError|SyntaxError|invalid syntax|unexpected token|parse error|expected .* at' "$LOG_FILE" 2>/dev/null \
@@ -1287,6 +1296,8 @@ main() {
   if ((verify_rc != 0)); then
     if verification_parse_error; then
       handle_error "$verify_rc"
+    elif verification_duplicate_backups; then
+      final_warning="La verificación encontró traducciones duplicadas por respaldos dentro de game/tl. La copia se conserva; ejecuta inject --overwrite para retirarlos."
     elif verification_nonconclusive; then
       if [[ -n "$(sdk_module_hint)" ]]; then
         final_warning="No se pudo verificar la copia con el SDK: el juego usa módulos propios. La traducción se instaló; pruébala jugando."

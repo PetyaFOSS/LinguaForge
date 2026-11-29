@@ -1705,6 +1705,29 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
   referencian.
 - `jugar_es.bat` con `RENPY_LANGUAGE=spanish` y `%~dp0`.
 - `AUDITORIA.md` con tabla de cierre; pendiente lo que requiere Windows.
-- Suite **463 passed, 4 skipped**; shellcheck limpio.
+- Suite **467 passed, 4 skipped**; shellcheck limpio.
 - No verificado: ejecución real en Windows, SmartScreen, Tkinter, SDK
   Windows, `renpy.exe`, rutas >260.
+
+---
+
+## Fase 16.2 — Respaldos fuera de game y regresión ✅
+
+- Respaldos en `<copia>/linguaforge_backups`; marcador propio; antiguos
+  `game/tl/*.bak-*` movidos fuera, no borrados.
+- Verificación de duplicados con mensaje claro; 126 documentado como fallo de
+  ejecución del componente SDK.
+- Regresión Linux: único cambio intencionado es la ubicación del respaldo;
+  SDK/workspace/GUI mantienen comportamiento. Suite **467 passed, 4 skipped**.
+
+---
+
+## Fase 16.3 — DDLC y archivos de datos del init ✅
+
+- `poemwords.txt` está en `scripts.rpa`; la extracción de `.rpa` ahora incluye
+  datos pequeños.
+- `build_game_copy` copia `.txt/.json/.csv/.ini/.dat/...` sueltos.
+- IOError de archivo ausente clasificado y con fallback de estrategia/mensaje
+  «archivo de datos ausente».
+- DDLC con motor propio: 142 unidades, sin error de `poemwords.txt`.
+- Suite **467 passed, 4 skipped**; shellcheck limpio.

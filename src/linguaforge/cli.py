@@ -294,6 +294,10 @@ def _fallbackable(message: str) -> bool:
             "keyword argument",
             "SyntaxError",
             "parse",
+            "Couldn't find file",
+            "No such file or directory",
+            "FileNotFoundError",
+            "IOError",
         )
     )
 

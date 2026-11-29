@@ -137,6 +137,21 @@ _PARSE_ERROR_RE = re.compile(
 )
 
 
+def _missing_data_hint(output: str) -> str:
+    for pattern in (
+        r"Couldn't find file ['\"]([^'\"]+)",
+        r"No such file or directory:?\s*['\"]?([^'\"\n]+)",
+        r"FileNotFoundError:.*?['\"]([^'\"]+)",
+    ):
+        match = re.search(pattern, output, re.IGNORECASE)
+        if match is not None:
+            return (
+                "El init del juego necesita un archivo de datos ausente "
+                f"({match.group(1)})."
+            )
+    return ""
+
+
 def _version_suggestion(
     detail: str,
     basedir: Path | str | None,
@@ -184,6 +199,9 @@ def _failure_message(
     hint = _module_hint(detail)
     if hint:
         message = f"{message} {hint}"
+    data_hint = _missing_data_hint(detail)
+    if data_hint:
+        message = f"{message} {data_hint}"
     if diagnose:
         suggestion = _version_suggestion(detail, basedir, sdk)
         if suggestion:

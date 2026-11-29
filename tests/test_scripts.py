@@ -61,6 +61,16 @@ def fake_sdk(root: Path, lint_mode: str = "ok") -> Path:
             "  echo 'ParseError: zz_linguaforge_strings.rpy:1: invalid syntax' >&2\n"
             "  exit 1\n"
         )
+    elif lint_mode == "duplicate":
+        lint_body = (
+            "  echo \"A translation for 'x' already exists at game/tl/spanish.bak-20260101-010203/common.rpy:7\" >&2\n"
+            "  exit 126\n"
+        )
+    elif lint_mode == "126":
+        lint_body = (
+            "  echo 'No se pudo ejecutar renpy.sh' >&2\n"
+            "  exit 126\n"
+        )
     launcher.write_text(
         "#!/bin/sh\n"
         'if [ "$2" = "translate" ]; then\n'
@@ -921,3 +931,32 @@ def test_final_lint_parse_failure_is_still_an_error(
     copy = Path(env["LF_COPY"])
     assert copy.is_dir()
     assert not (copy / "jugar_es.sh").exists()
+
+
+def test_lint_duplicate_backup_has_clear_warning(tmp_path: Path) -> None:
+    _cli, env, _calls, _tee = fake_cli_flow(tmp_path, lint_mode="duplicate")
+    completed = subprocess.run(
+        [str(GUI), "--headless"],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "traducciones duplicadas por respaldos" in completed.stdout
+    assert (Path(env["LF_COPY"]) / "jugar_es.sh").is_file()
+
+
+def test_lint_126_has_clear_message(tmp_path: Path) -> None:
+    _cli, env, _calls, _tee = fake_cli_flow(tmp_path, lint_mode="126")
+    completed = subprocess.run(
+        [str(GUI), "--headless"],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode != 0
+    assert "No se pudo ejecutar un componente del SDK" in completed.stderr
