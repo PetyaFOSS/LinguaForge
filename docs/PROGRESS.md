@@ -1551,3 +1551,18 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
   funciona, pero no hay cadenas de pantalla que inyectar.
 - Se detiene tras A; no se toca `src/`, no hay informe nuevo en `doctor-game`.
 - `pytest -q -ra`: **408 passed, 3 skipped**; shellcheck limpio.
+
+---
+
+## Fase 13.5 — Diagnóstico de pantallas SL2 por AST 🛑
+
+- A.1: el motor sí traduce literales de pantalla sin `_()`: `Text.set_text` →
+  `substitutions.substitute` → `translate_string`. Verificado en 6.99, 7.5 y
+  8.5 con fixture sintético.
+- A.2: `SLScreen`/`SLDisplayable`/`SLIf`/`SLFor` existen en 6.99–8.5, pero el
+  árbol SL2 ya no está en `renpy.ast.Screen` al extraer: `children` vacío y
+  luego `None`; `const_ast`/`not_const_ast` también vacíos.
+- Nodos `Screen`: DDLC 43, Norika 139, Bloom 79, Stormside 224, DEEP 240;
+  literales de pantalla recuperados: 0.
+- Se detiene tras A; no se toca `src/` ni se añade cobertura a `doctor-game`.
+- `pytest -q -ra`: **408 passed, 3 skipped**; shellcheck limpio.

@@ -58,6 +58,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 13.2 — Extracción tolerante en la ventana, DDLC completo y glifos](#fase-132--extracción-tolerante-en-la-ventana-ddlc-completo-y-glifos)
 - [Fase 13.3 — Compatibilidad de motores antiguos y respaldo de fuentes](#fase-133--compatibilidad-de-motores-antiguos-y-respaldo-de-fuentes)
 - [Fase 13.4 — Diagnóstico de cadenas de pantalla en juegos solo .rpyc](#fase-134--diagnóstico-de-cadenas-de-pantalla-en-juegos-solo-rpyc)
+- [Fase 13.5 — Diagnóstico de pantallas SL2 por AST](#fase-135--diagnóstico-de-pantallas-sl2-por-ast)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -4568,3 +4569,91 @@ cobertura de `doctor-game` y no se implementa la extracción de pantallas.
 
 - Extracción de pantallas por otra vía (no se implementó).
 - Ejecución visual de las pantallas traducidas.
+
+## Fase 13.5 — Diagnóstico de pantallas SL2 por AST
+
+### A. Diagnóstico
+
+#### A.1 El motor sí traduce los literales de pantalla
+
+Se creó un fixture en `/tmp` con una pantalla que contiene `text "X"` y
+`textbutton "Y"` sin `_()`, más un bloque `translate spanish strings` con esos
+`old`/`new`. Se comprobó la cadena que recibe el displayable `Text`:
+
+| Motor | `Text` creado tras fijar español | `substitute()` | `translate_string()` |
+| --- | --- | --- | --- |
+| 8.5.3 | sí, texto distinto | sí | sí |
+| 6.99.12.4 | sí, texto distinto | sí | sí |
+| 7.5.3 | sí, texto distinto | sí | sí |
+
+`Text.set_text()` llama a `renpy.substitutions.substitute()`, y
+`substitute()` llama a `translate_string()` antes de interpolar. Por tanto, un
+literal de pantalla se traduce si existe `translate strings` con ese `old`; no
+hace falta `_()`. La diferencia entre versiones es solo de implementación; el
+resultado es el mismo.
+
+#### A.2 Recorrido del AST de pantallas
+
+Se intentó recorrer `renpy.ast.Screen` → `screen.screen` (`SLScreen`) en copias
+ligeras de DDLC, Norika, Bloom, Stormside y DEEP_VAULT, con un `init python`
+temporal. API observada:
+
+- `SLScreen`/`SLDisplayable`/`SLIf.entries`/`SLFor.children`/`SLUse.block`
+  existen con la misma forma en 6.99, 7.5, 8.3 y 8.5;
+- `SLDisplayable.positional` y `.keyword` contienen expresiones `PyExpr`;
+- `SLIf.entries` contiene pares `(condición, bloque)` y `SLFor`/`SLBlock`
+  contienen `children`.
+
+El problema no es la API, sino el estado del AST en tiempo de extracción:
+
+- al cargar el juego, los nodos `Screen` existen, pero `screen.children` es una
+  lista vacía;
+- tras preparar/mostrar una pantalla, `screen.children` pasa a `None`;
+- `const_ast` y `not_const_ast` también están vacíos o no contienen los hijos.
+
+Recuento de nodos `Screen` encontrados y cadenas de pantalla recuperadas:
+
+| Juego | Nodos `Screen` | Literales recuperados | No literales |
+| --- | ---: | ---: | ---: |
+| DDLC | 43 | 0 | 0 |
+| Norika’s Case | 139 | 0 | 0 |
+| BloomAgain | 79 | 0 | 0 |
+| Stormside | 224 | 0 | 0 |
+| DEEP_VAULT | 240 | 0 | 0 |
+
+El motor descarta el árbol SL2 de pantallas después de compilarlo; no queda
+disponible en `renpy.ast.Screen` para un recorrido tardío. Los `.rpyc` no
+tienen fuente `.rpy` alternativa que escanear.
+
+#### A.3 Conclusión
+
+A.1 confirma que la hipótesis de traducción es correcta, pero A.2 demuestra
+que no hay una vía fiable para **extraer** los literales de pantallas con el
+AST cargado: el árbol ya no está. No se puede implementar el recorrido
+prometido en B sin recompilar/desensamblar el `.rpyc` o usar una fuente
+alternativa, y eso queda fuera de esta fase.
+
+**Se detiene la fase tras A.** No se toca `src/`, no se añaden tests nuevos y
+no se implementa el informe de cobertura de `doctor-game`.
+
+### Tabla de soporte
+
+| Juego | Estrategia | Soporte |
+| --- | --- | --- |
+| BloomAgain | SDK recomendado | soportado |
+| DEEP_VAULT | SDK recomendado | soportado |
+| Stormside | motor del juego (`--game-engine` / cadena) | soportado; 40 780 unidades |
+| Norika's Case | SDK + AST `.rpyc` | diálogo + menús; **pantallas pendientes** |
+| DDLC | SDK + copia con `python-packages` + `Translate` | diálogo + menús; **pantallas pendientes** |
+| Summertime Saga | `--tolerant-imports` | parcial; runtime no validado |
+
+### Tests
+
+- No se modificó código ni pruebas en esta fase.
+- `pytest -q -ra`: **408 passed, 3 skipped**.
+- `shellcheck -x scripts/*.sh scripts/lib/*.sh`: sin avisos.
+
+### No probado
+
+- Extracción de pantallas por una vía alternativa (desensamblado/recompilación).
+- Render visual de las pantallas con los literales traducidos.
