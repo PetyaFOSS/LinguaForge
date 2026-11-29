@@ -80,25 +80,45 @@ class _Literal:
     content: str
 
 
-def _serialize_target(target: str, unit_id: str) -> str:
-    if "\x00" in target:
-        raise InjectionError(
-            f"target no serializable para la unidad {unit_id}"
-        )
+def quote_renpy_literal(value: str, unit_id: str | None = None) -> str:
+    """Devuelve un literal Ren'Py de una sola línea que evalúa a `value`.
+
+    Ren'Py interpreta los `old`/`new` con ``compile(..., "eval")``, así que se
+    usan escapes de Python. Los caracteres de control se escapan para que el
+    archivo siempre tenga una sola línea física.
+    """
+    label = f" de la unidad {unit_id}" if unit_id else ""
+    if "\x00" in value:
+        raise InjectionError(f"texto no serializable{label}: contiene NUL")
     try:
-        target.encode("utf-8")
+        value.encode("utf-8")
     except UnicodeEncodeError as exc:
         raise InjectionError(
-            f"target no serializable para la unidad {unit_id}"
+            f"texto no serializable{label}: no es UTF-8 válido"
         ) from exc
 
-    escaped = (
-        target.replace("\\", "\\\\")
-        .replace('"', '\\"')
-        .replace("\r", "\\r")
-        .replace("\n", "\\n")
-    )
-    return f'"{escaped}"'
+    parts: list[str] = []
+    for char in value:
+        code = ord(char)
+        if char == "\\":
+            parts.append("\\\\")
+        elif char == '"':
+            parts.append('\\"')
+        elif char == "\n":
+            parts.append("\\n")
+        elif char == "\r":
+            parts.append("\\r")
+        elif char == "\t":
+            parts.append("\\t")
+        elif code < 0x20 or code == 0x7F:
+            parts.append(f"\\x{code:02x}")
+        else:
+            parts.append(char)
+    return '"' + "".join(parts) + '"'
+
+
+def _serialize_target(target: str, unit_id: str) -> str:
+    return quote_renpy_literal(target, unit_id)
 
 
 def _parse_literal(text: str, start: int) -> _Literal | None:

@@ -62,6 +62,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 13.6 — Diagnóstico de captura de pantallas SL2](#fase-136--diagnóstico-de-captura-de-pantallas-sl2)
 - [Fase 14.0 — Modo de captura de textos sin traducir](#fase-140--modo-de-captura-de-textos-sin-traducir)
 - [Fase 14.1 — Verificación final no bloqueante](#fase-141--verificación-final-no-bloqueante)
+- [Fase 14.2 — Escape correcto y validación estática de cadenas](#fase-142--escape-correcto-y-validación-estática-de-cadenas)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -4887,3 +4888,106 @@ técnico podía quedar como traceback sin la explicación esperada.
 - Reproducir el flujo real de Summertime con todos sus assets; el caso se
   cubrió con SDK falso y con el diagnóstico del código.
 - Abrir la ventana Tk con `xvfb` para ver el estado «Terminado con avisos».
+
+## Fase 14.2 — Escape correcto y validación estática de cadenas
+
+### A. Diagnóstico
+
+#### A.1 Summertime
+
+El `zz_linguaforge_strings.rpy` de la copia tenía **678** `old` y **678**
+`new`. Una única línea `old` (la 979) no era un literal válido: el texto de
+origen contenía un salto de línea real y `_quote_old` lo escribía entre
+comillas sin escaparlo. La línea 980 era la continuación física del literal;
+la 981 contenía el `new`, que quedaba como `new` sin `old` para el parser.
+
+Por tipo de carácter en las unidades de Summertime:
+
+| Campo | `\n` | `\t` | `\r` | `\\` | `"` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| source | 27 | 0 | 0 | 8 | 117 |
+| target | 27 | 0 | 0 | 8 | 107 |
+
+De los 27 `source` con salto, **1 era `string`** y 26 diálogo; el `string` era
+el que llegaba a `zz_linguaforge_strings.rpy`. No había tabuladores ni
+retornos de carro en las unidades.
+
+#### A.2 DDLC y Norika
+
+- DDLC: 11 163 unidades; 1 diálogo con `\n` (no entraba en el archivo de
+  strings), 8 con `\\`; el `zz_linguaforge_strings.rpy` de 342 `old`/`new`
+  era válido.
+- Norika: 13 991 unidades; 8 con `\\`; sin `\n`, `\t` ni `\r`; sin errores de
+  literal.
+- Bloom: 7 025 unidades; sin controles, pero 94 `\\` y 83 `"` en source.
+- DEEP_VAULT: 27 745 unidades; 22 `\\` y 1 `"`; sin controles.
+- Stormside: 40 780 unidades; 512 `\\` y 304 `"`; sin controles.
+
+Los `old` con `"` o `\\` no producían el fallo de Summertime, pero
+`_quote_old` tampoco los escapaba; quedaban a merced de la sintaxis.
+
+#### A.3 Por qué no lo detectó la validación
+
+`_quote_old` solo envolvía el valor entre comillas. `_quote_target` escapaba
+`\\`, `"`, `\r` y `\n`, pero no `\t` ni otros controles. La única validación
+existente, `_validate_dialogue_outputs`, solo comprobaba que no quedaran
+bloques `strings:`/`old` en los archivos de diálogo. El lint del SDK no llegó
+a leer el archivo: se detuvo antes en `No module named 'saga'`.
+
+### B. Corrección
+
+1. `quote_renpy_literal()` es el escritor único:
+   - escapa `\\`, `"`, `\n`, `\r`, `\t` y cualquier control C0/`0x7f` como
+     `\xNN`;
+   - rechaza NUL y texto no UTF-8 con el error interno existente;
+   - para textos sin caracteres especiales produce exactamente el mismo
+     literal que antes.
+2. `_quote_old`, `_quote_target` y `_serialize_target` usan ese escritor.
+3. `_validate_generated_literals()` se ejecuta siempre en `_build_outputs`,
+   antes de publicar:
+   - cada línea `old`/`new` debe ser un literal de una línea;
+   - `old`/`new` deben ir en pareja;
+   - no puede haber `old` duplicado (archivo y línea en el error);
+   - `ast.literal_eval` debe devolver exactamente el `source`/`target` de la
+     unidad.
+   Un fallo lanza `InjectionError` (código 6 existente) sin mostrar texto y
+   sin escribir en la copia.
+4. Copias ya generadas se reparan sin recopiar el juego:
+   ```bash
+   linguaforge inject \
+     --project /home/catp/proyectos/linguaforge_summertimesaga-21_0_0-wip_8194-pc \
+     --game-path "/home/catp/Escritorio/juegos prueva/summertimesaga-21_0_0-wip_8194-pc_linguaforge_es" \
+     --yes --overwrite
+   ```
+   Regenera solo la publicación `tl/<idioma>` (y los archivos propios de
+   LinguaForge); no copia el juego ni toca el original.
+5. La validación estática es independiente del SDK y se ejecuta aunque el lint
+   final sea no concluyente.
+
+### Verificación
+
+- DDLC completo: inyección en copia ligera con motor propio, lint **0**.
+- Norika completo: 13 991 unidades, inyección en copia ligera con motor
+  propio, lint **0**.
+- Summertime: `_build_outputs` del proyecto completo genera 678 `old`/678
+  `new`, **0** literales inválidos.
+- No se modificó el comportamiento de Bloom, DEEP_VAULT, Stormside, Norika ni
+  DDLC para textos sin controles.
+
+### Tests
+
+- Ida y vuelta de `\n`, `\t`, `\r`, `\\`, `"`, unicode, `%`, llaves y
+  corchetes.
+- Salida byte a byte idéntica para textos sin controles.
+- Validación estática de línea rota, duplicado, pareja incompleta e ida y
+  vuelta distinta.
+- Inyección de cadenas con controles y reparación de una copia con un archivo
+  generado roto.
+- `pytest -q -ra`: **433 passed, 3 skipped**.
+- `shellcheck -x scripts/*.sh scripts/lib/*.sh`: sin avisos.
+
+### No probado
+
+- Reparar la copia real de Summertime (solo se validó la generación completa y
+  una copia sintética).
+- Arrancar Summertime con todos sus assets.

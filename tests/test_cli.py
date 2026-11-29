@@ -622,3 +622,34 @@ def test_inject_capture_flag_writes_only_in_copy(
     assert "translate_string" in capture.read_text(encoding="utf-8")
     assert not (sample_game / "game" / "zz_linguaforge_capture.rpy").exists()
     assert hash_tree(sample_game) == before
+
+
+def test_inject_repairs_generated_files_without_recopying(
+    tmp_path: Path, sample_game: Path, hash_tree
+) -> None:
+    project = _injectable_project(tmp_path, sample_game)
+    copy = tmp_path / "copia_reparar"
+    shutil.copytree(sample_game, copy)
+    tl = copy / "game" / "tl" / "spanish"
+    tl.mkdir(parents=True)
+    broken = tl / "zz_linguaforge_strings.rpy"
+    broken.write_text('translate spanish strings:\n\n    old "sin cerrar\n', encoding="utf-8")
+    keep = copy / "game" / "keep.txt"
+    keep.write_text("no tocar", encoding="utf-8")
+    before_original = hash_tree(sample_game)
+    code = main(
+        [
+            "inject",
+            "--project",
+            str(project),
+            "--game-path",
+            str(copy),
+            "--overwrite",
+        ]
+    )
+    assert code == 0
+    repaired = broken.read_text(encoding="utf-8")
+    assert "sin cerrar" not in repaired
+    assert "translate spanish strings:" in repaired
+    assert keep.read_text(encoding="utf-8") == "no tocar"
+    assert hash_tree(sample_game) == before_original

@@ -1615,3 +1615,19 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - `pytest -q -ra`: **418 passed, 3 skipped**; shellcheck limpio.
 - No probado: Summertime real con todos los assets; estado visual Tk con
   `xvfb`.
+
+---
+
+## Fase 14.2 — Escape correcto y validación estática de cadenas ✅
+
+- Causa: `_quote_old` no escapaba saltos de línea; Summertime tenía 1 unidad
+  `string` con `\n`, que rompía la línea 979 de `zz_linguaforge_strings.rpy`.
+- Escritor único `quote_renpy_literal`: escapa `\`, `"`, `\n`, `\r`, `\t` y
+  controles C0; salida idéntica para texto sin controles.
+- Validación estática siempre: literal de una línea, parejas, `old` sin
+  duplicados e ida y vuelta contra la unidad. Error código 6 sin texto.
+- Reparación con `inject --game-path <copia> --yes --overwrite` sin recopiar.
+- DDLC completo y Norika completo: lint 0; Summertime: 678/678 literales
+  válidos.
+- `pytest -q -ra`: **433 passed, 3 skipped**; shellcheck limpio.
+- No probado: reparar la copia real de Summertime y arrancarla con assets.

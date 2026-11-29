@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -25,6 +26,7 @@ from linguaforge.plugins.renpy.tl_parser import (
     _line_content,
     _line_starts,
     parse,
+    quote_renpy_literal,
     serialize,
 )
 
@@ -119,27 +121,78 @@ def _validate_dialogue_outputs(outputs: dict[Path, str | bytes]) -> None:
             )
 
 
+def _validate_generated_literals(
+    outputs: Mapping[Path, str | bytes],
+    expected: Mapping[str, str],
+) -> None:
+    """Valida old/new como literales de una línea y su ida y vuelta."""
+    seen_old: dict[str, tuple[str, int]] = {}
+    for relative, content in outputs.items():
+        if relative.suffix.lower() != ".rpy":
+            continue
+        text = (
+            content
+            if isinstance(content, str)
+            else content.decode("utf-8", "replace")
+        )
+        pending: tuple[str, str, int] | None = None
+        for lineno, line in enumerate(text.splitlines(), 1):
+            match = re.match(r"^\s*(old|new)\s+(.*)$", line)
+            if match is None:
+                continue
+            kind, literal = match.group(1), match.group(2).strip()
+            try:
+                value = ast.literal_eval(literal)
+            except (SyntaxError, ValueError) as exc:
+                raise InjectionError(
+                    "validación interna: "
+                    f"{relative}:{lineno} {kind} no es un literal de una línea"
+                ) from exc
+            if not isinstance(value, str):
+                raise InjectionError(
+                    "validación interna: "
+                    f"{relative}:{lineno} {kind} no es una cadena"
+                )
+            if kind == "old":
+                if pending is not None:
+                    raise InjectionError(
+                        "validación interna: "
+                        f"{relative}:{lineno} old sin new anterior"
+                    )
+                if value in seen_old:
+                    other_file, other_line = seen_old[value]
+                    raise InjectionError(
+                        "validación interna: old duplicado en "
+                        f"{relative}:{lineno} (ya en {other_file}:{other_line})"
+                    )
+                seen_old[value] = (str(relative), lineno)
+                pending = (value, relative.as_posix(), lineno)
+            else:
+                if pending is None:
+                    raise InjectionError(
+                        "validación interna: "
+                        f"{relative}:{lineno} new sin old"
+                    )
+                old_value, old_file, old_line = pending
+                if old_value in expected and value != expected[old_value]:
+                    raise InjectionError(
+                        "validación interna: ida y vuelta distinta en "
+                        f"{relative}:{lineno} (old en {old_file}:{old_line})"
+                    )
+                pending = None
+        if pending is not None:
+            raise InjectionError(
+                "validación interna: "
+                f"{relative}:{pending[2]} old sin new"
+            )
+
+
 def _quote_old(source: str) -> str:
-    """El `source` ya es el contenido crudo del `old` generado por el SDK."""
-    return f'"{source}"'
+    return quote_renpy_literal(source)
 
 
 def _quote_target(target: str, unit_id: str) -> str:
-    if "\x00" in target:
-        raise InjectionError(f"target no serializable para la unidad {unit_id}")
-    try:
-        target.encode("utf-8")
-    except UnicodeEncodeError as exc:
-        raise InjectionError(
-            f"target no serializable para la unidad {unit_id}"
-        ) from exc
-    escaped = (
-        target.replace("\\", "\\\\")
-        .replace('"', '\\"')
-        .replace("\r", "\\r")
-        .replace("\n", "\\n")
-    )
-    return f'"{escaped}"'
+    return quote_renpy_literal(target, unit_id)
 
 
 def _archive_has_language(game_root: Path, language: str) -> bool:
@@ -573,6 +626,13 @@ def _build_outputs(
             f"define config.default_language = {json.dumps(target_language)}\n"
         )
     _validate_dialogue_outputs(outputs)
+    _validate_generated_literals(
+        outputs,
+        {
+            old: target
+            for old, (target, _confidence, _unit_id) in string_targets.items()
+        },
+    )
     return outputs
 
 
