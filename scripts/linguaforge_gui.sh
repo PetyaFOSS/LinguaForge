@@ -1021,10 +1021,15 @@ run_translate() {
   if ! progress_update 40 "Etapa 3 de 5: traduciendo"; then
     handle_cancel
   fi
+  local translate_cmd=(translate --project "$PROJECT" --chain "$CHAIN" --offline)
+  case "$ENGINE" in
+    opus_big) translate_cmd+=(--opus-variant big) ;;
+    opus_base) translate_cmd+=(--opus-variant base) ;;
+  esac
   if ((USE_SETSID)); then
-    setsid "$CLI" translate --project "$PROJECT" --chain "$CHAIN" --offline >>"$LOG_FILE" 2>&1 &
+    setsid "$CLI" "${translate_cmd[@]}" >>"$LOG_FILE" 2>&1 &
   else
-    "$CLI" translate --project "$PROJECT" --chain "$CHAIN" --offline >>"$LOG_FILE" 2>&1 &
+    "$CLI" "${translate_cmd[@]}" >>"$LOG_FILE" 2>&1 &
   fi
   CURRENT_PID=$!
   while kill -0 "$CURRENT_PID" 2>/dev/null; do

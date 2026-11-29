@@ -167,6 +167,7 @@ def test_real_sdk_compiled_rpyc_extraction(
         'label start:\n'
         '    "Hello from the AST."\n'
         '    $ renpy.notify(_("Notify probe text"))\n'
+        '    $ ui.textbutton("Plain UI probe", clicked=None)\n'
         '    $ probe = renpy.file("words.txt").read()\n'
         '    menu:\n'
         '        "Synthetic Menu Choice":\n'
@@ -222,6 +223,7 @@ def test_real_sdk_compiled_rpyc_extraction(
     sources = {unit.source for unit in result.units}
     assert "Screen probe text" in sources
     assert "Notify probe text" in sources
+    assert "Plain UI probe" in sources
     assert "happiness" in sources
     assert "sadness" in sources
     assert "Probe Game" in sources
@@ -385,3 +387,22 @@ def test_source_translation_overlay_replaces_base_language(tmp_path: Path) -> No
     assert extra[0].id == _unit_id_strings("Только меню")
     assert all(unit.target is None for unit in result)
     assert any("se omiten" in warning for warning in warnings)
+
+
+def test_populate_dialogue_context_window() -> None:
+    from linguaforge.core.models import TranslationUnit
+    from linguaforge.plugins.renpy.extractor import _populate_dialogue_context
+
+    units = [
+        TranslationUnit(id="a", source="A", kind="dialogue", origin="file"),
+        TranslationUnit(id="s", source="UI", kind="string", origin="file"),
+        TranslationUnit(id="b", source="B", kind="dialogue", origin="file"),
+        TranslationUnit(id="c", source="C", kind="dialogue", origin="file"),
+    ]
+    _populate_dialogue_context(units)
+    assert units[0].context_prev is None
+    assert units[0].context_next == "B"
+    assert units[2].context_prev == "A"
+    assert units[2].context_next == "C"
+    assert units[3].context_prev == "A\nB"
+    assert units[3].context_next is None

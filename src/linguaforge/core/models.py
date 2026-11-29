@@ -32,7 +32,8 @@ class TranslationUnit:
     provider: str | None = None
     kind: str = "dialogue"  # "dialogue" | "string"
     speaker: str | None = None
-    context_prev: str | None = None  # línea anterior, útil para LLM
+    context_prev: str | None = None  # líneas anteriores, útiles para LLM
+    context_next: str | None = None  # línea siguiente, útil para LLM
     origin: str | None = None  # "game/script.rpy:12"
     notes: str | None = None
     confidence: float = 0.0  # 0.0–1.0

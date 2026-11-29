@@ -84,6 +84,12 @@ init 999 python:
         r"(?:renpy\s*\.\s*(?:file|open_file)|open)"
         r"\s*\(\s*([\"'])([^\"']+)\1"
     )
+    _lf_ui_re = re.compile(
+        r"(?:(?:ui|renpy)\s*\.\s*"
+        r"(?:text|textbutton|label|button|notify|say|input)|Text)"
+        r"\s*\(\s*([\"'])((?:\\.|(?!\1).)*)\1",
+        re.S,
+    )
 
     def _lf_literals(_lf_text):
         _lf_found = []
@@ -125,6 +131,34 @@ init 999 python:
             except Exception:
                 continue
             if not isinstance(_lf_value, _lf_string_types) or not _lf_value:
+                continue
+            _lf_flat = re.sub(
+                r"\[[^\[\]]*\]|\{[^{}]*\}", "", _lf_value
+            )
+            if len(re.findall(r"[^\W\d_]", _lf_flat, re.UNICODE)) < 2:
+                continue
+            if _lf_value.startswith(("#", "gui.", "style.")):
+                continue
+            if _lf_value.lower().endswith(_lf_asset_suffixes):
+                continue
+            if _lf_value not in _lf_found:
+                _lf_found.append(_lf_value)
+        return _lf_found
+
+    def _lf_ui_literals(_lf_text):
+        _lf_found = []
+        if not _lf_text:
+            return _lf_found
+        for _lf_match in _lf_ui_re.finditer(_lf_text):
+            _lf_quote = _lf_match.group(1)
+            _lf_raw = _lf_quote + _lf_match.group(2) + _lf_quote
+            try:
+                _lf_value = ast.literal_eval(_lf_raw)
+            except Exception:
+                continue
+            if not isinstance(_lf_value, _lf_string_types) or not _lf_value:
+                continue
+            if len(_lf_value) > 300:
                 continue
             _lf_flat = re.sub(
                 r"\[[^\[\]]*\]|\{[^{}]*\}", "", _lf_value
@@ -210,6 +244,13 @@ init 999 python:
                     "origin": _lf_origin.replace("\\", "/"),
                     "line": _lf_line,
                     "from": "code",
+                })
+            for _lf_text in _lf_ui_literals(_lf_source):
+                _lf_string_items.append({
+                    "source": _lf_text,
+                    "origin": _lf_origin.replace("\\", "/"),
+                    "line": _lf_line,
+                    "from": "ui",
                 })
             for _lf_match in _lf_data_re.finditer(_lf_source):
                 _lf_name = _lf_match.group(2)
@@ -820,11 +861,10 @@ def _extract_rpyc_units(
                     "nombre del juego extraído de config.name"
                     if item.get("from") == "config"
                     else "cadena _() extraída de "
-                    + (
-                        "una pantalla"
-                        if item.get("from") == "screen"
-                        else "código Python"
-                    )
+                    + {
+                        "screen": "una pantalla",
+                        "ui": "una llamada de interfaz",
+                    }.get(str(item.get("from") or ""), "código Python")
                 ),
             )
         )
@@ -1021,6 +1061,34 @@ def _extract_from_rpa(
             shutil.rmtree(unpacked, ignore_errors=True)
 
 
+def _populate_dialogue_context(units: list[TranslationUnit]) -> None:
+    """Añade una ventana de escena (dos líneas antes y una después).
+
+    Se reinicia al cambiar de archivo para no mezclar escenas distintas. Es
+    contexto para modelos tipo LLM; los proveedores NMT lo ignoran.
+    """
+    previous: list[str] = []
+    origin: str | None = None
+    for unit in units:
+        if unit.kind != "dialogue":
+            continue
+        if unit.origin != origin:
+            previous = []
+            origin = unit.origin
+        unit.context_prev = "\n".join(previous[-2:]) or None
+        previous.append(unit.source)
+    following: str | None = None
+    origin = None
+    for unit in reversed(units):
+        if unit.kind != "dialogue":
+            continue
+        if unit.origin != origin:
+            following = None
+            origin = unit.origin
+        unit.context_next = following
+        following = unit.source
+
+
 def extract(
     game_root: Path | str,
     workspace: Path | str,
@@ -1165,6 +1233,8 @@ def extract(
             units = apply_source_translation(
                 units, dialogue, by_id, by_source, source_lang, warnings
             )
+
+    _populate_dialogue_context(units)
 
     warnings.extend(
         warnings_for_archives(warning_game_dir, generated)

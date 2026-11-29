@@ -82,6 +82,9 @@ def _build_parser() -> _Parser:
     translate.add_argument("--chain")
     translate.add_argument("--force", action="store_true")
     translate.add_argument("--offline", action="store_true")
+    translate.add_argument(
+        "--opus-variant", choices=["auto", "base", "big", "ru"]
+    )
     translate.set_defaults(func=_cmd_translate)
 
     inject = sub.add_parser("inject")
@@ -722,6 +725,7 @@ def _cmd_translate(args: argparse.Namespace) -> int:
             chain=chain,
             force=args.force,
             offline=args.offline,
+            opus_variant=args.opus_variant,
         )
     finally:
         project.close()

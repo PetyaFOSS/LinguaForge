@@ -127,11 +127,18 @@ class OllamaProvider(TranslationProvider):
         lines: list[str] = []
         if unit.context_prev:
             lines.append(
-                "Previous line (context only, do not translate):\n"
+                "Previous lines (context only, do not translate):\n"
                 f"{unit.context_prev}"
+            )
+        if unit.context_next:
+            lines.append(
+                "Next line (context only, do not translate):\n"
+                f"{unit.context_next}"
             )
         if unit.speaker:
             lines.append(f"Speaker (context only): {unit.speaker}")
+        if unit.origin:
+            lines.append(f"Scene (context only): {unit.origin}")
         lines.append(f"Text to translate:\n{unit.source}")
         return "\n\n".join(lines)
 

@@ -250,6 +250,7 @@ class Project:
                     kind=str(item.get("kind", "dialogue")),
                     speaker=item.get("speaker"),
                     context_prev=item.get("context_prev"),
+                    context_next=item.get("context_next"),
                     origin=item.get("origin"),
                     notes=item.get("notes"),
                     confidence=float(item.get("confidence", 0.0)),

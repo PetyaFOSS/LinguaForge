@@ -91,3 +91,14 @@ lista de funciones futuras ni una promesa de cobertura.
   encuentran la traducción.
 - Las cadenas que solo existen en la traducción de origen se añaden también.
 - Las líneas sin texto en el idioma fuente siguen mostrando el idioma base.
+
+
+## Calidad de traducción y contexto
+
+- Argos y OPUS-MT traducen oraciones completas, pero no usan memoria de
+  escena. Para eso hay que usar un proveedor LLM (Ollama), que recibe las dos
+  líneas anteriores, la siguiente, el hablante y la escena.
+- Las traducciones automáticas pueden dejar frases mejorables o algún resto
+  en inglés; el aviso de calidad indica cuántas revisar.
+- El texto incrustado en imágenes y las cadenas dinámicas fuera del
+  diccionario siguen necesitando revisión manual o captura.

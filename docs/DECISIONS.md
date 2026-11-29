@@ -77,6 +77,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 16.8 — Juegos con idioma base distinto del fuente](#fase-168--juegos-con-idioma-base-distinto-del-fuente)
 - [Fase 16.9 — Claves de cadenas y menús en juegos multiidioma](#fase-169--claves-de-cadenas-y-menús-en-juegos-multiidioma)
 - [Fase 16.10 — Juegos Windows con .exe](#fase-1610--juegos-windows-con-exe)
+- [Fase 16.11 — Calidad: contexto de escena, UI y OPUS big](#fase-1611--calidad-contexto-de-escena-ui-y-opus-big)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -5309,7 +5310,7 @@ comprobación de espacio del backend y el wrapper de `materialize` para
 - Backend `.py` para pairs/headless y modo congelado (`--backend`).
 - `install_models.py --dry-run` sin descarga.
 - `jugar_es.bat` con idioma y rutas relativas.
-- Suite Linux: **480 passed, 4 skipped**.
+- Suite Linux: **482 passed, 4 skipped**.
 - Shellcheck sin avisos.
 
 ## Fase 16.2 — Respaldos fuera de game y regresión
@@ -5348,7 +5349,7 @@ No hay otro cambio de comportamiento en Linux por el port en estas rutas.
 - Respaldo antiguo dentro de `game/tl` movido fuera.
 - Original intacto.
 - Mensaje de duplicados y código 126.
-- Suite **480 passed, 4 skipped**; shellcheck limpio.
+- Suite **482 passed, 4 skipped**; shellcheck limpio.
 
 ## Fase 16.3 — DDLC y archivos de datos del init
 
@@ -5377,7 +5378,7 @@ ejecutar el init del motor copiado, `poemwords.txt` no existía.
   **142 unidades**, sin `poemwords.txt` ausente.
 - Tests: archivo de datos suelto copiado, fallback por IOError de archivo
   ausente, original intacto.
-- Suite **480 passed, 4 skipped**; shellcheck limpio.
+- Suite **482 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5450,7 +5451,7 @@ unidades y ≥ 10 000 diálogos** en el test de regresión.
   diálogos.
 - Guardia del 80 % con `units.json` previo.
 - Test de archivo de datos ausente y fallback.
-- Suite **480 passed, 4 skipped**; shellcheck limpio.
+- Suite **482 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5492,7 +5493,7 @@ que Ren'Py prioriza.
 - Ida y vuelta de `write_archive`.
 - `rewrite_archive` reemplaza y añade entradas sin tocar el fuente.
 - Cobertura sintética de path traversal y cabecera inválida existente.
-- Suite Linux: **480 passed, 4 skipped**; shellcheck limpio.
+- Suite Linux: **482 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5791,3 +5792,56 @@ error: no se encontró un lanzador .sh para el motor del juego
 - Los juegos Linux siguen usando su `.sh` como antes.
 - El soporte `.exe` solo se activa si no hay `.sh` o si el motor nativo falla.
 - Las opciones de inyección y los datos del proyecto no cambian.
+
+## Fase 16.11 — Calidad: contexto de escena, UI y OPUS big
+
+### Contexto de escena
+
+- La extracción rellena `context_prev` con las **dos líneas anteriores** y
+  `context_next` con la siguiente, reiniciando al cambiar de archivo/escena.
+- El proveedor Ollama incluye en el prompt las líneas anterior/siguiente, el
+  hablante y el archivo de escena. Así una frase ambigua se interpreta con la
+  conversación, no aislada.
+- Argos y OPUS-MT son modelos de traducción automática neuronal: traducen
+  oraciones completas, pero **no aceptan memoria de escena**. Para memoria
+  real hace falta un LLM local (Ollama); el prompt ya está preparado.
+- El contexto no altera la clave de inyección ni los diálogos ya traducidos.
+
+### Más texto de interfaz
+
+El volcado del AST recoge también literales de llamadas de interfaz:
+
+- `ui.text`, `ui.textbutton`, `ui.label`, `ui.button`;
+- `renpy.notify`, `renpy.say`, `renpy.input`;
+- `Text("...")`.
+
+Se filtran rutas, nombres de estilo, colores y textos sin letras. Con el
+parche de `Text`, esos menús y botones se traducen aunque el juego no use
+`_()`.
+
+### OPUS-MT big
+
+La GUI permitía elegir `opus_big`, pero el CLI no recibía la variante y el
+proveedor caía en el modelo base. Ahora:
+
+```bash
+linguaforge translate --project ... --chain opus_mt --opus-variant big
+```
+
+La GUI pasa automáticamente `base` o `big` según el motor elegido. Big suele
+dar una redacción más natural que base/Argos, a costa de velocidad.
+
+### Aviso de calidad
+
+Al terminar `translate` se cuentan las unidades que parecen seguir en inglés
+o sin traducir (texto igual a la fuente, o con mayoría de palabras inglesas).
+Se emite un aviso con el número para revisarlas; no se sobrescribe nada.
+
+### Límites
+
+- El texto dentro de imágenes o vídeos sigue fuera de alcance.
+- Las líneas sin texto en el idioma fuente se quedan en el idioma base.
+- El contexto de escena solo lo aprovechan proveedores tipo LLM; para Argos y
+  OPUS la mejora viene de traducir oraciones completas y usar el modelo big.
+- No se ha descargado ningún modelo LLM en esta fase; Ollama queda como opción
+  del usuario.

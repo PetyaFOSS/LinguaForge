@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -143,6 +144,7 @@ def build_providers(
     order: Sequence[str],
     *,
     offline: bool = False,
+    opus_variant: str | None = None,
 ) -> tuple[list[TranslationProvider], TMProvider]:
     """Construye la cadena y el registrador de TM."""
     config: Config = project.config
@@ -164,6 +166,8 @@ def build_providers(
             "fuzzy_threshold": config.chain.fuzzy_threshold,
             **options,
         }
+        if provider_id == "opus_mt" and opus_variant:
+            options["variant"] = opus_variant
         provider = _instantiate_provider(
             provider_class,
             options,
@@ -186,12 +190,44 @@ def build_providers(
     return providers, tm_provider
 
 
+
+
+_ENGLISH_STOPWORDS = {
+    "the", "and", "you", "your", "to", "of", "is", "in", "that", "it",
+    "for", "on", "with", "as", "this", "be", "are", "was", "but", "not",
+    "have", "my", "me", "i", "we", "they", "he", "she", "will", "would",
+    "can", "could", "should", "there", "here", "what", "when", "where",
+}
+_SPANISH_STOPWORDS = {
+    "el", "la", "de", "que", "y", "en", "un", "una", "es", "por",
+    "para", "con", "no", "se", "lo", "como", "más", "pero", "sus", "le",
+    "ya", "este", "esta", "mi", "tu", "te", "al", "del", "los", "las",
+}
+
+
+def _looks_untranslated(unit: TranslationUnit) -> bool:
+    """Heurística conservadora para detectar texto que sigue en inglés."""
+    target = (unit.target or "").strip()
+    source = (unit.source or "").strip()
+    if not target:
+        return bool(source)
+    words = set(re.findall(r"[a-záéíóúüñ]+", target.lower()))
+    if not words:
+        return False
+    english = len(words & _ENGLISH_STOPWORDS)
+    spanish = len(words & _SPANISH_STOPWORDS)
+    if target == source:
+        return len(words) >= 2 and english >= 1
+    return english >= 2 and english > spanish
+
+
 def translate(
     project: Project,
     *,
     chain: Sequence[str] | None = None,
     force: bool = False,
     offline: bool = False,
+    opus_variant: str | None = None,
 ) -> TranslateReport:
     """Traduce units.json y guarda checkpoint + TM tras cada lote."""
     units = project.load_units()
@@ -200,7 +236,9 @@ def translate(
     if not order:
         raise ProviderUnavailableError("la cadena de proveedores está vacía")
 
-    providers, tm_recorder = build_providers(project, order, offline=offline)
+    providers, tm_recorder = build_providers(
+        project, order, offline=offline, opus_variant=opus_variant
+    )
     provider_chain = ProviderChain(
         providers,
         order=[provider.id for provider in providers],
@@ -227,7 +265,14 @@ def translate(
         force=force,
         checkpoint=checkpoint,
     )
-    return TranslateReport(units=translated, warnings=provider_chain.warnings)
+    warnings = list(provider_chain.warnings)
+    suspicious = sum(1 for unit in translated if _looks_untranslated(unit))
+    if suspicious:
+        warnings.append(
+            f"calidad: {suspicious} unidades podrían seguir en inglés o sin "
+            "traducir; revisa con `review` o reintenta con otro proveedor"
+        )
+    return TranslateReport(units=translated, warnings=warnings)
 
 
 def review_import(

@@ -47,6 +47,7 @@ def test_units_roundtrip_and_engine(tmp_path: Path, sample_game: Path) -> None:
                 kind="dialogue",
                 speaker="e",
                 context_prev="Before",
+                context_next="After",
                 origin="game/script.rpy:1",
                 notes="nota",
                 confidence=1.0,

@@ -162,3 +162,29 @@ class NetProvider(TranslationProvider):
             raise AssertionError("se esperaba ProviderUnavailableError")
     finally:
         project.close()
+
+
+def test_untranslated_detection_is_conservative() -> None:
+    from linguaforge.core.models import TranslationUnit
+    from linguaforge.core.pipeline import _looks_untranslated
+
+    assert _looks_untranslated(
+        TranslationUnit(id="a", source="Hello there", target="Hello there")
+    )
+    assert _looks_untranslated(
+        TranslationUnit(
+            id="b",
+            source="Hola",
+            target="I will go with you and the others",
+        )
+    )
+    assert not _looks_untranslated(
+        TranslationUnit(
+            id="c",
+            source="Hello",
+            target="Voy a ir contigo y con los demás",
+        )
+    )
+    assert not _looks_untranslated(
+        TranslationUnit(id="d", source="Sayori", target="Sayori")
+    )
