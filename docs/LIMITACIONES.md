@@ -51,3 +51,13 @@ lista de funciones futuras ni una promesa de cobertura.
   copia jugable.
 - La limpieza de capturas solo borra archivos con la cabecera de LinguaForge.
   Un archivo ajeno con el mismo nombre se conserva.
+
+
+## Windows
+
+- El port a Windows **no está validado**. Solo se ha preparado la capa de
+  portabilidad, la documentación y los scripts de construcción en Linux.
+- No se ha probado `renpy.exe`, el Python interno del SDK, SmartScreen,
+  antivirus, OneDrive, rutas >260, Tkinter en Windows ni la GUI.
+- El ZIP portable y la carpeta `port windows` son material de construcción;
+  no se ha generado ni ejecutado un binario Windows en este entorno.

@@ -66,6 +66,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 14.4 — Importación de capturas segura](#fase-144--importación-de-capturas-segura)
 - [Fase 14.6 — Retirada de captura previa al inyectar](#fase-146--retirada-de-captura-previa-al-inyectar)
 - [Fase 15.0 — Cierre del flujo en Linux](#fase-150--cierre-del-flujo-en-linux)
+- [Fase 16.0 — Port a Windows portable](#fase-160--port-a-windows-portable)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -5178,3 +5179,78 @@ sin entorno gráfico automatizado.
 - `pytest -q -ra`: **447 passed, 4 skipped** (el benchmark se ejecutó aparte
   con `--run-benchmark`; ver informe final).
 - `shellcheck -x scripts/*.sh scripts/lib/*.sh`: sin avisos.
+
+## Fase 16.0 — Port a Windows portable
+
+### Auditoría
+
+El informe completo está en `port windows/AUDITORIA.md`. Hallazgos altos:
+
+- `scripts/linguaforge_gui.sh` depende de bash, zenity, `/tmp`, `HOME`,
+  `chmod`, `realpath`, `find` y grupos de procesos POSIX.
+- La copia ligera usaba symlinks (`workspace.py`).
+- El SDK se lanzaba con `renpy.sh`; en Windows `renpy.exe` puede ser GUI y no
+  devolver stdout/stderr.
+- `materialize_game_engine_sdk` creaba un wrapper `.sh` y aplicaba `chmod`.
+- La cancelación de la GUI usaba `os.killpg`/`SIGINT`.
+- `jugar_es.sh` no tiene equivalente nativo y los modelos se instalaban con
+  `install_models.sh` (bash/curl/jq).
+
+### Capa de portabilidad
+
+Se añadió `src/linguaforge/platform.py`, integrado en:
+
+- `cli._project` para el directorio de proyectos;
+- `sdk.discover_sdks` para SDK;
+- `sdk._command_prefix` (elige el Python del SDK en Windows y conserva el
+  comportamiento Linux);
+- `workspace.build_game_copy` (sin symlinks en Windows);
+- `materialize_game_engine_sdk` (copia sin symlinks).
+
+Incluye:
+
+- modo portable por `LINGUAFORGE_PORTABLE`/`sys.frozen`, con fallback al
+  perfil;
+- temporales con `tempfile` y limpieza con prefijo verificado;
+- rutas largas `\\?\` en Windows;
+- UTF-8 explícito, detección de consola no UTF-8;
+- nombres reservados y colisiones sin distinguir mayúsculas;
+- reemplazo atómico y cancelación equivalente;
+- `engine_command_prefix` con `lib\py3-*\python.exe` + `renpy.py`.
+
+### Carpeta de port
+
+`/home/catp/Escritorio/port windows` contiene:
+
+- `LEEME.md`, `AUDITORIA.md`, `PRUEBAS_WINDOWS.md`;
+- `build/LinguaForge.spec`, `build_windows.ps1`,
+  `requirements-windows.txt` y workflow de GitHub Actions;
+- `launchers/LinguaForge.bat`, `jugar_es.bat`, `entrypoint.py`;
+- `models/LEEME_MODELOS.md`.
+
+No se duplica el código: el `.spec` construye desde el repositorio y la
+carpeta solo añade lo específico de Windows.
+
+### Decisiones
+
+- Se elige `python -m linguaforge` con `src/linguaforge/__main__.py` para la
+  GUI ya existente, porque usa el mismo intérprete del venv.
+- Se elige modo carpeta PyInstaller, no un `.exe` autoextraíble, para reducir
+  falsos positivos de antivirus y permitir inspeccionar el contenido.
+- Los modelos quedan fuera del ZIP; se instalan o copian aparte.
+- `jugar_es.bat` fija `RENPY_LANGUAGE=spanish`; para máxima fiabilidad también
+  se documenta `inject --set-default-language`.
+
+### Tests
+
+- `tests/test_platform.py`: modo portable, temporales, rutas largas, nombres
+  reservados, colisiones, comando de motor Windows/Linux, UTF-8 y consola.
+- La suite Linux sigue pasando; el port Windows no se ha ejecutado.
+- `pytest -q -ra`: **456 passed, 4 skipped**.
+- `shellcheck -x scripts/*.sh scripts/lib/*.sh`: sin avisos.
+
+### No probado
+
+- Todo lo que requiere Windows: ejecución de `LinguaForge.exe`,
+  `renpy.exe`, Tkinter, SmartScreen/antivirus, OneDrive, rutas >260, modelos
+  Windows y el workflow real.

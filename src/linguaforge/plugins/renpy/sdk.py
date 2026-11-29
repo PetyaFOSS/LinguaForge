@@ -10,6 +10,7 @@ import sys
 import tomllib
 from pathlib import Path
 
+from linguaforge import platform as portability
 from linguaforge.core.errors import LinguaForgeError, SdkNotFoundError
 
 SDK_NOT_FOUND_MESSAGE = (
@@ -81,13 +82,9 @@ def locate_sdk(
 
 
 def _command_prefix(sdk: Path) -> list[str]:
-    for name in ("renpy.sh", "renpy.exe"):
-        candidate = sdk / name
-        if candidate.is_file():
-            return [str(candidate)]
-    python_launcher = sdk / "renpy.py"
-    if python_launcher.is_file():
-        return [sys.executable, str(python_launcher)]
+    prefix = portability.engine_command_prefix(sdk)
+    if prefix:
+        return prefix
     raise SdkNotFoundError(SDK_NOT_FOUND_MESSAGE)
 
 
@@ -293,7 +290,7 @@ def discover_sdks(
     env_path = os.environ.get("RENPY_SDK", "").strip()
     if env_path:
         candidates.append(Path(env_path).expanduser())
-    sdks_dir = Path.home() / "sdks"
+    sdks_dir = portability.sdk_dir()
     if sdks_dir.is_dir():
         candidates.extend(sorted(sdks_dir.glob("renpy-*-sdk")))
     found: list[dict[str, object]] = []
@@ -397,8 +394,9 @@ def materialize_game_engine_sdk(
             "el juego no incluye renpy/ y lib/; no se puede usar su motor"
         )
     target.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(source / "renpy", target / "renpy", symlinks=True)
-    shutil.copytree(source / "lib", target / "lib", symlinks=True)
+    use_symlinks = portability.can_use_symlinks()
+    shutil.copytree(source / "renpy", target / "renpy", symlinks=use_symlinks)
+    shutil.copytree(source / "lib", target / "lib", symlinks=use_symlinks)
     launcher: Path | None = None
     for candidate in sorted(source.iterdir()):
         if not candidate.is_file():

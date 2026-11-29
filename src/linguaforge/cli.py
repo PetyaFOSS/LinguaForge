@@ -29,6 +29,7 @@ from linguaforge.core.plugin_loader import (
     discover_engine_plugins,
     select_engine,
 )
+from linguaforge import platform as portability
 from linguaforge.core.project import Project
 from linguaforge.plugins.renpy.capture import remove_capture_files
 from linguaforge.providers.manual_provider import ManualProvider
@@ -154,7 +155,7 @@ def _build_parser() -> _Parser:
 
 def _project(directory: str) -> Project:
     path = Path(directory).expanduser()
-    projects_dir = Path.home() / "proyectos"
+    projects_dir = portability.projects_dir()
     if not path.exists():
         raise LinguaForgeError(
             f"el proyecto {path} no existe; "

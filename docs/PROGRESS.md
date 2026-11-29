@@ -1677,3 +1677,17 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - `pytest -q -ra`: **447 passed, 4 skipped**; benchmark ejecutado aparte.
 - No probado: ventana real bajo `xvfb`, instalación de OPUS big, juego real
   para `LINGUAFORGE_TEST_GAME`.
+
+---
+
+## Fase 16.0 — Port a Windows portable ✅ (material preparado)
+
+- Auditoría POSIX completa en `port windows/AUDITORIA.md`; hallazgos altos:
+  shell/zenity, symlinks, `renpy.exe` sin stdout, `.sh`/chmod, cancelación.
+- Nueva `src/linguaforge/platform.py` e integración en proyectos, SDK,
+  comando del motor, copias sin symlinks y materialización del motor.
+- Carpeta `port windows`: LEEME, auditoría, spec PyInstaller, build PowerShell,
+  workflow, launchers `.bat`, modelos y checklist de pruebas Windows.
+- Tests de plataforma en Linux; suite **456 passed, 4 skipped**; shellcheck
+  limpio.
+- El port no está validado: no se ejecutó nada en Windows.

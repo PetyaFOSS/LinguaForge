@@ -6,6 +6,8 @@ import os
 import shutil
 from pathlib import Path
 
+from linguaforge import platform as portability
+
 _SCRIPT_SUFFIXES = {
     ".rpy",
     ".rpyc",
@@ -28,7 +30,10 @@ def _source_game_dir(game_root: Path) -> Path:
 
 def _copy_regular_file(source: Path, destination: Path, link_threshold: int) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
-    if source.stat().st_size >= link_threshold:
+    if (
+        portability.can_use_symlinks()
+        and source.stat().st_size >= link_threshold
+    ):
         try:
             os.symlink(source, destination)
             return
