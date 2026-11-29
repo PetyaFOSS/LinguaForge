@@ -53,6 +53,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 11.0 — Banco de calidad a ciegas](#fase-110--banco-de-calidad-a-ciegas)
 - [Fase 12.0 — Extracción de juegos solo .rpyc](#fase-120--extracción-de-juegos-solo-rpyc)
 - [Fase 12.1 — Validar traducción de juegos solo .rpyc y menús](#fase-121--validar-traducción-de-juegos-solo-rpyc-y-menús)
+- [Fase 13.0 — Diagnóstico de estrategias de extracción](#fase-130--diagnóstico-de-estrategias-de-extracción)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -4001,3 +4002,59 @@ pendiente, no silencioso.
 - Captions de pantallas SL2.
 - `rpa_solo_rpyc` sin módulo propio; Summertime falla por `saga`.
 - Abrir el juego en pantalla.
+
+## Fase 13.0 — Diagnóstico de estrategias de extracción
+
+### A. Diagnóstico
+
+#### DDLC
+
+- Tamaño: 270 MB (<2 GB); `renpy/` 8,3 MB, `lib/` 62 MB, `game/` 199 MB.
+- `doctor-game`: motor **6.99.12**, veredicto `modulos_propios_sospechosos`
+  (no soportado), con señal `rpa_solo_rpyc`; `scripts.rpa` contiene 35
+  `.rpyc` y 0 `.rpy`.
+- `singleton` está en
+  `game/python-packages/singleton.py`. Ren'Py 6.99 lo busca con su importador
+  de `python-packages/`; el SDK 8.5.3 falla con
+  `ModuleNotFoundError: No module named 'singleton'`.
+- Prueba propia con el motor del juego en copia ligera de 73 MB
+  (motor + `scripts.rpa` + `python-packages`, sin el resto de assets):
+  `lint` carga 10 821 nodos `Say` y 14 `Menu`, pero **0 `Say` tienen
+  `identifier`**. Ren'Py 6.99 no rellena ese campo en estos `.rpyc`, así que
+  no se pueden generar bloques `translate <id>` ni inyectar con el mecanismo
+  probado. Además, `_build_game_copy` no copia `.py`/`python-packages`, por
+  lo que `--game-engine` actual falla con `singleton` antes de llegar al AST.
+- Conclusión DDLC: **ninguna estrategia actual sirve** (SDK: singleton;
+  motor propio: sin identificadores).
+
+#### Summertime Saga
+
+- `doctor-game`: `rpa_solo_rpyc`, motor no incluido en el informe.
+- `saga` vive dentro de `game/lib.rpa` (`saga/*.pyc`); no hay
+  `python-packages` suelto.
+- `extract --game-engine` falla con
+  `ModuleNotFoundError: No module named 'saga'` y 0 unidades.
+
+### Tabla de estrategias
+
+| Juego | SDK recomendado | Motor del juego | Resultado |
+| --- | --- | --- | --- |
+| BloomAgain | sí | no probado | extracción normal |
+| DEEP_VAULT | sí | no probado | extracción normal |
+| Stormside | falla `box_wrap` | **sí** (`--game-engine`, 40 780 unidades) | motor propio |
+| Norika's Case | sí (AST `.rpyc`) | no necesario | diálogo + menús |
+| DDLC | falla `singleton` | carga, pero `Say` sin `identifier` | **ninguna** |
+| Summertime Saga | falla `saga` | falla `saga` | **ninguna** |
+
+### Parada
+
+El motor propio de DDLC **no sirve** para la extracción traducible: no hay
+`Say.identifier`, por lo que la ruta A de 12.0 no puede producir IDs válidos.
+Según el criterio de la fase, se detiene aquí y no se implementa la Parte B.
+
+### No probado
+
+- Ruta B (lector propio de `.rpyc`) para DDLC/Summertime; descartada por
+  riesgo y no implementada.
+- Extracción tolerante con módulos de relleno.
+- Abrir los juegos en pantalla.

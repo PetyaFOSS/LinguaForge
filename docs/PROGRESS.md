@@ -1464,3 +1464,19 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - `pytest -q -ra`: **386 passed, 3 skipped**; shellcheck limpio.
 - No probado: traducción completa, pantallas, Summertime sin módulo propio,
   abrir el juego.
+
+---
+
+## Fase 13.0 — Diagnóstico de estrategias de extracción 🛑
+
+- DDLC (270 MB): `singleton` en `game/python-packages`; SDK 8.5.3 falla por
+  `singleton`. Motor propio en copia ligera carga 10 821 `Say`/14 `Menu`,
+  pero **0 `Say` con `identifier`**; no se puede inyectar.
+- Summertime: `saga` dentro de `game/lib.rpa`; `--game-engine` falla con
+  `No module named 'saga'`, 0 unidades.
+- Tabla: Bloom/DEEP/Norika por SDK; Stormside por motor propio; DDLC y
+  Summertime sin estrategia viable.
+- Se detiene en Parte A; no se implementa cadena automática, tolerant imports
+  ni reintentos.
+- `pytest -q -ra`: **386 passed, 3 skipped**; shellcheck limpio.
+- No probado: lector `.rpyc`, imports de relleno, abrir juegos.
