@@ -348,7 +348,23 @@ def test_tolerant_imports_env_and_detection(tmp_path: Path) -> None:
         capture=True,
     )
     assert captured["LF_CAPTURE"] == "1"
+    images = core.build_env(
+        {},
+        game=tmp_path / "juego",
+        sdk=tmp_path / "sdk",
+        engine="argos",
+        pair=pair,
+        images=True,
+    )
+    assert images["LF_IMAGES"] == "1"
     assert "LF_CAPTURE" not in core.build_env(
+        {},
+        game=tmp_path / "juego",
+        sdk=tmp_path / "sdk",
+        engine="argos",
+        pair=pair,
+    )
+    assert "LF_IMAGES" not in core.build_env(
         {},
         game=tmp_path / "juego",
         sdk=tmp_path / "sdk",

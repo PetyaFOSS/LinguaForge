@@ -70,6 +70,12 @@ HELP_CAPTURE = (
     "Después podrás importarlos con linguaforge harvest y volver a inyectar. "
     "No modifica el original."
 )
+HELP_IMAGES = (
+    "Beta: detecta texto dentro de imágenes y lo traduce antes de jugar. "
+    "Solo aplica etiquetas únicas de fondo plano; logos, menús compuestos y "
+    "CGs se omiten para no dañar el arte. Guarda respaldo en la copia. "
+    "No modifica el original ni añade lentitud al juego."
+)
 
 
 class LinguaForgeApp:
@@ -117,6 +123,8 @@ class LinguaForgeApp:
         self.open_var = tk.BooleanVar(value=True)
         self.game_engine_var = tk.BooleanVar(value=False)
         self.capture_var = tk.BooleanVar(value=False)
+        self.images_var = tk.BooleanVar(value=False)
+        self._option_widgets: list[tk.Widget] = []
         self.stage_var = tk.StringVar(value="Preparado.")
         self.eta_var = tk.StringVar(value="--:--")
 
@@ -254,11 +262,13 @@ class LinguaForgeApp:
 
         open_row = ttk.Frame(options)
         open_row.grid(row=1, column=0, columnspan=4, sticky="w", pady=(0, self.pad))
-        ttk.Checkbutton(
+        open_check = ttk.Checkbutton(
             open_row,
             text="Abrir el juego al terminar",
             variable=self.open_var,
-        ).grid(row=0, column=0, sticky="w")
+        )
+        open_check.grid(row=0, column=0, sticky="w")
+        self._option_widgets.append(open_check)
         help_button = ttk.Button(
             open_row,
             text="!",
@@ -267,18 +277,24 @@ class LinguaForgeApp:
         )
         help_button.grid(row=0, column=1, padx=(self.pad, 0))
         self._attach_tooltip(help_button, HELP_OPEN)
-        ttk.Checkbutton(
+        game_engine_check = ttk.Checkbutton(
             options,
             text="Usar el motor del propio juego (opt-in, se copia fuera del original)",
             variable=self.game_engine_var,
-        ).grid(row=2, column=0, columnspan=4, sticky="w", pady=(0, self.pad))
+        )
+        game_engine_check.grid(
+            row=2, column=0, columnspan=4, sticky="w", pady=(0, self.pad)
+        )
+        self._option_widgets.append(game_engine_check)
         capture_row = ttk.Frame(options)
         capture_row.grid(row=3, column=0, columnspan=4, sticky="w", pady=(0, self.pad))
-        ttk.Checkbutton(
+        capture_check = ttk.Checkbutton(
             capture_row,
             text="Modo de captura (guarda textos sin traducir mientras juegas)",
             variable=self.capture_var,
-        ).grid(row=0, column=0, sticky="w")
+        )
+        capture_check.grid(row=0, column=0, sticky="w")
+        self._option_widgets.append(capture_check)
         capture_help = ttk.Button(
             capture_row,
             text="!",
@@ -287,13 +303,35 @@ class LinguaForgeApp:
         )
         capture_help.grid(row=0, column=1, padx=(self.pad, 0))
         self._attach_tooltip(capture_help, HELP_CAPTURE)
+        images_row = ttk.Frame(options)
+        images_row.grid(
+            row=4, column=0, columnspan=4, sticky="w", pady=(0, self.pad)
+        )
+        images_check = ttk.Checkbutton(
+            images_row,
+            text="Traducir texto de imágenes (beta)",
+            variable=self.images_var,
+        )
+        images_check.grid(row=0, column=0, sticky="w")
+        self._option_widgets.append(images_check)
+        images_help = ttk.Button(
+            images_row,
+            text="!",
+            width=2,
+            command=lambda: messagebox.showinfo(
+                "Traducir imágenes (beta)", HELP_IMAGES
+            ),
+        )
+        images_help.grid(row=0, column=1, padx=(self.pad, 0))
+        self._attach_tooltip(images_help, HELP_IMAGES)
 
         actions = ttk.Frame(main)
         actions.grid(row=2, column=0, sticky="ew", pady=(0, self.pad))
         actions.columnconfigure(0, weight=1)
-        ttk.Button(
+        self.harvest_button = ttk.Button(
             actions, text="Importar captura", command=self.harvest_capture
-        ).grid(row=0, column=0, sticky="w")
+        )
+        self.harvest_button.grid(row=0, column=0, sticky="w")
         self.start_button = ttk.Button(
             actions, text="EMPEZAR", command=self.start_flow
         )
@@ -627,6 +665,9 @@ class LinguaForgeApp:
         self.start_button.configure(state="disabled")
         self.cancel_button.configure(state="normal" if locked else "disabled")
         self.install_button.configure(state="disabled")
+        self.harvest_button.configure(state="disabled" if locked else "normal")
+        for widget in self._option_widgets:
+            widget.configure(state="disabled" if locked else "normal")
         if not locked:
             self._validate()
 
@@ -706,6 +747,7 @@ class LinguaForgeApp:
             game_engine=self.game_engine_var.get(),
             tolerant=tolerant,
             capture=self.capture_var.get(),
+            images=self.images_var.get(),
         )
         self.runner = HeadlessRunner(GUI_SCRIPT, env)
         try:

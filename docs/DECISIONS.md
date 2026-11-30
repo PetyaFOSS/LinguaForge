@@ -79,6 +79,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 16.10 — Juegos Windows con .exe](#fase-1610--juegos-windows-con-exe)
 - [Fase 16.11 — Calidad: contexto de escena, UI y OPUS big](#fase-1611--calidad-contexto-de-escena-ui-y-opus-big)
 - [Fase 16.12 — Traducción experimental de imágenes](#fase-1612--traducción-experimental-de-imágenes)
+- [Fase 16.13 — Imágenes en la UI (beta) y revisión del frontal](#fase-1613--imágenes-en-la-ui-beta-y-revisión-del-frontal)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -5894,3 +5895,41 @@ linguaforge images apply --project ... --game-path <copia>
 ### Dependencia
 
 El extra opcional `images` instala Pillow. Tesseract es un programa externo.
+
+## Fase 16.13 — Imágenes en la UI (beta) y revisión del frontal
+
+### Casilla beta
+
+La ventana Tk incorpora:
+
+```text
+[ ] Traducir texto de imágenes (beta)
+```
+
+- Está desactivada por defecto.
+- Si se marca, `build_env` añade `LF_IMAGES=1` y el flujo headless ejecuta
+  `images scan` y `images apply` sobre la copia después de inyectar.
+- El escaneo ocurre antes de la verificación final; si falla, se añade un
+  aviso y la traducción del juego continúa.
+- La UI muestra el progreso de las etapas de imágenes y conserva la copia.
+
+### Revisión del frontal
+
+- Los checkbuttons de opciones (abrir, motor propio, captura e imágenes) se
+  deshabilitan durante la ejecución y se rehabilitan al terminar.
+- El botón “Importar captura” también se bloquea mientras corre el flujo.
+- El nuevo checkbox tiene ayuda emergente y texto beta.
+- `build_env` tiene pruebas para `LF_IMAGES`.
+- No se pudo abrir una ventana real en este entorno (no hay `xvfb-run`); la
+  comprobación fue de sintaxis, flujo headless y pruebas de la lógica Tk.
+
+### Imágenes y seguridad
+
+- El modo beta sigue siendo conservador: una etiqueta única, fondo plano y
+  confianza suficiente. Si no hay imágenes aplicables, no modifica nada.
+- Las imágenes se respaldan antes de escribir.
+- El original nunca se toca.
+
+### Suite
+
+`484 passed, 4 skipped`; shellcheck limpio.

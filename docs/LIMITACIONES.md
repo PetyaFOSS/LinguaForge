@@ -113,3 +113,12 @@ lista de funciones futuras ni una promesa de cobertura.
 - Las imágenes dentro de `.rpa` todavía no se escanean; se necesitan imágenes
   sueltas en `game/`.
 - El texto artístico puede requerir inpainting o edición manual.
+
+
+## UI e imágenes
+
+- La casilla de imágenes es beta y está desactivada por defecto.
+- No se ha podido abrir una ventana real en este entorno sin `xvfb-run`; la
+  validación visual de la UI queda pendiente.
+- Si Tesseract o Pillow faltan, el flujo avisa y continúa con el juego; no
+  cancela la traducción.

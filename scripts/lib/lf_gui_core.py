@@ -250,6 +250,7 @@ def build_env(
     game_engine: bool = False,
     tolerant: bool = False,
     capture: bool = False,
+    images: bool = False,
     cli: str | Path | None = None,
 ) -> dict[str, str]:
     """Entorno del subproceso; no modifica el entorno del proceso actual."""
@@ -280,6 +281,10 @@ def build_env(
         env["LF_CAPTURE"] = "1"
     else:
         env.pop("LF_CAPTURE", None)
+    if images:
+        env["LF_IMAGES"] = "1"
+    else:
+        env.pop("LF_IMAGES", None)
     return env
 
 

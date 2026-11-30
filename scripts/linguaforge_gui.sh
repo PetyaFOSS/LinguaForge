@@ -1353,6 +1353,16 @@ main() {
   KEEP_COPY=1
   local verify_rc=0
   local final_warning=""
+  local images_warning=""
+  if [[ "${LF_IMAGES:-0}" == "1" ]]; then
+    if ! run_monitored 90 "Etapa 5 de 5: escaneando imágenes (beta)" \
+      "$CLI" images scan --project "$PROJECT" --game-path "$COPY" --offline; then
+      images_warning="No se pudieron analizar las imágenes; la traducción del texto sigue instalada."
+    elif ! run_monitored 93 "Etapa 5 de 5: aplicando imágenes (beta)" \
+      "$CLI" images apply --project "$PROJECT" --game-path "$COPY"; then
+      images_warning="No se pudieron aplicar las imágenes; la copia conserva las originales."
+    fi
+  fi
   run_monitored 95 "Etapa 5 de 5: verificando" "$SDK/renpy.sh" "$COPY" lint \
     || verify_rc=$?
   if ((verify_rc != 0)); then
@@ -1371,6 +1381,9 @@ main() {
     else
       handle_error "$verify_rc"
     fi
+  fi
+  if [[ -n "$images_warning" ]]; then
+    final_warning="${final_warning:+$final_warning }$images_warning"
   fi
   create_wrapper
   if [[ -n "$final_warning" ]]; then

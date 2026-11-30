@@ -1848,3 +1848,14 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - GentleFall: 503 imágenes, 5 con texto; 0 modificadas por seguridad.
 - Prueba sintética `START` → `INICIO` correcta.
 - Suite **484 passed, 4 skipped**; shellcheck limpio.
+
+---
+
+## Fase 16.13 — Imágenes en la UI (beta) y revisión del frontal ✅
+
+- Casilla “Traducir texto de imágenes (beta)” en la ventana Tk.
+- El flujo ejecuta scan/apply sobre la copia y no falla si las imágenes no se
+  pueden procesar.
+- Opciones y botón de captura bloqueados durante la ejecución.
+- No se pudo validar visualmente sin Xvfb; sí la lógica, sintaxis y headless.
+- Suite **484 passed, 4 skipped**; shellcheck limpio.
