@@ -80,6 +80,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 16.11 — Calidad: contexto de escena, UI y OPUS big](#fase-1611--calidad-contexto-de-escena-ui-y-opus-big)
 - [Fase 16.12 — Traducción experimental de imágenes](#fase-1612--traducción-experimental-de-imágenes)
 - [Fase 16.13 — Imágenes en la UI (beta) y revisión del frontal](#fase-1613--imágenes-en-la-ui-beta-y-revisión-del-frontal)
+- [Fase 16.14 — Extracción tolerante reforzada](#fase-1614--extracción-tolerante-reforzada)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -5933,3 +5934,36 @@ La ventana Tk incorpora:
 ### Suite
 
 `484 passed, 4 skipped`; shellcheck limpio.
+
+## Fase 16.14 — Extracción tolerante reforzada
+
+### Síntoma
+
+En Summertime, la GUI reintentó con extracción tolerante y solo toleró
+`saga`; el segundo intento volvió a fallar con el mismo módulo y terminó en
+código 9.
+
+La misma extracción ejecutada después, con el mismo proyecto y SDK, funcionó
+y produjo **38 065 unidades**.
+
+### Causa probable
+
+La copia temporal podía conservar un módulo real o parcialmente escrito en
+`game/python-packages`. `_install_tolerant_modules` no sobrescribía un
+archivo/paquete existente, así que el relleno no ganaba y el import seguía
+fallando.
+
+### Corrección
+
+- En la copia de extracción, el módulo tolerado **se sobrescribe siempre**
+  con el relleno.
+- También se reescribe el `__init__.py` de los paquetes padre.
+- Sigue siendo solo la copia temporal: el juego original no se toca.
+- Se añadió una prueba de regresión con un `saga.py` roto.
+
+### Estado
+
+- Proyecto de Summertime extraído: 38 065 unidades.
+- Al volver a abrir la GUI, el proyecto se reanuda en la etapa de traducción,
+  sin repetir la extracción.
+- Suite **484 passed, 4 skipped**; shellcheck limpio.

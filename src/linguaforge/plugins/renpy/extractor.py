@@ -975,24 +975,21 @@ def _install_tolerant_modules(
         target = root.joinpath(*parts)
         if len(parts) == 1:
             target = target.with_suffix(".py")
-            if target.exists():
-                continue
             target.parent.mkdir(parents=True, exist_ok=True)
+            # Se sobrescribe solo en la copia temporal de extracción. Si el
+            # juego trae un módulo roto, el relleno debe ganar.
             target.write_text(_STUB_SOURCE, encoding="utf-8")
         else:
             target.mkdir(parents=True, exist_ok=True)
             init = target / "__init__.py"
-            if not init.exists():
-                init.write_text(_STUB_SOURCE, encoding="utf-8")
-            # Ensure parent packages exist as stubs only if absent.
+            init.write_text(_STUB_SOURCE, encoding="utf-8")
+            # Asegura también los paquetes padre.
             parent = root
             for part in parts[:-1]:
                 parent = parent / part
-                if not parent.exists():
-                    parent.mkdir(parents=True)
+                parent.mkdir(parents=True, exist_ok=True)
                 init_parent = parent / "__init__.py"
-                if not init_parent.exists():
-                    init_parent.write_text(_STUB_SOURCE, encoding="utf-8")
+                init_parent.write_text(_STUB_SOURCE, encoding="utf-8")
         installed.append(module)
     return installed
 

@@ -1859,3 +1859,13 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - Opciones y botón de captura bloqueados durante la ejecución.
 - No se pudo validar visualmente sin Xvfb; sí la lógica, sintaxis y headless.
 - Suite **484 passed, 4 skipped**; shellcheck limpio.
+
+---
+
+## Fase 16.14 — Extracción tolerante reforzada ✅
+
+- Los módulos de relleno ahora sobrescriben módulos rotos/parciales en la
+  copia temporal.
+- Summertime extraído correctamente: 38 065 unidades.
+- Prueba de regresión con módulo roto.
+- Suite **484 passed, 4 skipped**; shellcheck limpio.

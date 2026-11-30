@@ -289,6 +289,10 @@ def test_tolerant_modules_only_in_copy(tmp_path: Path) -> None:
     assert installed == ["saga"]
     assert (copied / "python-packages" / "saga.py").is_file()
     assert not (root / "game" / "python-packages" / "saga.py").exists()
+    broken = copied / "python-packages" / "saga.py"
+    broken.write_text("raise ImportError('roto')\n", encoding="utf-8")
+    extractor._install_tolerant_modules(copied, ["saga"])
+    assert "_LinguaForgeStub" in broken.read_text(encoding="utf-8")
     after = {
         path.relative_to(root).as_posix(): path.read_bytes()
         for path in root.rglob("*")
