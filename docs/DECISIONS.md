@@ -84,6 +84,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 16.15 — RPA-1 e imágenes empaquetadas](#fase-1615--rpa-1-e-imágenes-empaquetadas)
 - [Fase 16.16 — Hablante llamado old](#fase-1616--hablante-llamado-old)
 - [Fase 16.17 — Perfiles de rendimiento](#fase-1617--perfiles-de-rendimiento)
+- [Fase 16.18 — Checkpoints y TM por lote](#fase-1618--checkpoints-y-tm-por-lote)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -6059,13 +6060,47 @@ proyecto real:
 
 | Perfil | Tiempo |
 | --- | ---: |
-| Por defecto | 19,2 s |
-| Medio | 15,1 s |
-| Alto | 19,6 s |
-| GPU | 20,2 s (sin CUDA disponible; cayó a CPU) |
+| Por defecto | 17,5 s |
+| Medio | 13,2 s |
+| Alto | 15,6 s |
+| GPU | 18,2 s (sin CUDA disponible; cayó a CPU) |
 
 La GPU no acelera en este entorno porque falta `libcublas.so.12`; el
 fallback funciona. En una máquina con CUDA completo puede ser mucho más
 rápida.
 
 Suite **491 passed, 4 skipped**; shellcheck limpio.
+
+## Fase 16.18 — Checkpoints y TM por lote
+
+### Problema
+
+En cada lote de 32 unidades se hacía:
+
+1. serializar y escribir todo `units.json`;
+2. recorrer **todas** las unidades para grabar la TM;
+3. hacer un `commit` de SQLite por unidad.
+
+Con 70 000 unidades esto era O(n²) y explicaba parte de la lentitud.
+
+### Corrección
+
+- La TM recibe solo las unidades nuevas del lote y usa un único commit por
+  lote (`add_many`).
+- `units.json` se guarda al primer lote y luego como máximo cada ~1,5 s.
+- Al terminar se hace un guardado final.
+- La cadena de proveedores conserva su callback de checkpoint por lote y
+  añade `checkpoint_batch` sin romper llamadas antiguas.
+
+### Resultado
+
+Misma muestra de 1 000 diálogos:
+
+```text
+Por defecto: 19,2 s → 17,5 s
+Medio:       15,1 s → 13,2 s
+Alto:        19,6 s → 15,6 s
+GPU:         20,2 s → 18,2 s (fallback CPU)
+```
+
+La mejora crece con juegos grandes porque evita repetir trabajo cuadrático.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import re
+import time
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,6 +18,7 @@ from linguaforge.core.models import (
     ExtractionResult,
     InjectionReport,
     TranslationUnit,
+    UnitStatus,
 )
 from linguaforge.core.plugin_loader import (
     discover_engine_plugins,
@@ -257,23 +259,53 @@ def translate(
         glossary=project.load_glossary(),
     )
     engine_id = project.engine_id
+    recorded: set[tuple[str, str]] = set()
+    last_save = 0.0
 
-    def checkpoint(all_units: list[TranslationUnit], _number: int) -> None:
-        project.save_units(all_units, engine=engine_id)
-        tm_recorder.record(
-            all_units,
-            config.project.source_lang,
-            config.project.target_lang,
-            project=config.project.name,
-        )
+    def checkpoint_batch(
+        all_units: list[TranslationUnit],
+        _number: int,
+        batch: list[TranslationUnit],
+    ) -> None:
+        """Guarda TM solo de lo nuevo y limita el JSON a ~1,5 s.
+
+        Antes se reserializaba todo `units.json` y se recorrían todas las
+        unidades para TM en cada lote de 32; con 70 000 unidades eso era
+        O(n²). El checkpoint por lote se mantiene, pero el trabajo pesado se
+        reparte.
+        """
+        nonlocal last_save
+        pending_tm: list[TranslationUnit] = []
+        for unit in batch:
+            if unit.target is None:
+                continue
+            if unit.status not in {UnitStatus.MT, UnitStatus.REVIEWED}:
+                continue
+            key = (unit.id, unit.target)
+            if key in recorded:
+                continue
+            recorded.add(key)
+            pending_tm.append(unit)
+        if pending_tm:
+            tm_recorder.record(
+                pending_tm,
+                config.project.source_lang,
+                config.project.target_lang,
+                project=config.project.name,
+            )
+        now = time.monotonic()
+        if _number == 1 or now - last_save >= 1.5:
+            project.save_units(all_units, engine=engine_id)
+            last_save = now
 
     translated = provider_chain.translate(
         units,
         config.project.source_lang,
         config.project.target_lang,
         force=force,
-        checkpoint=checkpoint,
+        checkpoint_batch=checkpoint_batch,
     )
+    project.save_units(translated, engine=engine_id)
     warnings = list(provider_chain.warnings)
     suspicious = sum(1 for unit in translated if _looks_untranslated(unit))
     if suspicious:

@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
+from collections.abc import Sequence
 from pathlib import Path
 
 from linguaforge.core.errors import TranslationMemoryError
@@ -301,6 +302,15 @@ class TranslationMemory:
         """Inserta o actualiza una entrada y hace commit."""
         self._insert(entry)
         self._require_conn().commit()
+
+    def add_many(self, entries: Sequence[TMEntry]) -> int:
+        """Inserta varias entradas con un único commit."""
+        if not entries:
+            return 0
+        for entry in entries:
+            self._insert(entry)
+        self._require_conn().commit()
+        return len(entries)
 
     def _insert(self, entry: TMEntry) -> None:
         """Inserta o actualiza sin commit (para importaciones por lotes)."""

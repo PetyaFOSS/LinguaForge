@@ -109,6 +109,10 @@ class ProviderChain:
         *,
         force: bool = False,
         checkpoint: Callable[[list[TranslationUnit], int], None] | None = None,
+        checkpoint_batch: (
+            Callable[[list[TranslationUnit], int, list[TranslationUnit]], None]
+            | None
+        ) = None,
     ) -> list[TranslationUnit]:
         """Traduce las unidades elegibles por lotes y devuelve la lista.
 
@@ -149,7 +153,9 @@ class ProviderChain:
                     original = original_sources.get(unit.id)
                     if original is not None:
                         unit.source = original
-            if checkpoint is not None:
+            if checkpoint_batch is not None:
+                checkpoint_batch(work_units, batch_number, batch)
+            elif checkpoint is not None:
                 checkpoint(work_units, batch_number)
 
         return work_units

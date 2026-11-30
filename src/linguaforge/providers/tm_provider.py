@@ -106,7 +106,7 @@ class TMProvider(TranslationProvider):
         if self.tm is None:
             return 0
 
-        saved = 0
+        entries: list[TMEntry] = []
         for unit in units:
             if unit.target is None:
                 continue
@@ -122,7 +122,7 @@ class TMProvider(TranslationProvider):
                 if existing is not None and existing.quality == "human":
                     continue
 
-            self.tm.add(
+            entries.append(
                 TMEntry(
                     source=unit.source,
                     target=unit.target,
@@ -132,5 +132,4 @@ class TMProvider(TranslationProvider):
                     project=project,
                 )
             )
-            saved += 1
-        return saved
+        return self.tm.add_many(entries)

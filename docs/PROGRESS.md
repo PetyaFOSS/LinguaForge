@@ -1911,3 +1911,12 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - OPUS-MT usa hilos/lote según el perfil; GPU cae a CPU si falta CUDA.
 - Medición con 1 000 diálogos de Summertime.
 - Suite **491 passed, 4 skipped**; shellcheck limpio.
+
+---
+
+## Fase 16.18 — Checkpoints y TM por lote ✅
+
+- TM solo por unidades nuevas y commit único por lote.
+- `units.json` como máximo cada ~1,5 s, con guardado final.
+- Medición: 17,5 / 13,2 / 15,6 / 18,2 s para 1 000 diálogos.
+- Suite **491 passed, 4 skipped**; shellcheck limpio.
