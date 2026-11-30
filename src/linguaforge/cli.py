@@ -85,6 +85,11 @@ def _build_parser() -> _Parser:
     translate.add_argument(
         "--opus-variant", choices=["auto", "base", "big", "ru"]
     )
+    translate.add_argument(
+        "--profile",
+        choices=["default", "bajo", "medio", "alto", "gpu"],
+        default="default",
+    )
     translate.set_defaults(func=_cmd_translate)
 
     inject = sub.add_parser("inject")
@@ -749,6 +754,7 @@ def _cmd_translate(args: argparse.Namespace) -> int:
             force=args.force,
             offline=args.offline,
             opus_variant=args.opus_variant,
+            performance=args.profile,
         )
     finally:
         project.close()

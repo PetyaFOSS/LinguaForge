@@ -11,6 +11,7 @@ from typing import Any
 
 from linguaforge.core.config import Config
 from linguaforge.core.errors import EngineNotFoundError, ProviderUnavailableError
+from linguaforge.core.performance import resolve_profile
 from linguaforge.core.models import (
     DetectionResult,
     ExtractionResult,
@@ -145,6 +146,7 @@ def build_providers(
     *,
     offline: bool = False,
     opus_variant: str | None = None,
+    performance: str | None = None,
 ) -> tuple[list[TranslationProvider], TMProvider]:
     """Construye la cadena y el registrador de TM."""
     config: Config = project.config
@@ -166,8 +168,10 @@ def build_providers(
             "fuzzy_threshold": config.chain.fuzzy_threshold,
             **options,
         }
-        if provider_id == "opus_mt" and opus_variant:
-            options["variant"] = opus_variant
+        if provider_id == "opus_mt":
+            if opus_variant:
+                options["variant"] = opus_variant
+            options.update(resolve_profile(performance))
         provider = _instantiate_provider(
             provider_class,
             options,
@@ -228,6 +232,7 @@ def translate(
     force: bool = False,
     offline: bool = False,
     opus_variant: str | None = None,
+    performance: str | None = None,
 ) -> TranslateReport:
     """Traduce units.json y guarda checkpoint + TM tras cada lote."""
     units = project.load_units()
@@ -237,7 +242,11 @@ def translate(
         raise ProviderUnavailableError("la cadena de proveedores está vacía")
 
     providers, tm_recorder = build_providers(
-        project, order, offline=offline, opus_variant=opus_variant
+        project,
+        order,
+        offline=offline,
+        opus_variant=opus_variant,
+        performance=performance,
     )
     provider_chain = ProviderChain(
         providers,

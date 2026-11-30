@@ -1022,6 +1022,7 @@ run_translate() {
     handle_cancel
   fi
   local translate_cmd=(translate --project "$PROJECT" --chain "$CHAIN" --offline)
+  translate_cmd+=(--profile "${LF_PERFORMANCE:-default}")
   case "$ENGINE" in
     opus_big) translate_cmd+=(--opus-variant big) ;;
     opus_base) translate_cmd+=(--opus-variant base) ;;

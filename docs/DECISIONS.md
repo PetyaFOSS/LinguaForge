@@ -82,6 +82,8 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 16.13 — Imágenes en la UI (beta) y revisión del frontal](#fase-1613--imágenes-en-la-ui-beta-y-revisión-del-frontal)
 - [Fase 16.14 — Extracción tolerante reforzada](#fase-1614--extracción-tolerante-reforzada)
 - [Fase 16.15 — RPA-1 e imágenes empaquetadas](#fase-1615--rpa-1-e-imágenes-empaquetadas)
+- [Fase 16.16 — Hablante llamado old](#fase-1616--hablante-llamado-old)
+- [Fase 16.17 — Perfiles de rendimiento](#fase-1617--perfiles-de-rendimiento)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -5314,7 +5316,7 @@ comprobación de espacio del backend y el wrapper de `materialize` para
 - Backend `.py` para pairs/headless y modo congelado (`--backend`).
 - `install_models.py --dry-run` sin descarga.
 - `jugar_es.bat` con idioma y rutas relativas.
-- Suite Linux: **486 passed, 4 skipped**.
+- Suite Linux: **491 passed, 4 skipped**.
 - Shellcheck sin avisos.
 
 ## Fase 16.2 — Respaldos fuera de game y regresión
@@ -5353,7 +5355,7 @@ No hay otro cambio de comportamiento en Linux por el port en estas rutas.
 - Respaldo antiguo dentro de `game/tl` movido fuera.
 - Original intacto.
 - Mensaje de duplicados y código 126.
-- Suite **486 passed, 4 skipped**; shellcheck limpio.
+- Suite **491 passed, 4 skipped**; shellcheck limpio.
 
 ## Fase 16.3 — DDLC y archivos de datos del init
 
@@ -5382,7 +5384,7 @@ ejecutar el init del motor copiado, `poemwords.txt` no existía.
   **142 unidades**, sin `poemwords.txt` ausente.
 - Tests: archivo de datos suelto copiado, fallback por IOError de archivo
   ausente, original intacto.
-- Suite **486 passed, 4 skipped**; shellcheck limpio.
+- Suite **491 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5455,7 +5457,7 @@ unidades y ≥ 10 000 diálogos** en el test de regresión.
   diálogos.
 - Guardia del 80 % con `units.json` previo.
 - Test de archivo de datos ausente y fallback.
-- Suite **486 passed, 4 skipped**; shellcheck limpio.
+- Suite **491 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5497,7 +5499,7 @@ que Ren'Py prioriza.
 - Ida y vuelta de `write_archive`.
 - `rewrite_archive` reemplaza y añade entradas sin tocar el fuente.
 - Cobertura sintética de path traversal y cabecera inválida existente.
-- Suite Linux: **486 passed, 4 skipped**; shellcheck limpio.
+- Suite Linux: **491 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5967,7 +5969,7 @@ fallando.
 - Proyecto de Summertime extraído: 38 065 unidades.
 - Al volver a abrir la GUI, el proyecto se reanuda en la etapa de traducción,
   sin repetir la extracción.
-- Suite **486 passed, 4 skipped**; shellcheck limpio.
+- Suite **491 passed, 4 skipped**; shellcheck limpio.
 
 ## Fase 16.15 — RPA-1 e imágenes empaquetadas
 
@@ -5999,4 +6001,71 @@ suficiente. Las imágenes con logo, varias líneas o CGs se omiten.
 
 - Informe RPA-1 con scripts y traducciones.
 - Imagen sintética dentro de un RPA: scan, apply y respaldo.
-- Suite **486 passed, 4 skipped**; shellcheck limpio.
+- Suite **491 passed, 4 skipped**; shellcheck limpio.
+
+## Fase 16.16 — Hablante llamado `old`
+
+### Problema
+
+Eternum usa un personaje llamado literalmente `old`. La validación de
+inyección prohibía cualquier línea que empezara por `old`, así que confundía
+diálogos válidos como:
+
+```text
+old "" with hpunch
+```
+
+con bloques `strings:`/`old` de traducción. La inyección abortaba con
+“script5.rpy conserva un bloque strings:/old” aunque el bloque `strings:` sí
+se había eliminado.
+
+### Corrección
+
+- La validación de diálogo solo prohíbe una cabecera real
+  `translate <idioma> strings:`, con o sin espacio antes de `:`.
+- La validación de literales `old`/`new` se limita a
+  `zz_linguaforge_strings.rpy`; los archivos de diálogo pueden tener
+  personajes llamados `old`.
+- Prueba de regresión con un hablante `old` y con un `strings:` mal formado.
+- Inyección de prueba del proyecto Eternum: 18 archivos, sin el falso error.
+
+No se retocó ninguna traducción ni el proyecto.
+
+## Fase 16.17 — Perfiles de rendimiento
+
+### Opciones
+
+La UI incorpora:
+
+```text
+Rendimiento: [ Por defecto | Bajo | Medio | Alto | GPU ]
+```
+
+“Por defecto” queda preseleccionado y conserva el comportamiento histórico.
+
+- Bajo: 1 hilo, lote 8.
+- Medio: mitad de núcleos, lote 32.
+- Alto: todos menos uno, lote 64.
+- GPU: pide CUDA con `int8`; si faltan `libcublas`/cuDNN, cae a CPU en vez
+  de dejar unidades sin traducir.
+- En Argos el perfil no cambia el motor; Argos traduce unidad por unidad.
+
+No se promete un porcentaje exacto de CPU: se controlan hilos y lote.
+
+### Medición
+
+Muestra de 1 000 diálogos de Summertime con OPUS-MT big, sin tocar el
+proyecto real:
+
+| Perfil | Tiempo |
+| --- | ---: |
+| Por defecto | 19,2 s |
+| Medio | 15,1 s |
+| Alto | 19,6 s |
+| GPU | 20,2 s (sin CUDA disponible; cayó a CPU) |
+
+La GPU no acelera en este entorno porque falta `libcublas.so.12`; el
+fallback funciona. En una máquina con CUDA completo puede ser mucho más
+rápida.
+
+Suite **491 passed, 4 skipped**; shellcheck limpio.

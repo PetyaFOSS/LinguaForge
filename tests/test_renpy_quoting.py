@@ -144,3 +144,29 @@ def test_build_outputs_restores_tagged_month(tmp_path: Path) -> None:
     ]
     assert 'new "{#month}noviembre"' in text
     assert 'new "Normal ES"' in text
+
+
+def test_speaker_named_old_does_not_trigger_internal_validation() -> None:
+    from linguaforge.plugins.renpy.injector import (
+        _validate_dialogue_outputs,
+        _validate_generated_literals,
+    )
+
+    dialogue = (
+        "translate spanish scene_1:\n"
+        "\n"
+        '    # old "Hello"\n'
+        '    old "Hola" with hpunch\n'
+    )
+    _validate_dialogue_outputs({Path("script5.rpy"): dialogue})
+    _validate_generated_literals({Path("script5.rpy"): dialogue}, {})
+
+    with pytest.raises(InjectionError):
+        _validate_dialogue_outputs(
+            {
+                Path("script5.rpy"): (
+                    dialogue + "\ntranslate spanish strings:\n\n"
+                    '    old "X"\n    new "Y"\n'
+                )
+            }
+        )

@@ -97,6 +97,11 @@ class OpusMtProvider(TranslationProvider):
         self.compute_type = self._validate_text(
             "compute_type", config.get("compute_type", "int8")
         )
+        self.device = self._validate_text(
+            "device", config.get("device", "cpu")
+        )
+        if self.device not in {"cpu", "cuda"}:
+            raise ConfigError("providers.opus_mt.device debe ser 'cpu' o 'cuda'")
         self.max_batch_size = self._validate_int(
             "max_batch_size", config.get("max_batch_size", 32), minimum=1
         )
@@ -226,7 +231,12 @@ class OpusMtProvider(TranslationProvider):
     def _load(self) -> _Bundle:
         if self._bundle is not None:
             return self._bundle
-        key = (str(self.model_dir), self.compute_type, self.intra_threads)
+        key = (
+            str(self.model_dir),
+            self.compute_type,
+            self.intra_threads,
+            self.device,
+        )
         with _MODEL_LOCK:
             cached = _MODEL_CACHE.get(key)
             if cached is not None:
@@ -240,12 +250,24 @@ class OpusMtProvider(TranslationProvider):
             target_sp = spm.SentencePieceProcessor(
                 model_file=str(self.model_dir / "target.spm")
             )
-            translator = ct2.Translator(
-                str(self.model_dir),
-                device="cpu",
-                compute_type=self.compute_type,
-                intra_threads=self.intra_threads,
-            )
+            try:
+                translator = ct2.Translator(
+                    str(self.model_dir),
+                    device=self.device,
+                    compute_type=self.compute_type,
+                    intra_threads=self.intra_threads,
+                )
+            except Exception:
+                if self.device != "cuda":
+                    raise
+                # Si CUDA no está disponible para este modelo, se conserva la
+                # extracción en CPU en vez de dejar las unidades sin traducir.
+                translator = ct2.Translator(
+                    str(self.model_dir),
+                    device="cpu",
+                    compute_type="int8",
+                    intra_threads=0,
+                )
             bundle = _Bundle(
                 translator=translator,
                 source_sp=source_sp,
@@ -347,16 +369,34 @@ class OpusMtProvider(TranslationProvider):
                     max_batch_size=self.max_batch_size,
                 )
             except Exception as exc:
-                for unit in chunk:
-                    results.append(
-                        ProviderResult(
-                            unit_id=unit.id,
-                            text=None,
-                            confidence=0.0,
-                            error=str(exc),
+                if self.device == "cuda":
+                    # CUDA puede estar anunciado pero faltar libcublas/cuDNN.
+                    # Se reintenta en CPU una vez para no dejar el lote vacío.
+                    self.device = "cpu"
+                    self.compute_type = "int8"
+                    self._bundle = None
+                    try:
+                        bundle = self._load()
+                        translated = bundle.translator.translate_batch(
+                            source_tokens,
+                            beam_size=self.beam_size,
+                            max_batch_size=self.max_batch_size,
                         )
-                    )
-                continue
+                    except Exception as retry_exc:
+                        exc = retry_exc
+                    else:
+                        exc = None
+                if exc is not None:
+                    for unit in chunk:
+                        results.append(
+                            ProviderResult(
+                                unit_id=unit.id,
+                                text=None,
+                                confidence=0.0,
+                                error=str(exc),
+                            )
+                        )
+                    continue
 
             for unit, result in zip(chunk, translated):
                 try:

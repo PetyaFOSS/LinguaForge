@@ -371,6 +371,21 @@ def test_tolerant_imports_env_and_detection(tmp_path: Path) -> None:
         engine="argos",
         pair=pair,
     )
+    assert core.build_env(
+        {},
+        game=tmp_path / "juego",
+        sdk=tmp_path / "sdk",
+        engine="argos",
+        pair=pair,
+    )["LF_PERFORMANCE"] == "default"
+    assert core.build_env(
+        {},
+        game=tmp_path / "juego",
+        sdk=tmp_path / "sdk",
+        engine="argos",
+        pair=pair,
+        performance="alto",
+    )["LF_PERFORMANCE"] == "alto"
     assert core.tolerant_applicable(
         "El SDK no pudo cargar este juego: usa módulos propios (saga)."
     )

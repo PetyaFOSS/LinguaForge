@@ -66,8 +66,11 @@ def _is_ours(path: Path) -> bool:
         return False
 
 
+# Un hablante puede llamarse literalmente "old"; no se puede prohibir
+# cualquier línea que empiece por `old`. Lo que no debe quedar en un archivo
+# de diálogo es una cabecera `translate <idioma> strings:`.
 _FORBIDDEN_DIALOGUE_RE = re.compile(
-    r"^\ufeff?\s*(?:translate\s+\S+\s+strings:|old\b)",
+    r"^\ufeff?\s*translate\s+\S+\s+strings\s*:\s*$",
     re.MULTILINE,
 )
 
@@ -129,6 +132,8 @@ def _validate_generated_literals(
     seen_old: dict[str, tuple[str, int]] = {}
     for relative, content in outputs.items():
         if relative.suffix.lower() != ".rpy":
+            continue
+        if relative.name != "zz_linguaforge_strings.rpy":
             continue
         text = (
             content

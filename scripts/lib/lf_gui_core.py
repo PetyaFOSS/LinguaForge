@@ -251,6 +251,7 @@ def build_env(
     tolerant: bool = False,
     capture: bool = False,
     images: bool = False,
+    performance: str = "default",
     cli: str | Path | None = None,
 ) -> dict[str, str]:
     """Entorno del subproceso; no modifica el entorno del proceso actual."""
@@ -285,6 +286,7 @@ def build_env(
         env["LF_IMAGES"] = "1"
     else:
         env.pop("LF_IMAGES", None)
+    env["LF_PERFORMANCE"] = performance or "default"
     return env
 
 

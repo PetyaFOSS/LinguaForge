@@ -76,6 +76,12 @@ HELP_IMAGES = (
     "CGs se omiten para no dañar el arte. Guarda respaldo en la copia. "
     "No modifica el original ni añade lentitud al juego."
 )
+HELP_PERFORMANCE = (
+    "Perfil de rendimiento para la traducción local. Por defecto conserva "
+    "el comportamiento actual. Bajo usa un hilo; Medio y Alto usan más "
+    "núcleos; GPU intenta CTranslate2 en CUDA y, si falla, se puede volver "
+    "a Por defecto. En juegos con Argos el perfil no cambia el motor."
+)
 
 
 class LinguaForgeApp:
@@ -124,6 +130,7 @@ class LinguaForgeApp:
         self.game_engine_var = tk.BooleanVar(value=False)
         self.capture_var = tk.BooleanVar(value=False)
         self.images_var = tk.BooleanVar(value=False)
+        self.performance_var = tk.StringVar(value="Por defecto")
         self._option_widgets: list[tk.Widget] = []
         self.stage_var = tk.StringVar(value="Preparado.")
         self.eta_var = tk.StringVar(value="--:--")
@@ -324,6 +331,33 @@ class LinguaForgeApp:
         )
         images_help.grid(row=0, column=1, padx=(self.pad, 0))
         self._attach_tooltip(images_help, HELP_IMAGES)
+        ttk.Label(options, text="Rendimiento:").grid(
+            row=5, column=0, sticky="w", pady=(0, self.pad)
+        )
+        self.performance_combo = ttk.Combobox(
+            options,
+            textvariable=self.performance_var,
+            state="readonly",
+            values=["Por defecto", "Bajo", "Medio", "Alto", "GPU"],
+        )
+        self.performance_combo.grid(
+            row=5, column=1, sticky="ew", pady=(0, self.pad)
+        )
+        self.performance_combo.bind(
+            "<<ComboboxSelected>>", lambda _e: self._validate()
+        )
+        performance_help = ttk.Button(
+            options,
+            text="!",
+            width=2,
+            command=lambda: messagebox.showinfo(
+                "Rendimiento", HELP_PERFORMANCE
+            ),
+        )
+        performance_help.grid(
+            row=5, column=4, sticky="w", padx=(self.pad, 0), pady=(0, self.pad)
+        )
+        self._attach_tooltip(performance_help, HELP_PERFORMANCE)
 
         actions = ttk.Frame(main)
         actions.grid(row=2, column=0, sticky="ew", pady=(0, self.pad))
@@ -660,7 +694,11 @@ class LinguaForgeApp:
         state = "disabled" if locked else "normal"
         for widget in (self.game_entry, self.sdk_entry):
             widget.configure(state=state)
-        for widget in (self.pair_combo, self.engine_combo):
+        for widget in (
+            self.pair_combo,
+            self.engine_combo,
+            self.performance_combo,
+        ):
             widget.configure(state="disabled" if locked else "readonly")
         self.start_button.configure(state="disabled")
         self.cancel_button.configure(state="normal" if locked else "disabled")
@@ -748,6 +786,13 @@ class LinguaForgeApp:
             tolerant=tolerant,
             capture=self.capture_var.get(),
             images=self.images_var.get(),
+            performance={
+                "Por defecto": "default",
+                "Bajo": "bajo",
+                "Medio": "medio",
+                "Alto": "alto",
+                "GPU": "gpu",
+            }.get(self.performance_var.get(), "default"),
         )
         self.runner = HeadlessRunner(GUI_SCRIPT, env)
         try:
