@@ -54,6 +54,7 @@ class ImageEntry:
     width: int
     height: int
     sha256: str
+    archive: str | None = None
     regions: list[ImageRegion] = field(default_factory=list)
 
 
@@ -324,12 +325,61 @@ def _find_font(extra: Iterable[Path] = ()) -> str | None:
     return None
 
 
+def _scan_archive_images(
+    root: Path,
+    *,
+    min_confidence: float,
+    language: str,
+    limit: int | None,
+) -> list[ImageEntry]:
+    from linguaforge.plugins.renpy import rpa_extractor
+
+    game = root / "game" if (root / "game").is_dir() else root
+    entries: list[ImageEntry] = []
+    with tempfile.TemporaryDirectory(prefix="linguaforge-rpa-images-") as tmp:
+        temporary_root = Path(tmp)
+        for archive in sorted(game.rglob("*.rpa")):
+            try:
+                index = rpa_extractor.read_index(archive)
+            except (rpa_extractor.RpaError, OSError):
+                continue
+            for name, item in sorted(index.items()):
+                if Path(name).suffix.lower() not in SUFFIXES:
+                    continue
+                if limit is not None and len(entries) >= limit:
+                    return entries
+                safe = Path(name)
+                if safe.is_absolute() or ".." in safe.parts:
+                    continue
+                destination = temporary_root / "game" / safe
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    destination.write_bytes(
+                        rpa_extractor.read_entry(archive, item)
+                    )
+                except (rpa_extractor.RpaError, OSError):
+                    continue
+                entry = scan_image(
+                    destination,
+                    min_confidence=min_confidence,
+                    language=language,
+                )
+                if not entry.regions:
+                    continue
+                relative = Path("game") / safe
+                entry.path = relative.as_posix()
+                entry.archive = archive.relative_to(root).as_posix()
+                entries.append(entry)
+    return entries
+
+
 def scan_root(
     root: Path,
     *,
     min_confidence: float = DEFAULT_MIN_CONFIDENCE,
     limit: int | None = None,
     language: str = "eng",
+    include_rpa: bool = False,
 ) -> list[ImageEntry]:
     entries: list[ImageEntry] = []
     for path in find_images(root, limit=limit):
@@ -338,6 +388,17 @@ def scan_root(
         )
         if entry.regions:
             entries.append(entry)
+    if include_rpa:
+        remaining = None if limit is None else max(0, limit - len(entries))
+        if remaining != 0:
+            entries.extend(
+                _scan_archive_images(
+                    root,
+                    min_confidence=min_confidence,
+                    language=language,
+                    limit=remaining,
+                )
+            )
     return entries
 
 
@@ -371,6 +432,7 @@ def load_report(path: Path) -> list[ImageEntry]:
                 width=int(item["width"]),
                 height=int(item["height"]),
                 sha256=item.get("sha256", ""),
+                archive=item.get("archive"),
                 regions=regions,
             )
         )
@@ -495,8 +557,8 @@ def apply_scan(
         if relative.is_absolute() or ".." in relative.parts:
             errors.append(f"{entry.path}: ruta no segura")
             continue
-        source = (root / relative).resolve()
-        if root not in source.parents and source != root:
+        destination = (root / relative).resolve()
+        if root not in destination.parents and destination != root:
             errors.append(f"{entry.path}: fuera de la carpeta del juego")
             continue
         if not _is_applicable(entry, only_safe):
@@ -506,12 +568,37 @@ def apply_scan(
         if dry_run:
             written += len(regions)
             continue
+        temporary_source: Path | None = None
         try:
+            if entry.archive:
+                from linguaforge.plugins.renpy import rpa_extractor
+
+                archive_path = (root / entry.archive).resolve()
+                if root not in archive_path.parents and archive_path != root:
+                    raise ValueError("archivo RPA fuera de la copia")
+                entry_name = relative.as_posix()
+                if entry_name.startswith("game/"):
+                    entry_name = entry_name[5:]
+                index = rpa_extractor.read_index(archive_path)
+                item = index.get(entry_name)
+                if item is None:
+                    raise ValueError("la imagen ya no está en el RPA")
+                handle = tempfile.NamedTemporaryFile(
+                    suffix=Path(entry_name).suffix, delete=False
+                )
+                handle.write(rpa_extractor.read_entry(archive_path, item))
+                handle.close()
+                temporary_source = Path(handle.name)
+                source = temporary_source
+            else:
+                source = destination
+                if not source.is_file():
+                    raise ValueError("la imagen no existe en la copia")
             backup = backup_root / relative
             if not backup.is_file():
                 backup.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, backup)
-            temporary = source.with_name(source.name + ".lf-tmp")
+            temporary = destination.with_name(destination.name + ".lf-tmp")
             applied = render_entry(
                 source,
                 temporary,
@@ -520,12 +607,13 @@ def apply_scan(
                     width=entry.width,
                     height=entry.height,
                     sha256=entry.sha256,
+                    archive=entry.archive,
                     regions=regions,
                 ),
                 font_path=font_path,
             )
             if applied:
-                temporary.replace(source)
+                temporary.replace(destination)
                 written += applied
             else:
                 temporary.unlink(missing_ok=True)
@@ -533,6 +621,9 @@ def apply_scan(
         except Exception as exc:
             errors.append(f"{entry.path}: {exc}")
             skipped += 1
+        finally:
+            if temporary_source is not None:
+                temporary_source.unlink(missing_ok=True)
     return written, skipped, errors
 
 

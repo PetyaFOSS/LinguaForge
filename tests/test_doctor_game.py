@@ -231,3 +231,22 @@ def test_font_coverage_marks_unreadable_fonts(tmp_path: Path) -> None:
     from linguaforge.plugins.renpy.game_report import render_text
 
     assert "Fuentes no legibles: broken.ttf" in render_text(report)
+
+
+def test_rpa1_is_reported_and_counted(tmp_path: Path) -> None:
+    from linguaforge.plugins.renpy.rpa_extractor import write_archive
+
+    game = tmp_path / "game"
+    game.mkdir()
+    write_archive(
+        game / "archive.rpa",
+        {
+            "script.rpy": b'label start:\n    "Hi"\n',
+            "tl/spanish/common.rpy": b'translate spanish strings:\n',
+        },
+        version="RPA-1.0",
+    )
+    report = build_report(tmp_path)
+    assert report["archives"][0]["version"] == "RPA-1"
+    assert report["archives"][0]["entries"] == 2
+    assert report["translations"]["archives"] == {"spanish": 1}

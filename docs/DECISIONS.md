@@ -81,6 +81,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 16.12 — Traducción experimental de imágenes](#fase-1612--traducción-experimental-de-imágenes)
 - [Fase 16.13 — Imágenes en la UI (beta) y revisión del frontal](#fase-1613--imágenes-en-la-ui-beta-y-revisión-del-frontal)
 - [Fase 16.14 — Extracción tolerante reforzada](#fase-1614--extracción-tolerante-reforzada)
+- [Fase 16.15 — RPA-1 e imágenes empaquetadas](#fase-1615--rpa-1-e-imágenes-empaquetadas)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -5313,7 +5314,7 @@ comprobación de espacio del backend y el wrapper de `materialize` para
 - Backend `.py` para pairs/headless y modo congelado (`--backend`).
 - `install_models.py --dry-run` sin descarga.
 - `jugar_es.bat` con idioma y rutas relativas.
-- Suite Linux: **484 passed, 4 skipped**.
+- Suite Linux: **486 passed, 4 skipped**.
 - Shellcheck sin avisos.
 
 ## Fase 16.2 — Respaldos fuera de game y regresión
@@ -5352,7 +5353,7 @@ No hay otro cambio de comportamiento en Linux por el port en estas rutas.
 - Respaldo antiguo dentro de `game/tl` movido fuera.
 - Original intacto.
 - Mensaje de duplicados y código 126.
-- Suite **484 passed, 4 skipped**; shellcheck limpio.
+- Suite **486 passed, 4 skipped**; shellcheck limpio.
 
 ## Fase 16.3 — DDLC y archivos de datos del init
 
@@ -5381,7 +5382,7 @@ ejecutar el init del motor copiado, `poemwords.txt` no existía.
   **142 unidades**, sin `poemwords.txt` ausente.
 - Tests: archivo de datos suelto copiado, fallback por IOError de archivo
   ausente, original intacto.
-- Suite **484 passed, 4 skipped**; shellcheck limpio.
+- Suite **486 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5454,7 +5455,7 @@ unidades y ≥ 10 000 diálogos** en el test de regresión.
   diálogos.
 - Guardia del 80 % con `units.json` previo.
 - Test de archivo de datos ausente y fallback.
-- Suite **484 passed, 4 skipped**; shellcheck limpio.
+- Suite **486 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5496,7 +5497,7 @@ que Ren'Py prioriza.
 - Ida y vuelta de `write_archive`.
 - `rewrite_archive` reemplaza y añade entradas sin tocar el fuente.
 - Cobertura sintética de path traversal y cabecera inválida existente.
-- Suite Linux: **484 passed, 4 skipped**; shellcheck limpio.
+- Suite Linux: **486 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5966,4 +5967,36 @@ fallando.
 - Proyecto de Summertime extraído: 38 065 unidades.
 - Al volver a abrir la GUI, el proyecto se reanuda en la etapa de traducción,
   sin repetir la extracción.
-- Suite **484 passed, 4 skipped**; shellcheck limpio.
+- Suite **486 passed, 4 skipped**; shellcheck limpio.
+
+## Fase 16.15 — RPA-1 e imágenes empaquetadas
+
+### RPA-1
+
+El lector ya soportaba RPA-1, pero el informe `doctor-game` lo trataba como
+formato desconocido y no contaba sus scripts, traducciones ni fuentes. Se
+corrigieron las cuatro comprobaciones para aceptar RPA-1 junto a RPA-2/3.
+
+### Imágenes dentro de RPA
+
+`images scan` acepta ahora:
+
+```bash
+linguaforge images scan --project ... --include-rpa
+```
+
+- extrae temporalmente las imágenes del `.rpa` para OCR;
+- guarda en el informe la ruta del RPA y la ruta interna;
+- `images apply` lee la imagen del RPA de la copia, la re-renderiza y escribe
+  una **imagen física** en `game/...`, que Ren'Py prioriza sobre el RPA;
+- no reescribe el `.rpa` ni el original;
+- guarda respaldo en `linguaforge_backups/images/`.
+
+Sigue siendo conservador: una etiqueta única, fondo plano y confianza
+suficiente. Las imágenes con logo, varias líneas o CGs se omiten.
+
+### Pruebas
+
+- Informe RPA-1 con scripts y traducciones.
+- Imagen sintética dentro de un RPA: scan, apply y respaldo.
+- Suite **486 passed, 4 skipped**; shellcheck limpio.

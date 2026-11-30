@@ -121,6 +121,7 @@ def _build_parser() -> _Parser:
     images_scan.add_argument("--output")
     images_scan.add_argument("--offline", action="store_true")
     images_scan.add_argument("--ocr-language")
+    images_scan.add_argument("--include-rpa", action="store_true")
     images_scan.set_defaults(func=_cmd_images_scan)
     images_apply = images_sub.add_parser("apply")
     images_apply.add_argument("--project", required=True)
@@ -905,6 +906,7 @@ def _cmd_images_scan(args: argparse.Namespace) -> int:
             min_confidence=args.min_confidence,
             limit=args.limit,
             language=ocr_language,
+            include_rpa=args.include_rpa,
         )
         translate_image_entries(project, entries, offline=args.offline)
         payload = report_payload(entries, root)

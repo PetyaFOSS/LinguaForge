@@ -104,7 +104,7 @@ def _archive_info(path: Path, root: Path) -> dict[str, Any]:
         "rpyc_without_rpy": 0,
         "error": "",
     }
-    if version not in {"RPA-2", "RPA-3"}:
+    if version not in {"RPA-1", "RPA-2", "RPA-3"}:
         return info
     try:
         index = rpa_extractor.read_index(path)
@@ -239,7 +239,7 @@ def _scan_imports(texts: list[str]) -> dict[str, list[str]]:
 def _archive_texts(archives: list[Path]) -> list[str]:
     texts: list[str] = []
     for archive in archives:
-        if _header_version(archive) not in {"RPA-2", "RPA-3"}:
+        if _header_version(archive) not in {"RPA-1", "RPA-2", "RPA-3"}:
             continue
         try:
             index = rpa_extractor.read_index(archive)
@@ -268,7 +268,7 @@ def _translations(script_root: Path, archives: list[Path]) -> dict[str, Any]:
             pass
     packed: Counter[str] = Counter()
     for archive in archives:
-        if _header_version(archive) not in {"RPA-2", "RPA-3"}:
+        if _header_version(archive) not in {"RPA-1", "RPA-2", "RPA-3"}:
             continue
         try:
             index = rpa_extractor.read_index(archive)
@@ -377,7 +377,7 @@ def _font_records(
                     data = None
                 yield path.name, _relative(path, base), data
     for archive in archives:
-        if _header_version(archive) not in {"RPA-2", "RPA-3"}:
+        if _header_version(archive) not in {"RPA-1", "RPA-2", "RPA-3"}:
             continue
         try:
             index = rpa_extractor.read_index(archive)

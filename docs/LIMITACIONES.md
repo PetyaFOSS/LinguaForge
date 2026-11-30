@@ -110,8 +110,9 @@ lista de funciones futuras ni una promesa de cobertura.
   durante la partida.
 - Solo se reemplazan etiquetas únicas con fondo plano y alta confianza; los
   logos, menús compuestos y CGs se omiten para no dañar el arte.
-- Las imágenes dentro de `.rpa` todavía no se escanean; se necesitan imágenes
-  sueltas en `game/`.
+- Las imágenes dentro de `.rpa` se pueden escanear con `--include-rpa`; el
+  modo es más lento porque extrae temporalmente las imágenes. Sin ese flag
+  solo se leen las imágenes sueltas de `game/`.
 - El texto artístico puede requerir inpainting o edición manual.
 
 

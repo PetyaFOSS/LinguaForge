@@ -93,3 +93,41 @@ def test_apply_skips_multiple_regions(tmp_path: Path) -> None:
     assert skipped == 1
     assert errors == []
     assert image.read_bytes() == before
+
+
+@pytest.mark.skipif(
+    shutil.which("tesseract") is None, reason="Tesseract no instalado"
+)
+def test_scan_and_apply_image_inside_rpa(tmp_path: Path) -> None:
+    from linguaforge.plugins.renpy.rpa_extractor import write_archive
+
+    source = tmp_path / "start.png"
+    _synthetic(source)
+    game = tmp_path / "original" / "game"
+    game.mkdir(parents=True)
+    write_archive(
+        game / "archive.rpa",
+        {"images/start.png": source.read_bytes()},
+        version="RPA-3.0",
+    )
+
+    entries = image_translation.scan_root(
+        tmp_path / "original", include_rpa=True
+    )
+    assert len(entries) == 1
+    entry = entries[0]
+    assert entry.archive == "game/archive.rpa"
+    assert entry.path == "game/images/start.png"
+    entry.regions[0].target = "INICIO"
+
+    copy = tmp_path / "copy"
+    (copy / "game").mkdir(parents=True)
+    shutil.copy2(game / "archive.rpa", copy / "game" / "archive.rpa")
+    written, skipped, errors = image_translation.apply_scan(
+        copy, [entry], only_safe=True
+    )
+    assert (written, skipped, errors) == (1, 0, [])
+    assert (copy / "game" / "images" / "start.png").is_file()
+    assert (
+        copy / "linguaforge_backups" / "images" / "game" / "images" / "start.png"
+    ).is_file()
