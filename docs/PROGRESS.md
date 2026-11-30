@@ -1869,3 +1869,17 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - Summertime extraído correctamente: 38 065 unidades.
 - Prueba de regresión con módulo roto.
 - Suite **484 passed, 4 skipped**; shellcheck limpio.
+
+---
+
+## Cierre de Summertime ✅
+
+- Extracción con el motor del juego y tolerante reforzada: **38 065**
+  unidades (37 164 diálogo + 901 strings).
+- Traducción con OPUS-MT big: 38 063 con destino; 2 líneas que son solo
+  un espacio quedan pendientes y no afectan al juego.
+- Copia creada e inyectada; wrapper `jugar_es.sh`/`jugar_es.bat`.
+- Lint con el motor del juego: **0**; 37 164 bloques de diálogo traducidos.
+- Sonda de ejecución: preferencia `spanish`, 37 162 nodos con texto y 901
+  cadenas cargadas.
+- El original no se tocó.
