@@ -42,3 +42,37 @@ unidades en cada lote, lo que era O(n²).
 
 Argos traduce unidad por unidad y no usa lotes; para velocidad conviene
 OPUS-MT. El perfil no cambia el comportamiento interno de Argos.
+
+
+## Lotes adaptativos
+
+Con un perfil distinto de `Por defecto`, los lotes se cortan también por
+cantidad de caracteres, no solo por número de unidades. Una línea muy larga
+no obliga a procesar un lote entero con relleno excesivo.
+
+## Deduplicación
+
+Se agrupan diálogos con el mismo texto, hablante y contexto anterior. El
+proveedor traduce el representante y el resultado se copia a los duplicados.
+No se agrupan hablantes distintos. Las cadenas de interfaz ya compartían id
+por hash.
+
+En una prueba con duplicados reales, el proveedor recibió una sola llamada
+por línea repetida. El `units.json` conserva todas las unidades.
+
+## Multiproceso: prueba real
+
+Se dividió la misma muestra de 1 000 diálogos en proyectos temporales y se
+ejecutaron procesos en paralelo. Tiempos de pared:
+
+| Procesos | Perfil | Tiempo |
+| ---: | --- | ---: |
+| 1 | Medio | 14 s |
+| 2 | Medio | 16 s |
+| 4 | Medio | 228 s |
+| 2 | Bajo | 40 s |
+| 4 | Bajo | 24 s |
+
+En este equipo el multiproceso **no mejora** el tiempo: compite por CPU,
+memoria y carga de modelos. Por eso no se activa por defecto ni se integra
+todavía; queda como experimento documentado.

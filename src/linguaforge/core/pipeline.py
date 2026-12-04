@@ -173,7 +173,10 @@ def build_providers(
         if provider_id == "opus_mt":
             if opus_variant:
                 options["variant"] = opus_variant
-            options.update(resolve_profile(performance))
+            profile_options = resolve_profile(performance)
+            profile_options.pop("chain_batch_size", None)
+            profile_options.pop("adaptive_batches", None)
+            options.update(profile_options)
         provider = _instantiate_provider(
             provider_class,
             options,
@@ -227,6 +230,37 @@ def _looks_untranslated(unit: TranslationUnit) -> bool:
     return english >= 2 and english > spanish
 
 
+
+
+def _dedupe_translation_units(
+    units: list[TranslationUnit],
+    *,
+    force: bool,
+) -> tuple[list[TranslationUnit], list[tuple[TranslationUnit, TranslationUnit]]]:
+    """Agrupa diálogos idénticos del mismo hablante.
+
+    Las cadenas de interfaz ya comparten id por hash; los diálogos no. Se
+    conserva el contexto del representante y se copia el resultado a los
+    duplicados. No se agrupan hablantes distintos.
+    """
+    representatives: list[TranslationUnit] = []
+    aliases: list[tuple[TranslationUnit, TranslationUnit]] = []
+    seen: dict[tuple[str, str | None, str], TranslationUnit] = {}
+    for unit in units:
+        eligible = force or unit.status in {UnitStatus.PENDING, UnitStatus.ERROR}
+        if not eligible or unit.kind != "dialogue" or not unit.source.strip():
+            representatives.append(unit)
+            continue
+        key = (unit.source, unit.speaker, unit.context_prev or "")
+        representative = seen.get(key)
+        if representative is None:
+            seen[key] = unit
+            representatives.append(unit)
+        else:
+            aliases.append((unit, representative))
+    return representatives, aliases
+
+
 def translate(
     project: Project,
     *,
@@ -250,14 +284,21 @@ def translate(
         opus_variant=opus_variant,
         performance=performance,
     )
+    profile_config = resolve_profile(performance)
+    batch_size = int(
+        profile_config.get("chain_batch_size", config.chain.batch_size)
+    )
+    adaptive_batches = bool(profile_config.get("adaptive_batches", False))
     provider_chain = ProviderChain(
         providers,
         order=[provider.id for provider in providers],
         fuzzy_threshold=config.chain.fuzzy_threshold,
-        batch_size=config.chain.batch_size,
+        batch_size=batch_size,
         max_workers=config.chain.max_workers,
         glossary=project.load_glossary(),
+        adaptive_batches=adaptive_batches,
     )
+    representatives, aliases = _dedupe_translation_units(units, force=force)
     engine_id = project.engine_id
     recorded: set[tuple[str, str]] = set()
     last_save = 0.0
@@ -293,27 +334,46 @@ def translate(
                 config.project.target_lang,
                 project=config.project.name,
             )
+        # Propaga lo ya traducido a los duplicados del lote antes de
+        # guardar, para que el JSON mantenga todas las unidades.
+        batch_ids = {unit.id for unit in batch}
+        for duplicate, representative in aliases:
+            if representative.id in batch_ids and representative.target:
+                duplicate.target = representative.target
+                duplicate.status = representative.status
+                duplicate.provider = representative.provider
+                duplicate.confidence = representative.confidence
         now = time.monotonic()
         if _number == 1 or now - last_save >= 1.5:
-            project.save_units(all_units, engine=engine_id)
+            project.save_units(units, engine=engine_id)
             last_save = now
 
     translated = provider_chain.translate(
-        units,
+        representatives,
         config.project.source_lang,
         config.project.target_lang,
         force=force,
         checkpoint_batch=checkpoint_batch,
     )
-    project.save_units(translated, engine=engine_id)
+    for duplicate, representative in aliases:
+        if representative.target:
+            duplicate.target = representative.target
+            duplicate.status = representative.status
+            duplicate.provider = representative.provider
+            duplicate.confidence = representative.confidence
+    project.save_units(units, engine=engine_id)
     warnings = list(provider_chain.warnings)
-    suspicious = sum(1 for unit in translated if _looks_untranslated(unit))
+    if aliases:
+        warnings.append(
+            f"deduplicadas: {len(aliases)} líneas repetidas del mismo hablante"
+        )
+    suspicious = sum(1 for unit in units if _looks_untranslated(unit))
     if suspicious:
         warnings.append(
             f"calidad: {suspicious} unidades podrían seguir en inglés o sin "
             "traducir; revisa con `review` o reintenta con otro proveedor"
         )
-    return TranslateReport(units=translated, warnings=warnings)
+    return TranslateReport(units=units, warnings=warnings)
 
 
 def review_import(

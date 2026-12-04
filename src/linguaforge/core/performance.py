@@ -41,22 +41,30 @@ def resolve_profile(name: str | None) -> dict[str, Any]:
             "intra_threads": 1,
             "max_batch_size": 8,
             "device": "cpu",
+            "chain_batch_size": 8,
+            "adaptive_batches": True,
         }
     if key == "medio":
         return {
             "intra_threads": max(1, cores // 2),
             "max_batch_size": 32,
             "device": "cpu",
+            "chain_batch_size": 32,
+            "adaptive_batches": True,
         }
     if key == "alto":
         return {
             "intra_threads": max(1, cores - 1),
             "max_batch_size": 64,
             "device": "cpu",
+            "chain_batch_size": 64,
+            "adaptive_batches": True,
         }
     return {
         "intra_threads": 0,
         "max_batch_size": 64,
         "device": "cuda",
         "compute_type": "int8",
+        "chain_batch_size": 64,
+        "adaptive_batches": True,
     }

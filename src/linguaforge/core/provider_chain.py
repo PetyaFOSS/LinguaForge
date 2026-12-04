@@ -6,7 +6,7 @@ import concurrent.futures
 import logging
 import math
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from linguaforge.core import placeholders
@@ -52,6 +52,8 @@ class ProviderChain:
         batch_size: int = 32,
         max_workers: int = 1,
         glossary: Glossary | None = None,
+        adaptive_batches: bool = False,
+        batch_char_limit: int = 6000,
         request_timeout: float = 30.0,
         retry_backoff: Sequence[float] = (1.0, 2.0, 4.0),
         sleep: Callable[[float], None] = time.sleep,
@@ -63,11 +65,15 @@ class ProviderChain:
             raise ValueError("batch_size debe ser >= 1")
         if max_workers < 1:
             raise ValueError("max_workers debe ser >= 1")
+        if batch_char_limit < 1:
+            raise ValueError("batch_char_limit debe ser >= 1")
 
         self.providers = self._order_providers(providers, order)
         self.fuzzy_threshold = fuzzy_threshold
         self.batch_size = batch_size
         self.max_workers = max_workers
+        self.adaptive_batches = adaptive_batches
+        self.batch_char_limit = batch_char_limit
         self.glossary = glossary
         self.request_timeout = request_timeout
         self.retry_backoff = tuple(retry_backoff)
@@ -129,11 +135,10 @@ class ProviderChain:
             else [unit for unit in work_units if unit.status in _REPROCESSABLE_STATUSES]
         )
 
-        for batch_number, start in enumerate(
-            range(0, len(eligible), self.batch_size),
+        for batch_number, batch in enumerate(
+            self._iter_batches(eligible),
             start=1,
         ):
-            batch = eligible[start : start + self.batch_size]
             # Para cadenas cuya clave de inyección está en el idioma base,
             # `mt_source` guarda el texto que sí debe traducirse (por ejemplo
             # el inglés incluido por el juego). El proveedor ve ese texto y
@@ -159,6 +164,30 @@ class ProviderChain:
                 checkpoint(work_units, batch_number)
 
         return work_units
+
+    def _iter_batches(
+        self, units: Sequence[TranslationUnit]
+    ) -> Iterable[list[TranslationUnit]]:
+        """Lotes fijos o adaptados por cantidad de caracteres."""
+        if not self.adaptive_batches:
+            for start in range(0, len(units), self.batch_size):
+                yield list(units[start : start + self.batch_size])
+            return
+        batch: list[TranslationUnit] = []
+        chars = 0
+        for unit in units:
+            size = len(unit.source or "")
+            if batch and (
+                len(batch) >= self.batch_size
+                or chars + size > self.batch_char_limit
+            ):
+                yield batch
+                batch = []
+                chars = 0
+            batch.append(unit)
+            chars += size
+        if batch:
+            yield batch
 
     # ----------------------------------------------------------- internos
 

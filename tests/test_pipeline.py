@@ -188,3 +188,71 @@ def test_untranslated_detection_is_conservative() -> None:
     assert not _looks_untranslated(
         TranslationUnit(id="d", source="Sayori", target="Sayori")
     )
+
+
+def test_dedupe_repeated_dialogue_same_speaker() -> None:
+    from linguaforge.core.models import TranslationUnit, UnitStatus
+    from linguaforge.core.pipeline import _dedupe_translation_units
+
+    units = [
+        TranslationUnit(
+            id="a",
+            source="Same line",
+            speaker="e",
+            context_prev="before",
+            status=UnitStatus.PENDING,
+        ),
+        TranslationUnit(
+            id="b",
+            source="Same line",
+            speaker="e",
+            context_prev="before",
+            status=UnitStatus.PENDING,
+        ),
+        TranslationUnit(
+            id="c",
+            source="Same line",
+            speaker="other",
+            context_prev="before",
+            status=UnitStatus.PENDING,
+        ),
+    ]
+    representatives, aliases = _dedupe_translation_units(units, force=False)
+    assert [unit.id for unit in representatives] == ["a", "c"]
+    assert [(duplicate.id, representative.id) for duplicate, representative in aliases] == [
+        ("b", "a")
+    ]
+
+
+def test_translate_dedupes_same_line_and_fans_out(
+    tmp_path: Path, sample_game: Path, monkeypatch
+) -> None:
+    _install_fake_provider(tmp_path, monkeypatch)
+    log = tmp_path / "calls.log"
+    monkeypatch.setenv("FAKE_PROVIDER_LOG", str(log))
+    project = Project.create(tmp_path / "proj", sample_game)
+    project.save_units(
+        [
+            TranslationUnit(
+                "a", "Same line", speaker="e", context_prev="before"
+            ),
+            TranslationUnit(
+                "b", "Same line", speaker="e", context_prev="before"
+            ),
+            TranslationUnit(
+                "c", "Other line", speaker="e", context_prev="before"
+            ),
+        ],
+        engine="test",
+    )
+    try:
+        report = pipeline.translate(project, chain=["fake"])
+        assert len(log.read_text(encoding="utf-8").splitlines()) == 2
+        assert [unit.target for unit in report.units] == [
+            "FAKE:Same line",
+            "FAKE:Same line",
+            "FAKE:Other line",
+        ]
+        assert all(unit.status is UnitStatus.MT for unit in report.units)
+    finally:
+        project.close()
