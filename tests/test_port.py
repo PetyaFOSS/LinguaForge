@@ -74,3 +74,40 @@ def test_entrypoint_backend_contract_without_bash() -> None:
     )
     assert completed.returncode == 0
     assert "argos|" in completed.stdout
+
+
+def test_backend_writes_unix_launcher_for_multiplatform_copy(tmp_path: Path) -> None:
+    if not BACKEND.is_file():
+        return
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("lf_gui_backend", BACKEND)
+    assert spec is not None and spec.loader is not None
+    backend = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(backend)
+
+    copy = tmp_path / "DDLC_es"
+    copy.mkdir()
+    (copy / "DDLC.exe").write_bytes(b"MZ")
+    launcher = copy / "DDLC.sh"
+    launcher.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    launcher.chmod(0o644)
+    native = copy / "lib" / "linux-x86_64" / "DDLC"
+    native.parent.mkdir(parents=True)
+    native.write_bytes(b"\x7fELF")
+    native.chmod(0o644)
+
+    wrapper = backend._write_launcher(copy, "spanish")
+    assert wrapper.name == "jugar_es.bat"
+
+    unix = copy / "jugar_es.sh"
+    assert unix.is_file()
+    assert os.access(unix, os.X_OK)
+    text = unix.read_text(encoding="utf-8")
+    assert "export RENPY_LANGUAGE=spanish" in text
+    assert "chmod +x ./DDLC.sh" in text
+    assert "exec ./DDLC.sh" in text
+
+    bat = wrapper.read_text(encoding="utf-8")
+    assert "RENPY_LANGUAGE=spanish" in bat
+    assert "DDLC.exe" in bat

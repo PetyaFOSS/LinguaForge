@@ -1971,3 +1971,13 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - Backend de progreso tolerante a lecturas concurrentes.
 - DDLC Windows/Wine: 11 465 unidades traducidas e inyectadas sin WinError 5.
 - Suite **496 passed, 4 skipped**; shellcheck limpio.
+
+---
+
+## Fase 16.24 — Lanzador Linux y OpenGL en Wine ✅
+
+- Confirmado que el error GL afecta también al DDLC original bajo Wine.
+- Copias multiplataforma generan `jugar_es.sh` y reparan permisos.
+- «Abrir juego» usa el binario Linux bajo Wine; en Windows usa el `.bat`.
+- DDLC: menú en español y 11 465 unidades.
+- Suite **498 passed, 4 skipped**; shellcheck limpio.

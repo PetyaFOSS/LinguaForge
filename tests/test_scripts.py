@@ -197,6 +197,27 @@ def test_headless_with_fake_sdk(tmp_path: Path) -> None:
     assert (tmp_path / "copy" / "game" / "tl" / "spanish").is_dir()
 
 
+def test_headless_repairs_missing_exec_bit(tmp_path: Path) -> None:
+    game = prepare_game(tmp_path)
+    (game / "game.sh").chmod(0o644)
+    sdk = fake_sdk(tmp_path)
+    completed = subprocess.run(
+        [str(GUI), "--headless"],
+        cwd=ROOT,
+        env=gui_env(tmp_path, game, sdk),
+        capture_output=True,
+        text=True,
+        timeout=900,
+    )
+    assert completed.returncode == 0, completed.stderr
+    wrapper = tmp_path / "copy" / "jugar_es.sh"
+    assert wrapper.is_file()
+    text = wrapper.read_text(encoding="utf-8")
+    assert "chmod +x ./game.sh" in text
+    assert "exec ./game.sh" in text
+    assert os.access(tmp_path / "copy" / "game.sh", os.X_OK)
+
+
 def test_cancel_and_resume(tmp_path: Path) -> None:
     game = prepare_game(tmp_path)
     sdk = fake_sdk(tmp_path)

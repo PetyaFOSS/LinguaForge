@@ -90,6 +90,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 16.21 — Correcciones del portable Windows](#fase-1621--correcciones-del-portable-windows)
 - [Fase 16.22 — WinError 193 y fallback del motor](#fase-1622--winerror-193-y-fallback-del-motor)
 - [Fase 16.23 — WinError 5 y guardado concurrente](#fase-1623--winerror-5-y-guardado-concurrente)
+- [Fase 16.24 — Lanzador Linux y OpenGL en Wine](#fase-1624--lanzador-linux-y-opengl-en-wine)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -6298,3 +6299,42 @@ retener el archivo unos milisegundos.
   inyección terminadas, sin WinError 5.
 - Prueba unitaria de reintentos de `atomic_replace`.
 - La traducción y la GUI siguen funcionando en Linux/Wine.
+
+## Fase 16.24 — Lanzador Linux y OpenGL en Wine
+
+### Problema
+
+Al abrir la copia traducida de DDLC con el `.exe` de Windows bajo Wine:
+
+```text
+error: No matching GL pixel format available
+```
+
+No era un fallo de la traducción: el DDLC original, sin traducir, falla
+exactamente igual. Ren'Py 6.99/SDL2 pide un formato de píxel sin aceleración
+(`WGL_NO_ACCELERATION_ARB`) y el backend EGL de Wine solo ofrece formatos
+acelerados. En Windows nativo no ocurre.
+
+DDLC incluye binarios Linux (`DDLC.sh` y `lib/linux-*`), pero al copiar desde
+Windows/Wine se perdía el bit de ejecución y el backend solo generaba
+`jugar_es.bat`; por eso el botón «Abrir juego» terminaba arrancando el `.exe`
+bajo Wine.
+
+### Corrección
+
+- `gui_backend._write_launcher` genera también `jugar_es.sh` cuando la copia
+  trae un lanzador Linux. El script repara los permisos de `*.sh` y
+  `lib/linux-*` en cada arranque.
+- `jugar_es.sh` se escribe con LF y se marca ejecutable; `jugar_es.bat`
+  conserva CRLF.
+- Bajo Wine, «Abrir juego» convierte la ruta con `winepath -u` y ejecuta
+  `start /unix /bin/sh <script>`, sin depender del bit `+x`.
+- El GUI Linux acepta `.sh` aunque hayan perdido el permiso y lo repara.
+
+### Verificación
+
+- DDLC original bajo Wine: mismo error GL (confirma que no es la traducción).
+- DDLC traducido con `jugar_es.sh`: menú en español, sin traceback.
+- Backend Windows/Wine: 11 465 unidades, copia e inyección, wrappers
+  `jugar_es.sh` (LF, 0755) y `jugar_es.bat` (CRLF).
+- Suite **498 passed, 4 skipped**; shellcheck limpio.

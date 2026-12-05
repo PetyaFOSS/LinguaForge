@@ -36,6 +36,22 @@ def is_frozen() -> bool:
     return bool(getattr(sys, "frozen", False))
 
 
+def is_wine() -> bool:
+    """True si este proceso Windows se ejecuta bajo Wine.
+
+    Wine expone ``wine_get_version`` en ``ntdll``; Windows real no. Sirve
+    para preferir el lanzador nativo de Linux en juegos multiplataforma.
+    """
+    if not WINDOWS:
+        return False
+    try:
+        import ctypes
+
+        return hasattr(ctypes.WinDLL("ntdll"), "wine_get_version")
+    except Exception:
+        return False
+
+
 def app_root() -> Path:
     """Raíz del programa: carpeta del .exe congelado o raíz del repo."""
     if is_frozen():

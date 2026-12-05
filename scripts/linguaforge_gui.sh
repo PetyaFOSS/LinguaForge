@@ -1085,6 +1085,17 @@ verification_nonconclusive() {
     | head -n 1 >/dev/null
 }
 
+repair_native_perms() {
+  local copy="$1" launcher="${2:-}"
+  if [[ -n "$launcher" ]]; then
+    chmod +x "$launcher" 2>/dev/null || true
+  fi
+  if [[ -d "$copy/lib" ]]; then
+    find "$copy/lib" -maxdepth 2 -type f -path '*/linux-*/*' \
+      -exec chmod +x {} + 2>/dev/null || true
+  fi
+}
+
 create_wrapper() {
   local launcher="" candidate launcher_name="" exe_launcher=""
   while IFS= read -r -d '' candidate; do
@@ -1095,7 +1106,8 @@ create_wrapper() {
       launcher=$candidate
       break
     fi
-  done < <(find "$COPY" -maxdepth 1 -type f -name '*.sh' -perm -u+x ! -name 'jugar_es.sh' -print0 2>/dev/null)
+  done < <(find "$COPY" -maxdepth 1 -type f -name '*.sh' ! -name 'jugar_es.sh' -print0 2>/dev/null)
+  repair_native_perms "$COPY" "$launcher"
   while IFS= read -r -d '' candidate; do
     if [[ -z "$exe_launcher" ]]; then
       exe_launcher=$candidate
@@ -1146,6 +1158,11 @@ create_wrapper() {
       # shellcheck disable=SC2016
       printf '%s\n' 'cd "$(dirname "$0")"'
       printf 'export RENPY_LANGUAGE=%s\n' "$wrapper_lang"
+      # Las copias hechas desde Windows pueden perder el bit de ejecución.
+      printf 'chmod +x ./%s 2>/dev/null || true\n' "$launcher_name"
+      printf '%s\n' "if [ -d ./lib ]; then"
+      printf '%s\n' "  find ./lib -maxdepth 2 -type f -path '*/linux-*/*' -exec chmod +x {} + 2>/dev/null || true"
+      printf '%s\n' "fi"
       printf 'exec ./%s "$@"\n' "$launcher_name"
     } >"$COPY/jugar_es.sh"
     chmod +x "$COPY/jugar_es.sh"

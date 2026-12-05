@@ -19,6 +19,24 @@ from tkinter import filedialog, font as tkfont, messagebox, ttk
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR / "lib"))
 
+
+def _wine_unix_path(path: Path) -> str:
+    """Convierte una ruta Windows (C:\\..., Z:\\...) a ruta Unix de Wine."""
+    try:
+        completed = subprocess.run(
+            ["winepath", "-u", str(path)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        )
+        if completed.returncode == 0 and completed.stdout.strip():
+            return completed.stdout.strip()
+    except Exception:
+        pass
+    return str(path)
+
 from linguaforge import platform as portability  # noqa: E402
 
 from lf_gui_core import (  # noqa: E402
@@ -1075,6 +1093,41 @@ class LinguaForgeApp:
 
     def open_game(self, copy: str, wrapper: str) -> None:
         if wrapper and Path(wrapper).is_file():
+            target = Path(wrapper)
+            # Bajo Wine, Ren'Py 6.99 no encuentra un formato GL válido. Si el
+            # juego incluye binarios Linux, el lanzador .sh evita ese fallo.
+            if target.suffix.lower() == ".sh":
+                if os.name == "nt":
+                    if portability.is_wine():
+                        # Windows/Wine no conserva el bit +x: se ejecuta con sh.
+                        subprocess.Popen(
+                            [
+                                "cmd", "/c", "start", "", "/unix",
+                                "/bin/sh", _wine_unix_path(target),
+                            ],
+                            cwd=copy or None,
+                            start_new_session=True,
+                        )
+                        return
+                else:
+                    subprocess.Popen(
+                        ["/bin/sh", str(target)],
+                        cwd=copy or None,
+                        start_new_session=True,
+                    )
+                    return
+            elif portability.is_wine():
+                unix = target.with_name("jugar_es.sh")
+                if unix.is_file():
+                    subprocess.Popen(
+                        [
+                            "cmd", "/c", "start", "", "/unix",
+                            "/bin/sh", _wine_unix_path(unix),
+                        ],
+                        cwd=copy or None,
+                        start_new_session=True,
+                    )
+                    return
             subprocess.Popen(
                 [wrapper], cwd=copy or None, start_new_session=True
             )
