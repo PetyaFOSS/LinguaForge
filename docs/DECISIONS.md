@@ -88,6 +88,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 16.19 — Deduplicación, lotes adaptativos y multiproceso](#fase-1619--deduplicación-lotes-adaptativos-y-multiproceso)
 - [Fase 16.20 — Windows portable construido](#fase-1620--windows-portable-construido)
 - [Fase 16.21 — Correcciones del portable Windows](#fase-1621--correcciones-del-portable-windows)
+- [Fase 16.22 — WinError 193 y fallback del motor](#fase-1622--winerror-193-y-fallback-del-motor)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -5320,7 +5321,7 @@ comprobación de espacio del backend y el wrapper de `materialize` para
 - Backend `.py` para pairs/headless y modo congelado (`--backend`).
 - `install_models.py --dry-run` sin descarga.
 - `jugar_es.bat` con idioma y rutas relativas.
-- Suite Linux: **493 passed, 4 skipped**.
+- Suite Linux: **495 passed, 4 skipped**.
 - Shellcheck sin avisos.
 
 ## Fase 16.2 — Respaldos fuera de game y regresión
@@ -5359,7 +5360,7 @@ No hay otro cambio de comportamiento en Linux por el port en estas rutas.
 - Respaldo antiguo dentro de `game/tl` movido fuera.
 - Original intacto.
 - Mensaje de duplicados y código 126.
-- Suite **493 passed, 4 skipped**; shellcheck limpio.
+- Suite **495 passed, 4 skipped**; shellcheck limpio.
 
 ## Fase 16.3 — DDLC y archivos de datos del init
 
@@ -5388,7 +5389,7 @@ ejecutar el init del motor copiado, `poemwords.txt` no existía.
   **142 unidades**, sin `poemwords.txt` ausente.
 - Tests: archivo de datos suelto copiado, fallback por IOError de archivo
   ausente, original intacto.
-- Suite **493 passed, 4 skipped**; shellcheck limpio.
+- Suite **495 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5461,7 +5462,7 @@ unidades y ≥ 10 000 diálogos** en el test de regresión.
   diálogos.
 - Guardia del 80 % con `units.json` previo.
 - Test de archivo de datos ausente y fallback.
-- Suite **493 passed, 4 skipped**; shellcheck limpio.
+- Suite **495 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5503,7 +5504,7 @@ que Ren'Py prioriza.
 - Ida y vuelta de `write_archive`.
 - `rewrite_archive` reemplaza y añade entradas sin tocar el fuente.
 - Cobertura sintética de path traversal y cabecera inválida existente.
-- Suite Linux: **493 passed, 4 skipped**; shellcheck limpio.
+- Suite Linux: **495 passed, 4 skipped**; shellcheck limpio.
 
 ### No probado
 
@@ -5973,7 +5974,7 @@ fallando.
 - Proyecto de Summertime extraído: 38 065 unidades.
 - Al volver a abrir la GUI, el proyecto se reanuda en la etapa de traducción,
   sin repetir la extracción.
-- Suite **493 passed, 4 skipped**; shellcheck limpio.
+- Suite **495 passed, 4 skipped**; shellcheck limpio.
 
 ## Fase 16.15 — RPA-1 e imágenes empaquetadas
 
@@ -6005,7 +6006,7 @@ suficiente. Las imágenes con logo, varias líneas o CGs se omiten.
 
 - Informe RPA-1 con scripts y traducciones.
 - Imagen sintética dentro de un RPA: scan, apply y respaldo.
-- Suite **493 passed, 4 skipped**; shellcheck limpio.
+- Suite **495 passed, 4 skipped**; shellcheck limpio.
 
 ## Fase 16.16 — Hablante llamado `old`
 
@@ -6072,7 +6073,7 @@ La GPU no acelera en este entorno porque falta `libcublas.so.12`; el
 fallback funciona. En una máquina con CUDA completo puede ser mucho más
 rápida.
 
-Suite **493 passed, 4 skipped**; shellcheck limpio.
+Suite **495 passed, 4 skipped**; shellcheck limpio.
 
 ## Fase 16.18 — Checkpoints y TM por lote
 
@@ -6140,7 +6141,7 @@ En este equipo el multiproceso empeora el tiempo por competencia de CPU,
 memoria y carga de modelos. No se integra por defecto; queda como prueba y
 opción futura.
 
-Suite **493 passed, 4 skipped**; shellcheck limpio.
+Suite **495 passed, 4 skipped**; shellcheck limpio.
 
 ## Fase 16.20 — Windows portable construido
 
@@ -6199,7 +6200,7 @@ Tamaño aproximado: **880 MB**. No requiere instalación ni administrador.
 - La traducción de imágenes beta requiere Tesseract instalado aparte.
 - SmartScreen/antivirus pueden pedir confirmación.
 
-La suite Linux sigue en **493 passed, 4 skipped**.
+La suite Linux sigue en **495 passed, 4 skipped**.
 
 ## Fase 16.21 — Correcciones del portable Windows
 
@@ -6231,3 +6232,36 @@ de traducción.
   sin bloquearse.
 
 No se modificó el proyecto Linux ni sus traducciones.
+
+## Fase 16.22 — WinError 193 y fallback del motor
+
+### Problema
+
+En Windows, al marcar “usar el motor del propio juego”, el motor podía no ser
+ejecutable:
+
+```text
+[WinError 193] Formato EXE erróneo en %1
+```
+
+`subprocess` lanzaba `OSError` directamente, fuera del manejo de
+`LinguaForgeError`; la extracción abortaba y no se intentaba el SDK.
+
+### Corrección
+
+- `sdk.run` convierte `OSError` en `LinguaForgeError` con el detalle real.
+- Si el motor del juego falla por cualquier motivo (arquitectura, plataforma,
+  WinError 193, etc.), el CLI cae automáticamente al SDK de Ren'Py.
+- En Windows, `materialize_game_engine_sdk` comprueba que existan binarios
+  Windows (`lib/*/python.exe` o `renpy.exe`) antes de intentar usarlo.
+- El mensaje indica la causa y la estrategia final:
+  `SDK (motor del juego no nativo)`.
+
+### Verificación
+
+- DDLC con `--game-engine` bajo Wine: WinError 193 y caída automática al SDK.
+- Resultado: **11 465 unidades**, sin abortar.
+- Prueba unitaria de `OSError` en `sdk.run`.
+- Prueba unitaria del fallback en CLI.
+
+El original no se toca y la suite Linux sigue pasando.

@@ -929,3 +929,36 @@ def test_extract_windows_engine_without_wine_falls_back_to_sdk(
     project.close()
     assert code == 0
     assert "usando el SDK de Ren'Py" in captured.err
+
+
+def test_extract_game_engine_winerror_falls_back_to_sdk(
+    tmp_path: Path, sample_game: Path, monkeypatch, capsys
+) -> None:
+    project = Project.create(tmp_path / "proj_winerror", sample_game)
+    calls: list[object] = []
+
+    def fake_materialize(game_root, destination):
+        path = Path(destination)
+        path.mkdir(parents=True, exist_ok=True)
+        (path / "renpy.sh").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        return path
+
+    def fake_extract(project_obj, sdk=None):
+        calls.append(sdk)
+        if len(calls) == 1:
+            raise LinguaForgeError("[WinError 193] Formato EXE erróneo")
+        return types.SimpleNamespace(units=[], warnings=[])
+
+    monkeypatch.setattr(
+        "linguaforge.plugins.renpy.sdk.materialize_game_engine_sdk",
+        fake_materialize,
+    )
+    monkeypatch.setattr("linguaforge.cli.pipeline.extract", fake_extract)
+    code = main(
+        ["extract", "--project", str(project.path), "--game-engine"]
+    )
+    captured = capsys.readouterr()
+    project.close()
+    assert code == 0
+    assert "usando el SDK de Ren'Py" in captured.err
+    assert len(calls) == 2

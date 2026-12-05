@@ -241,6 +241,13 @@ def run(
         if hint:
             message = f"{message} {hint}"
         raise LinguaForgeError(message.strip()) from exc
+    except OSError as exc:
+        # En Windows, un motor de otra plataforma/arquitectura produce
+        # WinError 193 al intentar ejecutarlo. Se convierte en un error de
+        # LinguaForge para que la cadena pueda caer al SDK.
+        raise LinguaForgeError(
+            f"No se pudo ejecutar el SDK: {exc}"
+        ) from exc
 
     if completed.returncode != 0:
         raise LinguaForgeError(
@@ -411,6 +418,13 @@ def materialize_game_engine_sdk(
         raise LinguaForgeError(
             "el juego no incluye renpy/ y lib/; no se puede usar su motor"
         )
+    if portability.is_windows():
+        native_python = any((source / "lib").glob("*/python.exe"))
+        if not native_python and not (source / "renpy.exe").is_file():
+            raise LinguaForgeError(
+                "el motor del juego no incluye binarios de Windows; "
+                "se usará el SDK de Ren'Py"
+            )
     target.mkdir(parents=True, exist_ok=True)
     use_symlinks = portability.can_use_symlinks()
     shutil.copytree(source / "renpy", target / "renpy", symlinks=use_symlinks)

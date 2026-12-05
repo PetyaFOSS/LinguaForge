@@ -482,6 +482,30 @@ def _cmd_extract(args: argparse.Namespace) -> int:
             strategy_used = f"{label} (tolerante)"
             return result
 
+        def sdk_fallback(reason: str):
+            nonlocal strategy_used
+            configured = _configured_sdk(project)
+            sdks = discover_sdks([configured] if configured else [])
+            fallback = configured
+            if game_version is not None:
+                recommendation = recommend_sdk(game_version, sdks)
+                if recommendation is not None:
+                    fallback = str(recommendation["path"])
+            print(
+                "aviso: no se pudo usar el motor del juego "
+                f"({reason}); usando el SDK de Ren'Py",
+                file=sys.stderr,
+            )
+            result, error = run_strategy(fallback)
+            if result is None:
+                strategies.append(f"SDK: {error}")
+                result = auto_tolerant(
+                    fallback, error, "SDK (motor del juego no nativo)"
+                )
+            if result is not None:
+                strategy_used = "SDK (motor del juego no nativo)"
+            return result
+
         if args.game_engine and args.sdk:
             print(
                 "error: --game-engine y --sdk son incompatibles",
@@ -497,27 +521,9 @@ def _cmd_extract(args: argparse.Namespace) -> int:
                 materialize_game_engine_sdk(project.game_path, temp_sdk)
             except LinguaForgeError as exc:
                 strategies.append(f"motor del juego: {exc}")
-                print(
-                    "aviso: no se pudo usar el motor del juego "
-                    f"({exc}); usando el SDK de Ren'Py",
-                    file=sys.stderr,
-                )
-                configured = _configured_sdk(project)
-                sdks = discover_sdks([configured] if configured else [])
-                fallback = configured
-                if game_version is not None:
-                    recommendation = recommend_sdk(game_version, sdks)
-                    if recommendation is not None:
-                        fallback = str(recommendation["path"])
-                result, error = run_strategy(fallback)
+                result = sdk_fallback(str(exc))
                 if result is None:
-                    strategies.append(f"SDK: {error}")
-                    result = auto_tolerant(
-                        fallback, error, "SDK (motor del juego no nativo)"
-                    )
-                    if result is None:
-                        raise error  # type: ignore[misc]
-                strategy_used = "SDK (motor del juego no nativo)"
+                    raise exc
             else:
                 sdk = str(temp_sdk)
                 print(
@@ -529,6 +535,11 @@ def _cmd_extract(args: argparse.Namespace) -> int:
                 if result is None:
                     strategies.append(f"motor del juego: {error}")
                     result = auto_tolerant(sdk, error, "motor del juego")
+                    if result is None:
+                        # El motor del juego puede ser de otra plataforma
+                        # (WinError 193), tener otra arquitectura o no ser
+                        # ejecutable en Windows. El SDK incluido es el respaldo.
+                        result = sdk_fallback(str(error))
                     if result is None:
                         raise error  # type: ignore[misc]
                 if strategy_used == "SDK":

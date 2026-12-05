@@ -275,3 +275,16 @@ def test_materialize_windows_exe_without_wine_fails(
     monkeypatch.setattr(sdk.shutil, "which", lambda name: None)
     with pytest.raises(LinguaForgeError, match="Wine"):
         sdk.materialize_game_engine_sdk(game, tmp_path / "engine-copy")
+
+
+def test_run_translates_oserror_to_linguaforge_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sdk_root = _make_sdk(tmp_path / "sdk")
+
+    def boom(*args, **kwargs):
+        raise OSError("[WinError 193] Formato EXE erróneo")
+
+    monkeypatch.setattr(sdk.subprocess, "run", boom)
+    with pytest.raises(LinguaForgeError, match="WinError 193"):
+        sdk.run(sdk_root, tmp_path, ["lint"])
