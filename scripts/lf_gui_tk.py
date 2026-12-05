@@ -543,6 +543,11 @@ class LinguaForgeApp:
             self.game_var.set(values["GAME"])
         if is_sdk_folder(values.get("SDK", "")):
             self.sdk_var.set(values["SDK"])
+        if not self.sdk_var.get():
+            for candidate in sorted(portability.sdk_dir().glob("renpy-*-sdk")):
+                if is_sdk_folder(str(candidate)):
+                    self.sdk_var.set(str(candidate))
+                    break
         pair_key = values.get("PAIR", "")
         for pair in self.pairs:
             if pair.key == pair_key:

@@ -184,7 +184,8 @@ def parse_engines(text: str) -> list[Engine]:
 def _script_command(script: str | Path) -> list[str]:
     if Path(script).suffix.lower() in {".py", ".pyw"}:
         if getattr(sys, "frozen", False):
-            return [sys.executable, "--backend", str(script)]
+            backend = os.environ.get("LF_BACKEND_EXE", "").strip()
+            return [backend or sys.executable, "--backend", str(script)]
         return [sys.executable, str(script)]
     return ["bash", str(script)]
 

@@ -1931,3 +1931,15 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - Multiproceso probado con 1/2/4 procesos: no mejora en este equipo, no se
   activa por defecto.
 - Suite **493 passed, 4 skipped**; shellcheck limpio.
+
+---
+
+## Fase 16.20 — Windows portable construido ✅
+
+- Carpeta `LinguaForge-Windows-Portable` con GUI y CLI `.exe`, modelos OPUS,
+  SDK de Ren'Py y lanzadores.
+- PyInstaller bajo Wine; datos, entry points y tkinter corregidos.
+- Backend Windows completo y UTF-8.
+- Verificado bajo Wine: GUI, extracción, traducción, inyección y flujo completo.
+- Pendiente: Windows nativo, SmartScreen, GPU y Tesseract.
+- Suite **493 passed, 4 skipped**; shellcheck limpio.

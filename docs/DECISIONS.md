@@ -86,6 +86,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 16.17 — Perfiles de rendimiento](#fase-1617--perfiles-de-rendimiento)
 - [Fase 16.18 — Checkpoints y TM por lote](#fase-1618--checkpoints-y-tm-por-lote)
 - [Fase 16.19 — Deduplicación, lotes adaptativos y multiproceso](#fase-1619--deduplicación-lotes-adaptativos-y-multiproceso)
+- [Fase 16.20 — Windows portable construido](#fase-1620--windows-portable-construido)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -6139,3 +6140,62 @@ memoria y carga de modelos. No se integra por defecto; queda como prueba y
 opción futura.
 
 Suite **493 passed, 4 skipped**; shellcheck limpio.
+
+## Fase 16.20 — Windows portable construido
+
+### Resultado
+
+Se generó una carpeta nueva:
+
+```text
+/home/catp/Escritorio/LinguaForge-Windows-Portable
+```
+
+Contenido principal:
+
+```text
+LinguaForge.exe       GUI sin consola
+LinguaForgeCLI.exe    CLI con consola
+_internal/            runtime y dependencias
+models/opus-mt/       base, big y ru→es
+sdks/renpy-8.5.3-sdk  SDK de Windows
+launchers/            backend y lanzadores
+```
+
+Tamaño aproximado: **880 MB**. No requiere instalación ni administrador.
+
+### Construcción
+
+- Python 3.12 de Windows instalado bajo Wine.
+- PyInstaller 6.16 en modo carpeta.
+- Dependencias: ctranslate2, sentencepiece, numpy, Pillow.
+- Dos ejecutables: uno con consola para CLI y otro sin consola para GUI.
+- Datos de `linguaforge`, metadatos de entry points y `tkinter` incluidos.
+- Modelos y SDK copiados junto al ejecutable.
+
+### Correcciones necesarias
+
+- Los datos `linguaforge/data/glossary_slang_en_es.csv` no se incluían.
+- Los entry points de motores/proveedores no se veían sin `copy_metadata`.
+- `tkinter.font` no se incluía.
+- El entrypoint congelado buscaba `scripts/` en el directorio actual.
+- El backend Windows no tenía UTF-8 y fallaba al imprimir acentos.
+- OPUS-MT buscaba modelos en la ruta de Linux; ahora usa la carpeta portable.
+
+### Verificación bajo Wine
+
+- GUI abierta; SDK incluido autoseleccionado; OPUS base/big instalados.
+- `init` + `extract` de GentleFall: 686 unidades.
+- `translate` OPUS big: 686 con destino.
+- `inject` en copia: 9 archivos y `jugar_es.bat`.
+- Flujo completo del backend Windows: etapas 1–5 y RESULT correcto.
+- El original no se tocó.
+
+### Límites
+
+- No se probó en Windows nativo; solo Wine.
+- Argos no está incluido; se usa OPUS-MT.
+- La traducción de imágenes beta requiere Tesseract instalado aparte.
+- SmartScreen/antivirus pueden pedir confirmación.
+
+La suite Linux sigue en **493 passed, 4 skipped**.

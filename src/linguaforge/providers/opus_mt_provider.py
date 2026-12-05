@@ -54,7 +54,14 @@ def _import_sentencepiece() -> Any:
 
 
 def _default_model_root() -> Path:
-    """Directorio que usa `scripts/install_models.sh`."""
+    """Modelos: carpeta portable o la ruta histórica de Linux."""
+    try:
+        from linguaforge import platform as portability
+
+        if portability.portable_root() is not None:
+            return portability.models_dir() / "opus-mt"
+    except Exception:
+        pass
     xdg = os.environ.get("XDG_DATA_HOME")
     base = Path(xdg) if xdg else Path.home() / ".local" / "share"
     return base / "linguaforge" / "models" / "opus-mt"
