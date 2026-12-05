@@ -85,3 +85,25 @@ def test_utf8_write_and_console_detection(tmp_path: Path) -> None:
     assert target.read_bytes().decode("utf-8") == "áéíóúñ\n"
     assert port.console_needs_utf8("cp1252") is True
     assert port.console_needs_utf8("utf-8") is False
+
+
+def test_atomic_replace_retries_permission_error(tmp_path, monkeypatch) -> None:
+    from linguaforge import platform as portability
+
+    source = tmp_path / "a"
+    destination = tmp_path / "b"
+    source.write_text("nuevo", encoding="utf-8")
+    real_replace = portability.os.replace
+    attempts = {"n": 0}
+
+    def flaky(src, dst):
+        attempts["n"] += 1
+        if attempts["n"] < 3:
+            raise PermissionError(13, "Acceso denegado")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(portability.os, "replace", flaky)
+    monkeypatch.setattr(portability.time, "sleep", lambda _seconds: None)
+    portability.atomic_replace(source, destination)
+    assert attempts["n"] == 3
+    assert destination.read_text(encoding="utf-8") == "nuevo"

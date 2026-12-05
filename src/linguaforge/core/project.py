@@ -8,6 +8,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Iterable
 
+from linguaforge import platform as portability
 from linguaforge.core.config import Config, load_config
 from linguaforge.core.errors import UnitsFileError
 from linguaforge.core.glossary import Glossary, load_seed_glossary
@@ -26,10 +27,13 @@ def _atomic_write(path: Path, text: str) -> None:
     temporary = path.with_name(f".{path.name}.tmp-{os.getpid()}")
     try:
         temporary.write_text(text, encoding="utf-8", newline="")
-        os.replace(temporary, path)
+        portability.atomic_replace(temporary, path)
     finally:
-        if temporary.exists():
-            temporary.unlink(missing_ok=True)
+        try:
+            if temporary.exists():
+                temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def _toml_value(value: Any) -> str:

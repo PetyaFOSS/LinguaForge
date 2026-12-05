@@ -14,6 +14,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 from pathlib import Path
 from typing import Iterable
@@ -192,17 +193,32 @@ def collision_groups(paths: Iterable[Path | str]) -> list[list[Path]]:
     return [items for items in groups.values() if len(items) > 1]
 
 
-def atomic_replace(source: Path | str, destination: Path | str) -> None:
-    """Reemplazo atómico razonable; en Windows elimina el destino primero."""
+def atomic_replace(
+    source: Path | str,
+    destination: Path | str,
+    *,
+    retries: int = 8,
+) -> None:
+    """Reemplazo atómico con reintentos para bloqueos de Windows.
+
+    No se borra el destino antes: eso amplía la ventana de carrera con
+    antivirus, lectores de progreso o indexadores. Si Windows devuelve
+    ``PermissionError`` (WinError 5/32), se reintenta con una espera corta.
+    """
     src = Path(source)
     dst = Path(destination)
-    if is_windows():
+    last_error: OSError | None = None
+    for attempt in range(max(1, retries)):
         try:
-            if dst.exists():
-                dst.unlink()
-        except OSError:
-            pass
-    os.replace(src, dst)
+            os.replace(src, dst)
+            return
+        except OSError as exc:
+            last_error = exc
+            if attempt + 1 >= retries:
+                break
+            time.sleep(min(1.5, 0.15 * (attempt + 1)))
+    assert last_error is not None
+    raise last_error
 
 
 def write_utf8(path: Path | str, text: str, newline: str = "\n") -> None:
