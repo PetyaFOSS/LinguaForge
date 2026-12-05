@@ -195,6 +195,8 @@ def load_pairs(script: str | Path) -> list[Pair]:
         [*_script_command(script), "--list-pairs"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     return parse_pairs(completed.stdout)
@@ -205,6 +207,8 @@ def load_engines(script: str | Path) -> list[Engine]:
         [*_script_command(script), "--list-engines"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     return parse_engines(completed.stdout)
@@ -519,6 +523,8 @@ class HeadlessRunner:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             bufsize=1,
             start_new_session=True,
             env=self.env,

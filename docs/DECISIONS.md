@@ -87,6 +87,7 @@ apartan del prompt y las verificaciones hechas contra herramientas reales.
 - [Fase 16.18 — Checkpoints y TM por lote](#fase-1618--checkpoints-y-tm-por-lote)
 - [Fase 16.19 — Deduplicación, lotes adaptativos y multiproceso](#fase-1619--deduplicación-lotes-adaptativos-y-multiproceso)
 - [Fase 16.20 — Windows portable construido](#fase-1620--windows-portable-construido)
+- [Fase 16.21 — Correcciones del portable Windows](#fase-1621--correcciones-del-portable-windows)
 - [Tabla final de desviaciones](#tabla-final-de-desviaciones-respecto-al-prompt-maestro)
 
 ## 2026-11-24 — Fase 0
@@ -6199,3 +6200,34 @@ Tamaño aproximado: **880 MB**. No requiere instalación ni administrador.
 - SmartScreen/antivirus pueden pedir confirmación.
 
 La suite Linux sigue en **493 passed, 4 skipped**.
+
+## Fase 16.21 — Correcciones del portable Windows
+
+### Síntoma
+
+En la versión Windows, la inyección se quedaba tras el aviso de fuente
+envuelta. Además, la UI mostraba acentos como `Ã±` y no se veía el progreso
+de traducción.
+
+### Correcciones
+
+- Si la copia ya tiene `game/tl/<idioma>`, el backend Windows publica en un
+  código aislado (`spanish_lf`, `spanish_lf2`, …) y fuerza ese idioma, en vez
+  de renombrar/borrar una carpeta grande. Evita el bloqueo del publicador.
+- `HeadlessRunner` y las lecturas de `--list-pairs`/`--list-engines` decodifican
+  UTF-8; los acentos ya se ven bien en la UI.
+- El backend emite progreso real de traducción leyendo `units.json`, y un
+  latido durante la publicación de la inyección.
+- El CLI se ejecuta sin buffer (`PYTHONUNBUFFERED=1`) para que los avisos
+  aparezcan en la GUI.
+- Se mantiene el wrapper `jugar_es.bat` con el idioma forzado real.
+
+### Verificación
+
+- Construcción PyInstaller final y arranque de la GUI bajo Wine.
+- Captura de la ventana: “Inglés a Español”, SDK incluido y OPUS instalados.
+- Backend Windows: etapas 1–5, progreso por unidades y `RESULT` correcto.
+- Segunda inyección sobre una copia con `tl/spanish`: publica `spanish_lf`
+  sin bloquearse.
+
+No se modificó el proyecto Linux ni sus traducciones.

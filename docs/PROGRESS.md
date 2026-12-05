@@ -1943,3 +1943,13 @@ MVP cerrado hasta la Fase 6. No se añadieron funcionalidades en esta fase.
 - Verificado bajo Wine: GUI, extracción, traducción, inyección y flujo completo.
 - Pendiente: Windows nativo, SmartScreen, GPU y Tesseract.
 - Suite **493 passed, 4 skipped**; shellcheck limpio.
+
+---
+
+## Fase 16.21 — Correcciones del portable Windows ✅
+
+- Inyección Windows aislada si ya existe el idioma, evitando el bloqueo.
+- UTF-8 en GUI y listas; acentos correctos.
+- Progreso real de traducción y latido de publicación.
+- GUI y backend probados bajo Wine; captura visual de la ventana.
+- Suite **493 passed, 4 skipped**; shellcheck limpio.
