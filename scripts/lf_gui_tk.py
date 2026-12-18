@@ -43,6 +43,7 @@ from lf_gui_core import (  # noqa: E402
     EtaTracker,
     HeadlessRunner,
     build_env,
+    cli_command,
     default_paths,
     harvest_command,
     inject_command,
@@ -72,8 +73,8 @@ HELP_GAME = (
     "nunca se modifica."
 )
 HELP_SDK = (
-    "Carpeta del SDK de Ren'Py, la que contiene el archivo renpy.sh. "
-    "Se recuerda para la próxima vez."
+    "Carpeta del SDK de Ren'Py, la que contiene renpy.sh (o renpy.exe en "
+    "Windows). Se recuerda para la próxima vez."
 )
 HELP_PAIR = (
     "Idioma del juego y al que se traducirá. Solo aparecen pares probados."
@@ -100,6 +101,30 @@ HELP_PERFORMANCE = (
     "núcleos; GPU intenta CTranslate2 en CUDA y, si falla, se puede volver "
     "a Por defecto. En juegos con Argos el perfil no cambia el motor."
 )
+
+
+def _cli_subprocess(
+    command: list[str], **kwargs: object
+) -> subprocess.CompletedProcess[str]:
+    """Ejecuta la CLI desde la GUI sin consola visible ni errores de encoding."""
+    env = dict(os.environ)
+    env.setdefault("PYTHONUTF8", "1")
+    env.setdefault("PYTHONIOENCODING", "utf-8")
+    env.setdefault("PYTHONUNBUFFERED", "1")
+    options: dict[str, object] = {
+        "capture_output": True,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "check": False,
+        "env": env,
+    }
+    if os.name == "nt":
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        if flags:
+            options["creationflags"] = flags
+    options.update(kwargs)
+    return subprocess.run(command, **options)
 
 
 class LinguaForgeApp:
@@ -487,19 +512,9 @@ class LinguaForgeApp:
 
     def _load_recommendation(self, game: str) -> None:
         try:
-            completed = subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "linguaforge.cli",
-                    "doctor-game",
-                    game,
-                    "--json",
-                ],
-                capture_output=True,
-                text=True,
+            completed = _cli_subprocess(
+                cli_command("doctor-game", game, "--json"),
                 timeout=120,
-                check=False,
             )
             data = json.loads(completed.stdout)
             recommendation = data.get("engine", {}).get("recommended_sdk")
@@ -546,7 +561,7 @@ class LinguaForgeApp:
 
     def pick_sdk(self) -> None:
         selected = filedialog.askdirectory(
-            title="Carpeta del SDK (la que contiene renpy.sh)",
+            title="Carpeta del SDK (renpy.sh o renpy.exe)",
             initialdir=self.sdk_var.get().strip()
             or str(portability.sdk_dir()),
         )
@@ -590,12 +605,26 @@ class LinguaForgeApp:
             )
             return
         copy, project = default_paths(game)
-        completed = subprocess.run(
-            harvest_command(project),
-            cwd=str(SCRIPT_DIR.parent),
-            capture_output=True,
-            text=True,
-        )
+        engine = self._selected_engine()
+        if engine is not None and engine.id in {"opus_base", "opus_big"}:
+            chain = "glossary,tm,opus_mt,manual"
+            variant = engine.id.removeprefix("opus_")
+        else:
+            chain = "glossary,tm,argos,manual"
+            variant = None
+        try:
+            completed = _cli_subprocess(
+                harvest_command(
+                    project,
+                    chain=chain,
+                    offline=True,
+                    opus_variant=variant,
+                ),
+                cwd=str(SCRIPT_DIR.parent),
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            messagebox.showerror("Importar captura", str(exc))
+            return
         output = (completed.stdout or "") + (completed.stderr or "")
         if completed.returncode != 0:
             messagebox.showerror("Importar captura", output.strip() or "Error")
@@ -606,12 +635,14 @@ class LinguaForgeApp:
             "¿Reinyectar ahora la copia sin modo de captura para dejarla limpia?",
         ):
             return
-        reinject = subprocess.run(
-            inject_command(project, copy),
-            cwd=str(SCRIPT_DIR.parent),
-            capture_output=True,
-            text=True,
-        )
+        try:
+            reinject = _cli_subprocess(
+                inject_command(project, copy),
+                cwd=str(SCRIPT_DIR.parent),
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            messagebox.showerror("Reinyectar", str(exc))
+            return
         reinject_output = (reinject.stdout or "") + (reinject.stderr or "")
         if reinject.returncode != 0:
             messagebox.showerror("Reinyectar", reinject_output.strip() or "Error")
@@ -640,11 +671,19 @@ class LinguaForgeApp:
             return
         command = install_command(SCRIPT_DIR, engine.id)
         if command is None:
-            messagebox.showinfo(
-                "Instalar motor",
-                "Este motor no se instala desde aquí. Para Argos usa:\n"
-                "linguaforge models install argos",
-            )
+            if engine.id in {"opus_base", "opus_big"}:
+                messagebox.showinfo(
+                    "Instalar motor",
+                    "La instalación automática de OPUS-MT no está disponible "
+                    "en este paquete. Copia el modelo en models\\opus-mt "
+                    "(ver models\\LEEME_MODELOS.md).",
+                )
+            else:
+                messagebox.showinfo(
+                    "Instalar motor",
+                    "Este motor no se instala desde aquí. Para Argos usa:\n"
+                    "linguaforge models install argos",
+                )
             return
         if not messagebox.askyesno(
             "Instalar modelo",
@@ -660,10 +699,14 @@ class LinguaForgeApp:
         self._install_thread.start()
 
     def _run_install(self, command: list[str]) -> None:
-        completed = subprocess.run(
-            command, capture_output=True, text=True, check=False
-        )
-        self.root.after(0, lambda: self._after_install(completed))
+        try:
+            completed = _cli_subprocess(command, timeout=1800)
+        except Exception as exc:
+            completed = subprocess.CompletedProcess(command, 1, "", str(exc))
+        try:
+            self.root.after(0, lambda: self._after_install(completed))
+        except tk.TclError:
+            pass
 
     def _after_install(self, completed: subprocess.CompletedProcess[str]) -> None:
         self.engines = load_engines(GUI_SCRIPT)
@@ -1092,51 +1135,79 @@ class LinguaForgeApp:
         ttk.Button(buttons, text="Cerrar", command=top.destroy).pack(side="left")
 
     def open_game(self, copy: str, wrapper: str) -> None:
-        if wrapper and Path(wrapper).is_file():
-            target = Path(wrapper)
-            # Bajo Wine, Ren'Py 6.99 no encuentra un formato GL válido. Si el
-            # juego incluye binarios Linux, el lanzador .sh evita ese fallo.
-            if target.suffix.lower() == ".sh":
-                if os.name == "nt":
-                    if portability.is_wine():
-                        # Windows/Wine no conserva el bit +x: se ejecuta con sh.
+        try:
+            if wrapper and Path(wrapper).is_file():
+                target = Path(wrapper)
+                # Bajo Wine, Ren'Py 6.99 no encuentra un formato GL valido.
+                # Si el juego incluye binarios Linux, el lanzador .sh lo evita.
+                if target.suffix.lower() == ".sh":
+                    if os.name == "nt":
+                        if portability.is_wine():
+                            # Windows/Wine no conserva el bit +x: se usa sh.
+                            subprocess.Popen(
+                                [
+                                    "cmd", "/c", "start", "", "/unix",
+                                    "/bin/sh", _wine_unix_path(target),
+                                ],
+                                cwd=copy or None,
+                                start_new_session=True,
+                            )
+                            return
+                    else:
+                        subprocess.Popen(
+                            ["/bin/sh", str(target)],
+                            cwd=copy or None,
+                            start_new_session=True,
+                        )
+                        return
+                elif portability.is_wine():
+                    unix = target.with_name("jugar_es.sh")
+                    if unix.is_file():
                         subprocess.Popen(
                             [
                                 "cmd", "/c", "start", "", "/unix",
-                                "/bin/sh", _wine_unix_path(target),
+                                "/bin/sh", _wine_unix_path(unix),
                             ],
                             cwd=copy or None,
                             start_new_session=True,
                         )
                         return
+                if os.name == "nt":
+                    if target.suffix.lower() in {".bat", ".cmd"}:
+                        directory = copy or str(target.parent)
+                        subprocess.Popen(
+                            [
+                                "cmd", "/c", "start", "", "/d",
+                                directory, str(target),
+                            ],
+                            cwd=directory,
+                        )
+                    else:
+                        os.startfile(str(target))  # type: ignore[attr-defined]
+                    return
+                subprocess.Popen(
+                    [str(target)], cwd=copy or None, start_new_session=True
+                )
+            elif copy:
+                if os.name == "nt":
+                    os.startfile(copy)  # type: ignore[attr-defined]
                 else:
                     subprocess.Popen(
-                        ["/bin/sh", str(target)],
-                        cwd=copy or None,
-                        start_new_session=True,
+                        ["xdg-open", copy], start_new_session=True
                     )
-                    return
-            elif portability.is_wine():
-                unix = target.with_name("jugar_es.sh")
-                if unix.is_file():
-                    subprocess.Popen(
-                        [
-                            "cmd", "/c", "start", "", "/unix",
-                            "/bin/sh", _wine_unix_path(unix),
-                        ],
-                        cwd=copy or None,
-                        start_new_session=True,
-                    )
-                    return
-            subprocess.Popen(
-                [wrapper], cwd=copy or None, start_new_session=True
-            )
-        elif copy:
-            subprocess.Popen(["xdg-open", copy], start_new_session=True)
+        except OSError as exc:
+            messagebox.showerror("Abrir juego", str(exc))
 
     def open_folder(self, copy: str) -> None:
-        if copy:
-            subprocess.Popen(["xdg-open", copy], start_new_session=True)
+        if not copy:
+            return
+        try:
+            if os.name == "nt":
+                os.startfile(copy)  # type: ignore[attr-defined]
+            else:
+                subprocess.Popen(["xdg-open", copy], start_new_session=True)
+        except OSError as exc:
+            messagebox.showerror("Abrir carpeta", str(exc))
 
     # ------------------------------------------------------------- cierre
 

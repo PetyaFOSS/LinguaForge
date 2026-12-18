@@ -9,8 +9,10 @@ from __future__ import annotations
 import os
 import queue
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections.abc import Callable
@@ -129,7 +131,7 @@ def read_conf(path: str | Path) -> dict[str, str]:
     """Lee el formato actual `CLAVE=valor`, sin interpretar rutas."""
     result: dict[str, str] = {}
     try:
-        text = Path(path).read_text(encoding="utf-8")
+        text = Path(path).read_text(encoding="utf-8-sig")
     except OSError:
         return result
     for raw in text.splitlines():
@@ -191,26 +193,38 @@ def _script_command(script: str | Path) -> list[str]:
 
 
 def load_pairs(script: str | Path) -> list[Pair]:
-    completed = subprocess.run(
-        [*_script_command(script), "--list-pairs"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
+    try:
+        completed = subprocess.run(
+            [*_script_command(script), "--list-pairs"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if completed.returncode != 0:
+        return []
     return parse_pairs(completed.stdout)
 
 
 def load_engines(script: str | Path) -> list[Engine]:
-    completed = subprocess.run(
-        [*_script_command(script), "--list-engines"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
+    try:
+        completed = subprocess.run(
+            [*_script_command(script), "--list-engines"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=60,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if completed.returncode != 0:
+        return []
     return parse_engines(completed.stdout)
 
 
@@ -222,13 +236,46 @@ def build_command(script: str | Path) -> list[str]:
     return [*_script_command(script), "--headless"]
 
 
+def _frozen_cli_executable() -> str:
+    """Ejecutable de consola emparejado con la GUI congelada."""
+    candidates: list[Path] = []
+    configured = os.environ.get("LF_BACKEND_EXE", "").strip()
+    if configured:
+        candidates.append(Path(configured))
+    executable = Path(sys.executable)
+    candidates.append(executable.with_name("LinguaForgeCLI.exe"))
+    candidates.append(executable.with_name("LinguaForgeCLI"))
+    for candidate in candidates:
+        try:
+            if candidate.is_file():
+                return str(candidate)
+        except OSError:
+            continue
+    return str(executable)
+
+
 def cli_command(*arguments: str) -> list[str]:
     """Invoca el mismo intérprete y paquete que el resto del frontal."""
+    if getattr(sys, "frozen", False):
+        return [_frozen_cli_executable(), *arguments]
     return [sys.executable, "-m", "linguaforge", *arguments]
 
 
-def harvest_command(project: str | Path) -> list[str]:
-    return cli_command("harvest", str(project))
+def harvest_command(
+    project: str | Path,
+    *,
+    chain: str | None = None,
+    offline: bool = False,
+    opus_variant: str | None = None,
+) -> list[str]:
+    arguments: list[str] = ["harvest", str(project)]
+    if chain:
+        arguments += ["--chain", chain]
+    if offline:
+        arguments.append("--offline")
+    if opus_variant:
+        arguments += ["--opus-variant", opus_variant]
+    return cli_command(*arguments)
 
 
 def inject_command(project: str | Path, copy: str | Path) -> list[str]:
@@ -261,6 +308,9 @@ def build_env(
 ) -> dict[str, str]:
     """Entorno del subproceso; no modifica el entorno del proceso actual."""
     env = dict(base)
+    env.setdefault("PYTHONUTF8", "1")
+    env.setdefault("PYTHONIOENCODING", "utf-8")
+    env.setdefault("PYTHONUNBUFFERED", "1")
     env["LF_GAME"] = str(game)
     env["LF_SDK"] = str(sdk)
     env["LF_ENGINE"] = engine
@@ -340,8 +390,22 @@ def install_command(script_dir: str | Path, engine_id: str) -> list[str] | None:
         model = "big"
     else:
         return None
-    installer = Path(script_dir) / "install_models.sh"
-    return ["bash", str(installer), "--model", model, "--yes"]
+    if getattr(sys, "frozen", False):
+        # El paquete portable ya trae los modelos y no incluye el conversor
+        # de HuggingFace; no se ofrece una instalación que no puede correr.
+        return None
+    root = Path(script_dir)
+    installer_sh = root / "install_models.sh"
+    installer_py = root / "install_models.py"
+    if (
+        os.name != "nt"
+        and shutil.which("bash")
+        and installer_sh.is_file()
+    ):
+        return ["bash", str(installer_sh), "--model", model, "--yes"]
+    if installer_py.is_file():
+        return [sys.executable, str(installer_py), "--model", model, "--yes"]
+    return None
 
 
 # --------------------------------------------------------------- estado
@@ -480,21 +544,63 @@ class EtaTracker:
         return self.last_eta
 
 
+def _walk_size(path: Path) -> int:
+    total = 0
+    stack = [path]
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(Path(entry.path))
+                        elif entry.is_file(follow_symlinks=False):
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return total
+
+
+def _human_size(size: int) -> str:
+    value = float(size)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if value < 1024.0 or unit == "TB":
+            if unit == "B":
+                return f"{int(value)} {unit}"
+            return f"{value:.1f} {unit}"
+        value /= 1024.0
+    return f"{value:.1f} TB"
+
+
 def size_for(path: str | Path) -> str:
-    """Tamaño legible con `du -sh` (sin shell)."""
+    """Tamaño legible de una carpeta, con respaldo portable sin `du`."""
+    if os.name != "nt":
+        try:
+            completed = subprocess.run(
+                ["du", "-sh", str(path)],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=20,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            completed = None
+        if completed is not None and completed.returncode == 0:
+            text = completed.stdout.split("\t", 1)[0].strip()
+            if text:
+                return text
+    target = Path(path)
+    if not target.exists():
+        return "desconocido"
     try:
-        completed = subprocess.run(
-            ["du", "-sh", str(path)],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=20,
-        )
-    except (OSError, subprocess.TimeoutExpired):
+        return _human_size(_walk_size(target))
+    except OSError:
         return "desconocido"
-    if completed.returncode != 0:
-        return "desconocido"
-    return completed.stdout.split("\t", 1)[0].strip() or "desconocido"
 
 
 # --------------------------------------------------------------- ejecución
@@ -516,19 +622,50 @@ class HeadlessRunner:
         self.process: subprocess.Popen[str] | None = None
         self._thread: threading.Thread | None = None
         self.exit_code: int | None = None
+        self._cancel_file: Path | None = None
+
+    def _cleanup_cancel_file(self) -> None:
+        if self._cancel_file is None:
+            return
+        try:
+            self._cancel_file.unlink(missing_ok=True)
+        except OSError:
+            pass
+        self._cancel_file = None
 
     def start(self) -> None:
-        self.process = subprocess.Popen(
-            self.command,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            bufsize=1,
-            start_new_session=True,
-            env=self.env,
+        env = dict(self.env)
+        env.setdefault("PYTHONUTF8", "1")
+        env.setdefault("PYTHONIOENCODING", "utf-8")
+        env.setdefault("PYTHONUNBUFFERED", "1")
+        handle = tempfile.NamedTemporaryFile(
+            prefix="linguaforge-cancel-", delete=False
         )
+        cancel_path = Path(handle.name)
+        handle.close()
+        try:
+            cancel_path.unlink()
+        except OSError:
+            pass
+        self._cancel_file = cancel_path
+        env["LF_CANCEL_FILE"] = str(cancel_path)
+        options: dict[str, object] = {
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.STDOUT,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+            "bufsize": 1,
+            "env": env,
+        }
+        if os.name == "nt":
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            flags |= getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            if flags:
+                options["creationflags"] = flags
+        else:
+            options["start_new_session"] = True
+        self.process = subprocess.Popen(self.command, **options)
         self._thread = threading.Thread(target=self._reader, daemon=True)
         self._thread.start()
 
@@ -539,6 +676,7 @@ class HeadlessRunner:
             self.queue.put(("line", line.rstrip("\r\n")))
         code = self.process.wait()
         self.exit_code = code
+        self._cleanup_cancel_file()
         self.queue.put(("exit", code))
 
     def poll(self) -> list[tuple[str, object]]:
@@ -553,6 +691,14 @@ class HeadlessRunner:
     def cancel(self) -> None:
         if self.process is None or self.process.poll() is not None:
             return
+        if self._cancel_file is not None:
+            try:
+                self._cancel_file.write_text("cancel\n", encoding="utf-8")
+            except OSError:
+                pass
+            if os.name == "nt":
+                # El backend lee el archivo, detiene al hijo y devuelve 130.
+                return
         portability.cancel_process(self.process)
 
     def wait(self, timeout: float | None = None) -> int | None:

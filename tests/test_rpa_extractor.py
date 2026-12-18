@@ -18,6 +18,7 @@ from linguaforge.cli import main
 from linguaforge.plugins.renpy.rpa_extractor import (
     RpaError,
     extract,
+    looks_like_archive_file,
     read_entry,
     read_header,
     read_index,
@@ -297,3 +298,236 @@ def test_write_rpa1_roundtrip(tmp_path: Path) -> None:
     write_archive(archive, {"x.txt": b"x"}, version="RPA-1.0")
     assert read_header(archive).version == "RPA-1.0"
     assert read_entry(archive, read_index(archive)["x.txt"]) == b"x"
+
+
+def _raw_archive(
+    path: Path,
+    files: dict[str, bytes],
+    *,
+    key: int | None = None,
+    header: str = "RPA-3.0 {offset:016x} {key:08x}\n",
+    offset_delta: int = 0,
+    compress: bool = True,
+    protocol: int = 4,
+    placeholder_key: int | None = None,
+) -> None:
+    safe_key = 0 if key is None else key
+    placeholder = header.format(offset=0, key=placeholder_key if placeholder_key is not None else safe_key)
+    header_len = len(placeholder.encode("latin-1"))
+    data = bytearray()
+    index: dict[str, list[tuple]] = {}
+    for name, content in files.items():
+        offset = header_len + len(data)
+        data.extend(content)
+        if key is None:
+            index[name] = [(offset, len(content))]
+        else:
+            index[name] = [(offset ^ key, len(content) ^ key)]
+    index_offset = header_len + len(data) + offset_delta
+    text = header.format(
+        offset=index_offset, key=placeholder_key if placeholder_key is not None else safe_key
+    )
+    serialized = pickle.dumps(index, protocol=protocol)
+    payload = zlib.compress(serialized) if compress else serialized
+    path.write_bytes(text.encode("latin-1") + bytes(data) + payload)
+
+
+def test_alt10_and_rpa40_variants(tmp_path: Path) -> None:
+    key = 0x12345678
+    hidden = key ^ 0xDABE8DF0
+    alt = tmp_path / "alt.rpa"
+    placeholder = f"ALT-1.0 {hidden:08x} {'0' * 16}\n".encode("ascii")
+    data = b"alt-data"
+    index = {"a.rpy": [(len(placeholder) ^ key, len(data) ^ key)]}
+    offset = len(placeholder) + len(data)
+    alt.write_bytes(
+        f"ALT-1.0 {hidden:08x} {offset:016x}\n".encode("ascii")
+        + data
+        + zlib.compress(pickle.dumps(index, protocol=4))
+    )
+    assert read_header(alt).version == "ALT-1.0"
+    assert read_entry(alt, read_index(alt)["a.rpy"]) == data
+
+    rpa4 = tmp_path / "v4.rpa"
+    _raw_archive(
+        rpa4,
+        {"script.rpy": b"v4-body"},
+        key=0x42,
+        header="RPA-4.0 {offset:016x} {key:08x} Made with Ren'Py.MY_HEADER\n",
+        offset_delta=77,
+    )
+    assert read_header(rpa4).version == "RPA-4.0"
+    assert read_entry(rpa4, read_index(rpa4)["script.rpy"]) == b"v4-body"
+
+
+def test_rpa32_subkeys_and_custom_header_renamed(tmp_path: Path) -> None:
+    k1, k2 = 0x11111111, 0x22222222
+    key = k1 ^ k2
+    path = tmp_path / "v32.rpa"
+    _raw_archive(
+        path,
+        {"script.rpy": b"subkeys"},
+        key=key,
+        header=f"RPA-3.2 {{offset:016x}} deadbeef {k1:08x} {k2:08x}\n",
+    )
+    assert read_header(path).version == "RPA-3.2"
+    assert read_entry(path, read_index(path)["script.rpy"]) == b"subkeys"
+
+    custom = tmp_path / "archive.pak"
+    _raw_archive(
+        custom,
+        {"x.rpy": b"custom"},
+        key=0xCAFEBABE,
+        header="MYMAGIC! {offset:016x} {key:08x}\n",
+    )
+    assert read_header(custom).version == "MYMAGIC!"
+    assert looks_like_archive_file(custom) is True
+    assert read_entry(custom, read_index(custom)["x.rpy"]) == b"custom"
+
+
+def test_rpi_raw_embedded_and_paired_data(tmp_path: Path) -> None:
+    files = {"z.rpy": b"zdata", "script.rpy": b"label start:\n    return\n"}
+    shift = 0
+    for _ in range(10):
+        index = {}
+        position = shift
+        for name, content in files.items():
+            index[name] = [(position, len(content))]
+            position += len(content)
+        compressed = zlib.compress(pickle.dumps(index, protocol=4))
+        if len(compressed) == shift:
+            break
+        shift = len(compressed)
+    assert len(compressed) == shift
+    raw = tmp_path / "old.rpi"
+    raw.write_bytes(compressed + b"".join(files.values()))
+    assert read_header(raw).version == "RPA-1.0"
+    assert read_entry(raw, read_index(raw)["z.rpy"]) == b"zdata"
+
+    paired = tmp_path / "paired.rpi"
+    data = b"paired-data"
+    (tmp_path / "paired.rpa").write_bytes(data)
+    paired.write_bytes(
+        zlib.compress(
+            pickle.dumps({"p.rpy": [(0, len(data))]}, protocol=4)
+        )
+    )
+    assert read_entry(paired, read_index(paired)["p.rpy"]) == data
+
+
+def test_uncompressed_index_and_protocol2_prefix(tmp_path: Path) -> None:
+    raw = tmp_path / "raw.rpa"
+    _raw_archive(
+        raw,
+        {"u.rpy": b"uncompressed"},
+        key=None,
+        header="RPA-2.0 {offset:016x}\n",
+        compress=False,
+    )
+    assert read_entry(raw, read_index(raw)["u.rpy"]) == b"uncompressed"
+
+    key = 0xDEADBEEF
+    placeholder = f"RPA-3.0 {'0' * 16} {key:08x}\n".encode("ascii")
+    payload = b"data"
+    prefix = b"PRE-"
+    index = {
+        "p.rpy": [(len(placeholder) ^ key, len(payload) ^ key, prefix)]
+    }
+    offset = len(placeholder) + len(payload)
+    path = tmp_path / "prefix.rpa"
+    path.write_bytes(
+        f"RPA-3.0 {offset:016x} {key:08x}\n".encode("ascii")
+        + payload
+        + zlib.compress(pickle.dumps(index, protocol=2))
+    )
+    assert read_entry(path, read_index(path)["p.rpy"]) == b"PRE-data"
+
+
+def test_rpa_index_rejects_malicious_pickle(tmp_path: Path) -> None:
+    class Evil:
+        def __reduce__(self):
+            import os
+
+            return (os.system, ("echo bad",))
+
+    path = tmp_path / "evil.rpa"
+    placeholder = f"RPA-2.0 {'0' * 16}\n".encode("ascii")
+    payload = zlib.compress(pickle.dumps({"x": Evil()}, protocol=4))
+    path.write_bytes(
+        f"RPA-2.0 {len(placeholder):016x}\n".encode("ascii") + payload
+    )
+    with pytest.raises(RpaError):
+        read_index(path)
+
+
+def test_extract_skips_windows_drive_paths(tmp_path: Path) -> None:
+    archive = tmp_path / "drive.rpa"
+    _raw_archive(
+        archive,
+        {"C:/evil.rpy": b"bad", "ok.rpy": b"ok"},
+        key=None,
+        header="RPA-2.0 {offset:016x}\n",
+    )
+    warnings: list[str] = []
+    files = extract(archive, tmp_path / "out", warnings=warnings)
+    assert [path.name for path in files] == ["ok.rpy"]
+    assert any("no segura" in warning for warning in warnings)
+
+
+def test_custom_magic_fixed_layout_and_swapped_fields(tmp_path: Path) -> None:
+    key = 0x12345678
+    data = b"magic-data"
+    index = {"a.rpy": [(34 ^ key, len(data) ^ key)]}
+    offset = 34 + len(data)
+    magic = b"CUSTOM!!"
+    path = tmp_path / "magic.pak"
+    path.write_bytes(
+        magic
+        + f"{offset:016x} {key:08x}\n".encode("ascii")
+        + data
+        + zlib.compress(pickle.dumps(index, protocol=4))
+    )
+    assert read_header(path).index_offset == offset
+    assert looks_like_archive_file(path) is True
+    assert read_entry(path, read_index(path)["a.rpy"]) == data
+
+    swapped = tmp_path / "swapped.rpa"
+    index2 = {"b.rpy": [(34 ^ key, len(data) ^ key)]}
+    offset2 = 34 + len(data)
+    header = f"RPA-3.0 {key:016x} {offset2:08x}\n".encode("ascii")
+    swapped.write_bytes(
+        header + data + zlib.compress(pickle.dumps(index2, protocol=4))
+    )
+    assert read_entry(swapped, read_index(swapped)["b.rpy"]) == data
+
+
+def test_renamed_raw_rpi_is_detected_and_read(tmp_path: Path) -> None:
+    files = {"x.rpy": b"renamed-rpi"}
+    shift = 0
+    for _ in range(10):
+        index = {"x.rpy": [(shift, len(files["x.rpy"]))]}
+        compressed = zlib.compress(pickle.dumps(index, protocol=4))
+        if len(compressed) == shift:
+            break
+        shift = len(compressed)
+    path = tmp_path / "old.pak"
+    path.write_bytes(compressed + files["x.rpy"])
+    assert looks_like_archive_file(path) is True
+    assert read_entry(path, read_index(path)["x.rpy"]) == b"renamed-rpi"
+
+
+def test_gzip_compressed_rpi_index(tmp_path: Path) -> None:
+    import gzip
+
+    files = {"x.rpy": b"gzip-data"}
+    shift = 0
+    for _ in range(10):
+        index = {"x.rpy": [(shift, len(files["x.rpy"]))]}
+        compressed = gzip.compress(pickle.dumps(index, protocol=4))
+        if len(compressed) == shift:
+            break
+        shift = len(compressed)
+    path = tmp_path / "old.rpi"
+    path.write_bytes(compressed + files["x.rpy"])
+    assert read_header(path).version == "RPA-1.0"
+    assert read_entry(path, read_index(path)["x.rpy"]) == b"gzip-data"

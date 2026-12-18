@@ -16,6 +16,7 @@ from typing import Any
 
 from linguaforge.plugins.renpy import fonts as font_tools
 from linguaforge.plugins.renpy import rpa_extractor
+from linguaforge.plugins.renpy.archives import find_archives
 from linguaforge.plugins.renpy.sdk import (
     detect_game_engine_version,
     discover_sdks,
@@ -79,14 +80,23 @@ def _decode(data: bytes) -> str:
 
 def _header_version(path: Path) -> str:
     try:
-        with path.open("rb") as handle:
-            line = handle.readline(64).decode("ascii", "replace").strip()
-    except OSError:
+        header = rpa_extractor.read_header(path)
+    except (rpa_extractor.RpaError, OSError):
         return "desconocida"
-    for version in ("RPA-3", "RPA-2", "RPA-1"):
-        if line.startswith(version):
-            return version
-    return "desconocida"
+    version = header.version.upper()
+    if version.startswith("RPA-3.2"):
+        return "RPA-3.2"
+    if version.startswith("RPA-4"):
+        return "RPA-4"
+    if version.startswith("ALT-"):
+        return "ALT"
+    if version.startswith("RPA-3"):
+        return "RPA-3"
+    if version.startswith("RPA-2"):
+        return "RPA-2"
+    if version.startswith("RPA-1"):
+        return "RPA-1"
+    return "RPA-personalizado"
 
 
 def _entry_suffix(name: str) -> str:
@@ -104,7 +114,7 @@ def _archive_info(path: Path, root: Path) -> dict[str, Any]:
         "rpyc_without_rpy": 0,
         "error": "",
     }
-    if version not in {"RPA-1", "RPA-2", "RPA-3"}:
+    if version == "desconocida":
         return info
     try:
         index = rpa_extractor.read_index(path)
@@ -239,14 +249,14 @@ def _scan_imports(texts: list[str]) -> dict[str, list[str]]:
 def _archive_texts(archives: list[Path]) -> list[str]:
     texts: list[str] = []
     for archive in archives:
-        if _header_version(archive) not in {"RPA-1", "RPA-2", "RPA-3"}:
+        if _header_version(archive) == "desconocida":
             continue
         try:
             index = rpa_extractor.read_index(archive)
         except (rpa_extractor.RpaError, OSError):
             continue
         for name, entry in index.items():
-            if name.endswith(".rpy"):
+            if name.replace("\\", "/").lower().endswith((".rpy", ".rpym")):
                 try:
                     texts.append(_decode(rpa_extractor.read_entry(archive, entry)))
                 except (rpa_extractor.RpaError, OSError):
@@ -268,15 +278,21 @@ def _translations(script_root: Path, archives: list[Path]) -> dict[str, Any]:
             pass
     packed: Counter[str] = Counter()
     for archive in archives:
-        if _header_version(archive) not in {"RPA-1", "RPA-2", "RPA-3"}:
+        if _header_version(archive) == "desconocida":
             continue
         try:
             index = rpa_extractor.read_index(archive)
         except (rpa_extractor.RpaError, OSError):
             continue
         for name in index:
-            parts = name.split("/")
-            if len(parts) >= 3 and parts[0] == "tl":
+            normalized = name.replace("\\", "/").lstrip("/")
+            lowered = normalized.lower()
+            if lowered.startswith("assets/game/"):
+                normalized = normalized[len("assets/game/") :]
+            elif lowered.startswith("game/"):
+                normalized = normalized[len("game/") :]
+            parts = normalized.split("/")
+            if len(parts) >= 3 and parts[0].lower() == "tl":
                 packed[parts[1]] += 1
     combined = Counter(loose)
     combined.update(packed)
@@ -377,14 +393,14 @@ def _font_records(
                     data = None
                 yield path.name, _relative(path, base), data
     for archive in archives:
-        if _header_version(archive) not in {"RPA-1", "RPA-2", "RPA-3"}:
+        if _header_version(archive) == "desconocida":
             continue
         try:
             index = rpa_extractor.read_index(archive)
         except (rpa_extractor.RpaError, OSError):
             continue
         for name, entry in sorted(index.items()):
-            if Path(name).suffix.lower() not in _FONT_SUFFIXES:
+            if Path(name.replace("\\", "/")).suffix.lower() not in _FONT_SUFFIXES:
                 continue
             try:
                 data = rpa_extractor.read_entry(archive, entry)
@@ -497,6 +513,7 @@ def build_report(root: Path | str, sdk: str | Path | None = None) -> dict[str, A
     candidate_data: list[dict[str, Any]] = []
     chosen: Path | None = None
     chosen_loose: dict[str, Any] | None = None
+    chosen_archives: list[Path] = []
     for candidate in candidates:
         recursive = candidate.resolve() != base.resolve()
         loose = _loose_counts(candidate, base, recursive=recursive) if candidate.is_dir() else {
@@ -510,12 +527,18 @@ def build_report(root: Path | str, sdk: str | Path | None = None) -> dict[str, A
             "py_files": [],
         }
         if candidate.is_dir():
-            iterator = candidate.rglob("*") if recursive else candidate.glob("*")
-            archives = sorted(
-                path
-                for path in iterator
-                if path.is_file() and path.suffix.lower() in {".rpa", ".rpi"}
-            )
+            if recursive:
+                archives = find_archives(candidate)
+            else:
+                archives = sorted(
+                    path
+                    for path in candidate.iterdir()
+                    if path.is_file()
+                    and (
+                        path.suffix.lower() in {".rpa", ".rpi"}
+                        or rpa_extractor.looks_like_archive_file(path)
+                    )
+                )
         else:
             archives = []
         has_scripts = bool(loose["rpy"] or loose["rpyc"] or archives)
@@ -530,6 +553,7 @@ def build_report(root: Path | str, sdk: str | Path | None = None) -> dict[str, A
         if chosen is None and has_scripts:
             chosen = candidate
             chosen_loose = loose
+            chosen_archives = list(archives)
     if chosen is None:
         script_root = None
         loose = {
@@ -545,15 +569,7 @@ def build_report(root: Path | str, sdk: str | Path | None = None) -> dict[str, A
     else:
         script_root = chosen
         loose = chosen_loose or {}
-    archives_paths = (
-        sorted(
-            path
-            for path in script_root.rglob("*")
-            if path.is_file() and path.suffix.lower() in {".rpa", ".rpi"}
-        )
-        if script_root is not None
-        else []
-    )
+    archives_paths = list(chosen_archives) if script_root is not None else []
     archive_infos = [_archive_info(path, base) for path in archives_paths]
     texts: list[str] = []
     if script_root is not None:

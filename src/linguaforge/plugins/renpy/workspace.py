@@ -14,6 +14,7 @@ _SCRIPT_SUFFIXES = {
     ".rpym",
     ".rpymc",
     ".rpa",
+    ".rpi",
     ".py",
     ".pyc",
     ".pyo",
@@ -23,13 +24,19 @@ _DATA_SUFFIXES = {
     ".txt",
     ".json",
     ".csv",
+    ".tsv",
     ".ini",
     ".dat",
+    ".xml",
     ".yaml",
     ".yml",
     ".cfg",
     ".conf",
+    ".po",
     ".poem",
+    ".strings",
+    ".lang",
+    ".properties",
 }
 
 
@@ -76,6 +83,20 @@ def build_game_copy(
         shutil.rmtree(destination_game)
     destination_game.mkdir(parents=True)
 
+    # Archivos RPA detectados (incluidas variantes con extensión rara) se
+    # conservan en la copia de scripts; el SDK los ignora si no los reconoce.
+    extra_archives: set[Path] = set()
+    try:
+        from linguaforge.plugins.renpy.archives import find_archives
+
+        for archive in find_archives(source_game):
+            try:
+                extra_archives.add(archive.relative_to(source_game))
+            except ValueError:
+                continue
+    except Exception:
+        extra_archives = set()
+
     for source in source_game.rglob("*"):
         relative = source.relative_to(source_game)
         destination = destination_game / relative
@@ -91,6 +112,7 @@ def build_game_copy(
             in_tl = "tl" in relative.parts[:-1]
             include = (
                 in_tl
+                or relative in extra_archives
                 or source.suffix.lower() in _SCRIPT_SUFFIXES
                 or source.suffix.lower() in _DATA_SUFFIXES
             )

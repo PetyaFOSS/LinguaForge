@@ -112,6 +112,9 @@ def _build_parser() -> _Parser:
     harvest.add_argument("--offline", action="store_true")
     harvest.add_argument("--dry-run", action="store_true")
     harvest.add_argument("--include-uncertain", action="store_true")
+    harvest.add_argument(
+        "--opus-variant", choices=["auto", "base", "big", "ru"]
+    )
     harvest.set_defaults(func=_cmd_harvest)
 
     images = sub.add_parser("images")
@@ -722,8 +725,14 @@ def _cmd_harvest(args: argparse.Namespace) -> int:
         targets: set[str] = set()
         if report["new"] and not args.dry_run:
             project.save_units(merged)
+            translate_options: dict[str, Any] = {}
+            if args.opus_variant:
+                translate_options["opus_variant"] = args.opus_variant
             translated = pipeline.translate(
-                project, chain=chain, offline=args.offline
+                project,
+                chain=chain,
+                offline=args.offline,
+                **translate_options,
             )
             targets = {
                 unit.id
@@ -1045,12 +1054,13 @@ def _po_unescape(text: str) -> str:
     return "".join(output)
 
 
-def _po_text(units: list[TranslationUnit]) -> str:
+def _po_text(units: list[TranslationUnit], language: str = "es") -> str:
+    safe_language = re.sub(r"[^A-Za-z0-9_-]", "", language or "es") or "es"
     lines = [
         'msgid ""',
         'msgstr ""',
         '"Content-Type: text/plain; charset=UTF-8\\n"',
-        '"Language: es\\n"',
+        f'"Language: {safe_language}\\n"',
         "",
     ]
     for unit in units:
@@ -1101,7 +1111,7 @@ def _cmd_review_export(args: argparse.Namespace) -> int:
     units = project.load_units()
     project.close()
     if args.format == "po":
-        sys.stdout.write(_po_text(units))
+        sys.stdout.write(_po_text(units, project.config.project.target_lang))
     else:
         sys.stdout.write(_csv_text(units))
     return 0
@@ -1109,7 +1119,7 @@ def _cmd_review_export(args: argparse.Namespace) -> int:
 
 def _cmd_review_import(args: argparse.Namespace) -> int:
     path = Path(args.file)
-    text = path.read_text(encoding="utf-8")
+    text = path.read_text(encoding="utf-8-sig")
     rows: list[dict[str, str]]
     if path.suffix.lower() == ".po":
         rows = _parse_po(text)

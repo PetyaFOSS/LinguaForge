@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -16,6 +17,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
+from linguaforge import platform as portability
 from linguaforge.core.errors import LinguaForgeError
 from linguaforge.core.models import TranslationUnit, UnitStatus
 from linguaforge.core.pipeline import ProviderChain, build_providers
@@ -27,6 +29,8 @@ DEFAULT_FONT_CANDIDATES = (
     "DejaVuSans-Bold.ttf",
     "LiberationSans-Regular.ttf",
     "NotoSans-Regular.ttf",
+    "arial.ttf",
+    "segoeui.ttf",
 )
 
 
@@ -218,13 +222,19 @@ def scan_image(
                 height=height,
                 sha256=hashlib.sha256(data).hexdigest(),
             )
-        with tempfile.NamedTemporaryFile(suffix=path.suffix or ".png") as handle:
+        # En Windows un NamedTemporaryFile abierto no se puede leer desde
+        # otro proceso (Tesseract); se cierra antes de lanzarlo.
+        handle = tempfile.NamedTemporaryFile(
+            suffix=path.suffix or ".png", delete=False
+        )
+        temporary_image = Path(handle.name)
+        try:
             handle.write(data)
-            handle.flush()
+            handle.close()
             completed = subprocess.run(
                 [
                     tesseract,
-                    handle.name,
+                    str(temporary_image),
                     "stdout",
                     "-l",
                     language,
@@ -234,8 +244,15 @@ def scan_image(
                 ],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=120,
             )
+        finally:
+            try:
+                temporary_image.unlink(missing_ok=True)
+            except OSError:
+                pass
         if completed.returncode != 0:
             return ImageEntry(
                 path=str(path),
@@ -311,11 +328,18 @@ def _find_font(extra: Iterable[Path] = ()) -> str | None:
         path = shutil.which(name)
         if path:
             return path
-    roots = (
+    roots = [
         Path("/usr/share/fonts"),
         Path("/usr/local/share/fonts"),
         Path.home() / ".local/share/fonts",
-    )
+    ]
+    if os.name == "nt":
+        windir = os.environ.get("WINDIR", "C:\\Windows")
+        roots.append(Path(windir) / "Fonts")
+        local = os.environ.get("LOCALAPPDATA", "")
+        if local:
+            roots.append(Path(local) / "Microsoft" / "Windows" / "Fonts")
+        roots.append(Path.home() / "AppData" / "Local" / "Microsoft" / "Windows" / "Fonts")
     for root in roots:
         if not root.is_dir():
             continue
@@ -333,23 +357,38 @@ def _scan_archive_images(
     limit: int | None,
 ) -> list[ImageEntry]:
     from linguaforge.plugins.renpy import rpa_extractor
+    from linguaforge.plugins.renpy.archives import find_archives
 
     game = root / "game" if (root / "game").is_dir() else root
     entries: list[ImageEntry] = []
     with tempfile.TemporaryDirectory(prefix="linguaforge-rpa-images-") as tmp:
         temporary_root = Path(tmp)
-        for archive in sorted(game.rglob("*.rpa")):
+        for archive in find_archives(game):
             try:
                 index = rpa_extractor.read_index(archive)
             except (rpa_extractor.RpaError, OSError):
                 continue
+            normalized_keys = [
+                key.replace("\\", "/").lstrip("/") for key in index
+            ]
+            prefix = ""
+            for candidate_prefix in ("assets/game/", "game/"):
+                if normalized_keys and all(
+                    key.lower().startswith(candidate_prefix)
+                    for key in normalized_keys
+                ):
+                    prefix = candidate_prefix
+                    break
             for name, item in sorted(index.items()):
-                if Path(name).suffix.lower() not in SUFFIXES:
+                normalized = name.replace("\\", "/").lstrip("/")
+                if prefix and normalized.lower().startswith(prefix):
+                    normalized = normalized[len(prefix) :]
+                if Path(normalized).suffix.lower() not in SUFFIXES:
                     continue
                 if limit is not None and len(entries) >= limit:
                     return entries
-                safe = Path(name)
-                if safe.is_absolute() or ".." in safe.parts:
+                safe = rpa_extractor.safe_relative_name(normalized)
+                if safe is None:
                     continue
                 destination = temporary_root / "game" / safe
                 destination.parent.mkdir(parents=True, exist_ok=True)
@@ -582,6 +621,14 @@ def apply_scan(
                 index = rpa_extractor.read_index(archive_path)
                 item = index.get(entry_name)
                 if item is None:
+                    for key, value in index.items():
+                        normalized = key.replace("\\", "/").lstrip("/")
+                        if normalized == entry_name or normalized.endswith(
+                            "/" + entry_name
+                        ):
+                            item = value
+                            break
+                if item is None:
                     raise ValueError("la imagen ya no está en el RPA")
                 handle = tempfile.NamedTemporaryFile(
                     suffix=Path(entry_name).suffix, delete=False
@@ -613,7 +660,7 @@ def apply_scan(
                 font_path=font_path,
             )
             if applied:
-                temporary.replace(destination)
+                portability.atomic_replace(temporary, destination)
                 written += applied
             else:
                 temporary.unlink(missing_ok=True)

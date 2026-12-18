@@ -80,6 +80,11 @@ init 999 python:
         r"(?:\s*\(\s*)(?:u?)([\"'])((?:\\.|(?!\1).)*)\1",
         re.S,
     )
+    _lf_triple_re = re.compile(
+        r"(?<![A-Za-z0-9_])(?:_|__|___|_p)"
+        r"(?:\s*\(\s*)(?:u?)(\"\"\"|\'\'\')(.*?)\1",
+        re.S,
+    )
     _lf_data_re = re.compile(
         r"(?:renpy\s*\.\s*(?:file|open_file)|open)"
         r"\s*\(\s*([\"'])([^\"']+)\1"
@@ -95,19 +100,20 @@ init 999 python:
         _lf_found = []
         if not _lf_text:
             return _lf_found
-        for _lf_match in _lf_call_re.finditer(_lf_text):
-            _lf_quote = _lf_match.group(1)
-            _lf_raw = _lf_quote + _lf_match.group(2) + _lf_quote
-            try:
-                _lf_value = ast.literal_eval(_lf_raw)
-            except Exception:
-                continue
-            if (
-                isinstance(_lf_value, _lf_string_types)
-                and _lf_value
-                and _lf_value not in _lf_found
-            ):
-                _lf_found.append(_lf_value)
+        for _lf_regex in (_lf_triple_re, _lf_call_re):
+            for _lf_match in _lf_regex.finditer(_lf_text):
+                _lf_quote = _lf_match.group(1)
+                _lf_raw = _lf_quote + _lf_match.group(2) + _lf_quote
+                try:
+                    _lf_value = ast.literal_eval(_lf_raw)
+                except Exception:
+                    continue
+                if (
+                    isinstance(_lf_value, _lf_string_types)
+                    and _lf_value
+                    and _lf_value not in _lf_found
+                ):
+                    _lf_found.append(_lf_value)
         return _lf_found
 
     _lf_plain_re = re.compile(r"([\"'])((?:\\.|(?!\1).)*)\1", re.S)
@@ -353,9 +359,10 @@ def _loose_rpyc_primary(game_dir: Path, archives: list[Path]) -> bool:
         except (rpa_extractor.RpaError, OSError):
             continue
         for name in index:
-            if name.endswith(".rpy"):
+            normalized = name.replace("\\", "/").lower()
+            if normalized.endswith((".rpy", ".rpym")):
                 packed_rpy += 1
-            elif name.endswith(".rpyc"):
+            elif normalized.endswith((".rpyc", ".rpymc")):
                 packed_rpyc += 1
     if packed_rpy:
         return False
@@ -421,6 +428,155 @@ def data_string_candidates(text: str) -> list[str]:
     return found
 
 
+def _script_game_dir(root: Path) -> Path:
+    """Carpeta de scripts del juego, aceptando la raíz o la carpeta game/."""
+    if (root / "game").is_dir():
+        return root / "game"
+    if root.name == "game" and root.is_dir():
+        return root
+    return root / "game"
+
+
+_ARCHIVE_SCRIPT_SUFFIXES = (
+    ".rpy",
+    ".rpyc",
+    ".rpym",
+    ".rpymc",
+    ".py",
+    ".pyc",
+    ".pyo",
+)
+
+_ARCHIVE_DATA_SUFFIXES = (
+    ".txt",
+    ".json",
+    ".csv",
+    ".tsv",
+    ".ini",
+    ".dat",
+    ".xml",
+    ".yaml",
+    ".yml",
+    ".cfg",
+    ".conf",
+    ".po",
+    ".poem",
+    ".strings",
+    ".lang",
+    ".properties",
+)
+
+_ARCHIVE_OVERLAY_SUFFIXES = (
+    *_ARCHIVE_SCRIPT_SUFFIXES,
+    *_ARCHIVE_DATA_SUFFIXES,
+)
+
+
+def _paired_index_for_data(path: Path) -> Path | None:
+    """Para un `.rpa` que en realidad es datos de un `.rpi`, su índice."""
+    if path.suffix.lower() != ".rpa":
+        return None
+    for suffix in (".rpi", ".RPI", ".Rpi"):
+        candidate = path.with_suffix(suffix)
+        if candidate.is_file():
+            return candidate
+    try:
+        stem = path.stem.casefold()
+        for candidate in path.parent.iterdir():
+            if (
+                candidate.is_file()
+                and candidate.suffix.lower() == ".rpi"
+                and candidate.stem.casefold() == stem
+            ):
+                return candidate
+    except OSError:
+        pass
+    return None
+
+
+def _overlay_archive_files(
+    archives: list[Path],
+    game_copy: Path,
+    warnings: list[str],
+    *,
+    announce: bool = True,
+) -> int:
+    """Copia scripts/datos legibles de los RPA a la copia de trabajo.
+
+    Ren'Py prefiere los archivos físicos a los empaquetados; además, así los
+    RPA de autor con cabeceras no estándar (que el SDK no sabe abrir) siguen
+    aportando sus scripts. Los archivos sueltos originales nunca se pisan.
+    """
+    total = 0
+    # Ren'Py indexa los archivos en orden inverso de nombre; el primero gana.
+    for archive in sorted(
+        archives, key=lambda item: item.as_posix().casefold(), reverse=True
+    ):
+        try:
+            index = rpa_extractor.read_index(archive)
+        except (rpa_extractor.RpaError, OSError) as exc:
+            paired_index = _paired_index_for_data(archive)
+            if paired_index is None:
+                warnings.append(f"No se pudo leer {archive.name}: {exc}")
+            continue
+        entries: list[tuple[str, Any]] = []
+        for name, entry in index.items():
+            normalized = name.replace("\\", "/")
+            while normalized.startswith("./"):
+                normalized = normalized[2:]
+            normalized = normalized.lstrip("/")
+            entries.append((normalized, entry))
+        script_paths = [
+            normalized.lower()
+            for normalized, _entry in entries
+            if normalized.lower().endswith(_ARCHIVE_SCRIPT_SUFFIXES)
+        ]
+        prefix = ""
+        for candidate_prefix in ("assets/game/", "game/"):
+            if script_paths and all(
+                path.startswith(candidate_prefix) for path in script_paths
+            ):
+                prefix = candidate_prefix
+                break
+        extracted = 0
+        for normalized, entry in entries:
+            if prefix and normalized.lower().startswith(prefix):
+                normalized = normalized[len(prefix) :]
+            parts = normalized.split("/")
+            if parts and parts[0].lower() in {"tl", "cache", "saves"}:
+                continue
+            lower = normalized.lower()
+            if not lower.endswith(_ARCHIVE_OVERLAY_SUFFIXES):
+                continue
+            relative = rpa_extractor.safe_relative_name(normalized)
+            if relative is None:
+                warnings.append(
+                    f"{archive.name}: ruta no segura ignorada: {name}"
+                )
+                continue
+            destination = game_copy / relative
+            if destination.exists():
+                continue
+            try:
+                data = rpa_extractor.read_entry(archive, entry)
+            except (rpa_extractor.RpaError, OSError) as exc:
+                warnings.append(
+                    f"{archive.name}: no se pudo leer {name}: {exc}"
+                )
+                continue
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(data)
+            extracted += 1
+        if extracted:
+            if announce:
+                warnings.append(
+                    f"Se extrajo {archive.name} para la extracción "
+                    f"({extracted} archivos .rpy/.rpyc)."
+                )
+            total += extracted
+    return total
+
+
 def _data_units(
     root: Path,
     names: list[str],
@@ -434,7 +590,7 @@ def _data_units(
     """
     if not names:
         return []
-    game_dir = root / "game"
+    game_dir = _script_game_dir(root)
     archives = find_archives(game_dir)
     indexed: list[tuple[Path, dict[str, Any]]] = []
     for archive in archives:
@@ -566,7 +722,7 @@ def source_translation_maps(
     juego no es el `source_lang` configurado (por ejemplo, base rusa con una
     traducción inglesa incluida en el propio juego).
     """
-    game_dir = root / "game"
+    game_dir = _script_game_dir(root)
     names = _source_language_names(source_lang)
     texts: list[str] = []
     loose = game_dir / "tl"
@@ -587,12 +743,22 @@ def source_translation_maps(
             continue
         for name, entry in index.items():
             normalized = name.replace("\\", "/")
-            if not normalized.endswith(".rpy"):
+            while normalized.startswith("./"):
+                normalized = normalized[2:]
+            normalized = normalized.lstrip("/")
+            lowered = normalized.lower()
+            if lowered.startswith("assets/game/"):
+                normalized = normalized[len("assets/game/") :]
+            elif lowered.startswith("game/"):
+                normalized = normalized[len("game/") :]
+            if not normalized.lower().endswith((".rpy", ".rpym")):
                 continue
             parts = normalized.split("/")
-            if len(parts) < 3 or parts[0] != "tl":
+            if len(parts) < 3 or parts[0].lower() != "tl":
                 continue
-            if parts[1] not in names:
+            if parts[1] not in names and parts[1].casefold() not in {
+                item.casefold() for item in names
+            }:
                 continue
             try:
                 texts.append(
@@ -739,6 +905,11 @@ def _extract_rpyc_units(
     if dump_root.exists():
         shutil.rmtree(dump_root)
     game_copy = build_game_copy(root, dump_root, mode="scripts")
+    archives = find_archives(_script_game_dir(root))
+    if archives:
+        _overlay_archive_files(
+            archives, game_copy, warnings, announce=False
+        )
     if tolerant_modules:
         installed = _install_tolerant_modules(game_copy, tolerant_modules)
         if installed:
@@ -1110,53 +1281,41 @@ def extract(
         str(item) for item in (options.get("tolerant_modules") or [])
     ]
 
-    game_dir = root / "game"
+    game_dir = _script_game_dir(root)
     archives = find_archives(game_dir)
-    loose_scripts = _count_loose_scripts(game_dir)
     warnings: list[str] = [
         FONT_WARNING,
     ]
 
-    if archives and loose_scripts < 2:
-        completed, generated, warning_game_dir = _extract_from_rpa(
-            sdk,
-            work,
-            game_dir,
-            archives,
-            language,
-            timeout,
-            warnings,
-            source_game=game_dir,
-            tolerant_modules=tolerant_modules,
-        )
-    else:
-        game_copy = build_game_copy(
-            root,
-            work / "game_copy",
-            mode=copy_mode,
-            link_threshold=link_threshold,
-        )
-        if tolerant_modules:
-            installed = _install_tolerant_modules(game_copy, tolerant_modules)
-            if installed:
-                warnings.append(
-                    "tolerant: módulos de relleno instalados: "
-                    + ", ".join(installed)
-                )
-        copy_root = game_copy.parent
+    game_copy = build_game_copy(
+        root,
+        work / "game_copy",
+        mode=copy_mode,
+        link_threshold=link_threshold,
+    )
+    if archives:
+        _overlay_archive_files(archives, game_copy, warnings)
+    if tolerant_modules:
+        installed = _install_tolerant_modules(game_copy, tolerant_modules)
+        if installed:
+            warnings.append(
+                "tolerant: módulos de relleno instalados: "
+                + ", ".join(installed)
+            )
+    copy_root = game_copy.parent
 
-        completed = run(
-            sdk,
-            copy_root,
-            ["translate", language, "--empty"],
-            timeout=timeout,
-            env_extra=_HEADLESS_ENV,
-        )
+    completed = run(
+        sdk,
+        copy_root,
+        ["translate", language, "--empty"],
+        timeout=timeout,
+        env_extra=_HEADLESS_ENV,
+    )
 
-        generated_source = game_copy / "tl" / language
-        generated = work / "tl_generated" / language
-        _copy_generated(generated_source, generated)
-        warning_game_dir = game_copy
+    generated_source = game_copy / "tl" / language
+    generated = work / "tl_generated" / language
+    _copy_generated(generated_source, generated)
+    warning_game_dir = game_copy
 
     units: list[TranslationUnit] = []
     seen: set[str] = set()

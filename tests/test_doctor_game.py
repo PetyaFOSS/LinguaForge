@@ -250,3 +250,37 @@ def test_rpa1_is_reported_and_counted(tmp_path: Path) -> None:
     assert report["archives"][0]["version"] == "RPA-1"
     assert report["archives"][0]["entries"] == 2
     assert report["translations"]["archives"] == {"spanish": 1}
+
+
+def test_rpa_variants_are_reported_and_detected(tmp_path: Path) -> None:
+    from linguaforge.plugins.renpy.rpa_extractor import read_header, write_archive
+
+    game = tmp_path / "game"
+    game.mkdir()
+    path = game / "archive.pak"
+    write_archive(
+        path,
+        {
+            "script.rpy": b'label start:\n    "Hola"\n',
+            "tl/spanish/common.rpy": b"translate spanish strings:\n",
+        },
+    )
+    raw = path.read_bytes().replace(b"RPA-3.0 ", b"RPA-3.2 ", 1)
+    path.write_bytes(raw)
+    assert read_header(path).version == "RPA-3.2"
+    report = build_report(tmp_path)
+    assert report["archives"][0]["version"] == "RPA-3.2"
+    assert report["archives"][0]["entries"] == 2
+    assert report["translations"]["archives"] == {"spanish": 1}
+
+
+def test_archive_has_language_detects_renamed_archive(tmp_path: Path) -> None:
+    from linguaforge.plugins.renpy.rpa_extractor import write_archive
+
+    game = tmp_path / "game"
+    write_archive(
+        game / "sub" / "extra.pak",
+        {"tl/spanish/script.rpy": b"translate spanish x:\n"},
+    )
+    assert _archive_has_language(tmp_path, "spanish") is True
+    assert _archive_has_language(tmp_path, "french") is False

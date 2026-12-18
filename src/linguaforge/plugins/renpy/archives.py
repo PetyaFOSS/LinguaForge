@@ -1,4 +1,4 @@
-"""Detección de archivos `.rpa` y avisos asociados."""
+"""Detección de archivos `.rpa`/`.rpi` (y variantes) y avisos asociados."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from linguaforge.core.models import TranslationUnit
+from linguaforge.plugins.renpy import rpa_extractor
 
 PARTIAL_EXTRACTION_WARNING = (
     "Solo se extrajeron cadenas de interfaz del motor; el comando `translate` "
@@ -14,30 +15,61 @@ PARTIAL_EXTRACTION_WARNING = (
     "fuera del MVP."
 )
 
+_ARCHIVE_SUFFIXES = {".rpa", ".rpi"}
+# Sufijos de recursos que nunca son archivos RPA aunque se renombren.
+_SKIP_SNIFF_SUFFIXES = {
+    ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tga", ".psd",
+    ".svg", ".ico", ".icns", ".ogg", ".mp3", ".wav", ".opus", ".flac",
+    ".mp4", ".webm", ".mkv", ".avi", ".mov", ".ttf", ".otf", ".ttc",
+    ".woff", ".woff2", ".rpy", ".rpyc", ".rpym", ".rpymc", ".py",
+    ".pyc", ".pyo", ".pyw", ".exe", ".dll", ".so", ".dylib", ".pyd",
+    ".zip", ".7z", ".rar", ".gz", ".bz2", ".xz", ".txt", ".json",
+    ".csv", ".xml", ".html", ".htm", ".css", ".js", ".apk", ".plist",
+}
+
 
 def find_archives(game_dir: Path | str) -> list[Path]:
-    """Lista los archivos `.rpa` de un directorio de juego."""
+    """Lista archivos RPA del juego, incluidas extensiones renombradas."""
     root = Path(game_dir)
     if not root.is_dir():
         return []
-    return sorted(
-        candidate
-        for candidate in root.rglob("*.rpa")
-        if candidate.is_file()
-    )
+    found: list[Path] = []
+    for candidate in root.rglob("*"):
+        try:
+            if not candidate.is_file():
+                continue
+        except OSError:
+            continue
+        suffix = candidate.suffix.lower()
+        if suffix in _ARCHIVE_SUFFIXES:
+            found.append(candidate)
+            continue
+        if suffix in _SKIP_SNIFF_SUFFIXES:
+            continue
+        if rpa_extractor.looks_like_archive_file(candidate):
+            found.append(candidate)
+    return sorted(found, key=lambda path: path.as_posix().casefold())
 
 
 def find_compiled_scripts(game_dir: Path | str) -> list[Path]:
-    """Lista los `.rpyc` fuera de `tl/` de un directorio de juego."""
+    """Lista los `.rpyc`/`.rpymc` fuera de `tl/` de un directorio de juego."""
     root = Path(game_dir)
     if not root.is_dir():
         return []
-    return sorted(
-        candidate
-        for candidate in root.rglob("*.rpyc")
-        if candidate.is_file()
-        and "tl" not in candidate.relative_to(root).parts[:-1]
-    )
+    found: list[Path] = []
+    for candidate in root.rglob("*"):
+        try:
+            if not candidate.is_file():
+                continue
+            if candidate.suffix.lower() not in {".rpyc", ".rpymc"}:
+                continue
+            relative = candidate.relative_to(root)
+        except (OSError, ValueError):
+            continue
+        if "tl" in relative.parts[:-1]:
+            continue
+        found.append(candidate)
+    return sorted(found, key=lambda path: path.as_posix().casefold())
 
 
 def warnings_for_archives(
@@ -69,8 +101,9 @@ def partial_extraction_warnings(
 ) -> list[str]:
     """Avisa si hay juego compilado y no se extrajo nada del juego.
 
-    Se considera juego compilado si hay algún `.rpa` o algún `.rpyc` fuera de
-    `tl/`. El aviso también aparece cuando no hay unidades.
+    Se considera juego compilado si hay algún `.rpa`/`.rpi` o algún
+    `.rpyc`/`.rpymc` fuera de `tl/`. El aviso también aparece cuando no hay
+    unidades.
     """
     if not find_archives(game_dir) and not find_compiled_scripts(game_dir):
         return []

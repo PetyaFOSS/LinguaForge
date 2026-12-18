@@ -598,7 +598,7 @@ engine_available() {
   local engine="$1"
   case "$engine" in
     argos)
-      "$CLI" doctor 2>/dev/null | grep -q "Argos en.*es: sí"
+      grep -q "Argos en.*es: sí" < <("$CLI" doctor 2>/dev/null)
       ;;
     opus_base|opus_big)
       provider_registered opus_mt || return 1

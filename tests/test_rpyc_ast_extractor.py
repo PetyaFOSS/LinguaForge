@@ -410,3 +410,54 @@ def test_populate_dialogue_context_window() -> None:
     assert units[2].context_next == "C"
     assert units[3].context_prev == "A\nB"
     assert units[3].context_next is None
+
+
+def test_rpyc_ast_overlay_extracts_custom_archive(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from linguaforge.plugins.renpy.rpa_extractor import write_archive
+
+    root = tmp_path / "juego"
+    game = root / "game"
+    game.mkdir(parents=True)
+    write_archive(
+        game / "archive.pak",
+        {"game/script.rpyc": b"compiled-bytes"},
+    )
+    workspace = tmp_path / "work"
+
+    def fake_run(sdk, basedir, args, **kwargs):
+        extracted = Path(basedir) / "game" / "script.rpyc"
+        assert extracted.is_file()
+        assert extracted.read_bytes() == b"compiled-bytes"
+        target = Path((kwargs.get("env_extra") or {})["LF_DUMP_PATH"])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            json.dumps(
+                {
+                    "say": [
+                        {
+                            "id": "start_abc",
+                            "source": "Overlay dialogue",
+                            "who": "e",
+                            "origin": "game/script.rpyc",
+                            "line": 1,
+                        }
+                    ],
+                    "menus": 0,
+                    "menu_items": [],
+                    "strings": [],
+                    "data_files": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        return SimpleNamespace(stderr="")
+
+    monkeypatch.setattr(extractor, "run", fake_run)
+    warnings: list[str] = []
+    units = _extract_rpyc_units(
+        root, tmp_path / "sdk", workspace, "spanish", 30, warnings
+    )
+    assert [unit.source for unit in units] == ["Overlay dialogue"]
+    assert not any("no se pudo volcar" in warning for warning in warnings)

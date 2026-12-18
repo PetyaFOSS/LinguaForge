@@ -230,6 +230,8 @@ def run(
             timeout=timeout,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             env=env,
         )
     except subprocess.TimeoutExpired as exc:
@@ -449,6 +451,10 @@ def materialize_game_engine_sdk(
                 f"{launcher.name}\" \"$@\"\n",
                 encoding="utf-8",
             )
+        elif portability.is_windows() and portability.engine_command_prefix(target):
+            # En Windows nativo no hace falta renpy.sh: se usa el Python
+            # empaquetado en lib/ con renpy.py o renpy.exe.
+            return target
         elif windows_launcher is not None and shutil.which("wine"):
             wrapper.write_text(
                 "#!/bin/sh\nexec wine \"$(dirname \"$0\")/"

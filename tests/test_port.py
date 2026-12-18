@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 PORT = ROOT.parent / "port windows"
 BACKEND = PORT / "launchers" / "gui_backend.py"
@@ -111,3 +113,52 @@ def test_backend_writes_unix_launcher_for_multiplatform_copy(tmp_path: Path) -> 
     bat = wrapper.read_text(encoding="utf-8")
     assert "RENPY_LANGUAGE=spanish" in bat
     assert "DDLC.exe" in bat
+
+
+def test_backend_rejects_missing_required_paths() -> None:
+    if not BACKEND.is_file():
+        return
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith("LF_")
+    }
+    completed = subprocess.run(
+        [sys.executable, str(BACKEND)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env=env,
+    )
+    assert completed.returncode == 2
+    assert "ERROR 2" in completed.stderr
+
+
+def test_backend_refuses_copy_equal_to_game(tmp_path: Path) -> None:
+    if not BACKEND.is_file():
+        return
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("lf_gui_backend2", BACKEND)
+    assert spec is not None and spec.loader is not None
+    backend = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(backend)
+    game = tmp_path / "juego"
+    (game / "game").mkdir(parents=True)
+    with pytest.raises(ValueError):
+        backend._copy_game(game, game)
+    assert (game / "game").is_dir()
+
+
+def test_entrypoint_rejects_backend_without_path() -> None:
+    entry = PORT / "launchers" / "entrypoint.py"
+    if not entry.is_file():
+        return
+    completed = subprocess.run(
+        [sys.executable, str(entry), "--backend"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert completed.returncode == 2
+    assert "backend" in completed.stderr

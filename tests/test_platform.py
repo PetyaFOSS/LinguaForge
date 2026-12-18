@@ -107,3 +107,25 @@ def test_atomic_replace_retries_permission_error(tmp_path, monkeypatch) -> None:
     portability.atomic_replace(source, destination)
     assert attempts["n"] == 3
     assert destination.read_text(encoding="utf-8") == "nuevo"
+
+
+def test_cancel_process_falls_back_to_terminate(monkeypatch) -> None:
+    from linguaforge import platform as portability
+
+    class FakeProcess:
+        def __init__(self) -> None:
+            self.terminated = False
+
+        def poll(self):
+            return None
+
+        def send_signal(self, sig):
+            raise ValueError("sin grupo de consola")
+
+        def terminate(self) -> None:
+            self.terminated = True
+
+    process = FakeProcess()
+    monkeypatch.setattr(portability, "is_windows", lambda: True)
+    portability.cancel_process(process)
+    assert process.terminated is True

@@ -288,3 +288,28 @@ def test_run_translates_oserror_to_linguaforge_error(
     monkeypatch.setattr(sdk.subprocess, "run", boom)
     with pytest.raises(LinguaForgeError, match="WinError 193"):
         sdk.run(sdk_root, tmp_path, ["lint"])
+
+
+def test_materialize_windows_native_uses_packaged_python(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    game = tmp_path / "juego"
+    (game / "renpy").mkdir(parents=True)
+    lib = game / "lib" / "py3-windows-x86_64"
+    lib.mkdir(parents=True)
+    python = lib / "python.exe"
+    python.write_bytes(b"MZ")
+    (game / "renpy.py").write_text("print('renpy')\n", encoding="utf-8")
+    (game / "Game.exe").write_bytes(b"MZ")
+    monkeypatch.setattr(sdk.portability, "is_windows", lambda windows=None: True)
+    monkeypatch.setattr(
+        sdk.portability,
+        "engine_command_prefix",
+        lambda root: [str(python), str(root / "renpy.py")],
+    )
+    destination = tmp_path / "engine-copy"
+    result = sdk.materialize_game_engine_sdk(game, destination)
+    assert result == destination
+    assert (destination / "renpy.py").is_file()
+    assert (destination / "Game.exe").is_file()
+    assert not (destination / "renpy.sh").exists()

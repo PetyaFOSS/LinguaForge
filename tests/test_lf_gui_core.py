@@ -487,3 +487,37 @@ def test_cancel_delegates_to_platform(monkeypatch) -> None:
     runner.process = FakeProcess()
     runner.cancel()
     assert calls == [runner.process]
+
+
+def test_cli_command_uses_frozen_console_exe(tmp_path, monkeypatch) -> None:
+    cli = tmp_path / "LinguaForgeCLI.exe"
+    cli.write_bytes(b"")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "LinguaForge.exe"))
+    monkeypatch.setenv("LF_BACKEND_EXE", str(cli))
+    assert core.cli_command("doctor") == [str(cli), "doctor"]
+    assert core.harvest_command(
+        tmp_path / "proyecto",
+        chain="glossary,tm,opus_mt,manual",
+        offline=True,
+        opus_variant="big",
+    ) == [
+        str(cli),
+        "harvest",
+        str(tmp_path / "proyecto"),
+        "--chain",
+        "glossary,tm,opus_mt,manual",
+        "--offline",
+        "--opus-variant",
+        "big",
+    ]
+
+
+def test_conf_with_utf8_bom_is_read(tmp_path) -> None:
+    path = tmp_path / "launcher.conf"
+    path.write_bytes(
+        "\ufeffGAME=C:\\juegos\\demo\nSDK=C:\\renpy-sdk\n".encode("utf-8")
+    )
+    values = core.read_conf(path)
+    assert values["GAME"] == "C:\\juegos\\demo"
+    assert values["SDK"] == "C:\\renpy-sdk"

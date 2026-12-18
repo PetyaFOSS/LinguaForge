@@ -19,6 +19,7 @@ from linguaforge.core.errors import InjectionError
 from linguaforge.core.models import InjectionReport, TranslationUnit, UnitStatus
 from linguaforge.plugins.renpy import capture as capture_tools
 from linguaforge.plugins.renpy import fonts as font_tools
+from linguaforge.plugins.renpy.archives import find_archives
 from linguaforge.plugins.renpy.rpa_extractor import RpaError, read_entry, read_index
 from linguaforge.plugins.renpy.sdk import detect_game_engine_version
 from linguaforge.plugins.renpy.tl_parser import (
@@ -201,24 +202,28 @@ def _quote_target(target: str, unit_id: str) -> str:
 
 
 def _archive_has_language(game_root: Path, language: str) -> bool:
-    """Indica si algún .rpa del juego ya trae traducciones para `language`."""
-    prefix = f"tl/{language}/"
+    """Indica si algún .rpa/.rpi del juego ya trae traducciones para `language`."""
+    prefix = f"tl/{language.casefold()}/"
     script_dir = (
         game_root / "game"
         if (game_root / "game").is_dir()
         else game_root
     )
-    for archive in sorted(script_dir.rglob("*.rpa")):
-        if not archive.is_file():
-            continue
+    for archive in find_archives(script_dir):
         try:
             index = read_index(archive)
-        except RpaError as exc:
-            raise InjectionError(
-                f"no se pudo leer el índice de {archive.name}: {exc}"
-            ) from exc
-        if any(name.startswith(prefix) for name in index):
+        except (RpaError, OSError):
+            # Si el paquete no se puede leer, lo prudente es publicar en un
+            # idioma aislado para no chocar con traducciones desconocidas.
             return True
+        for name in index:
+            normalized = name.replace("\\", "/").lstrip("/").casefold()
+            if normalized.startswith("assets/game/"):
+                normalized = normalized[len("assets/game/") :]
+            elif normalized.startswith("game/"):
+                normalized = normalized[len("game/") :]
+            if normalized.startswith(prefix):
+                return True
     return False
 
 

@@ -309,7 +309,7 @@ def cancel_process(process: subprocess.Popen | None) -> None:
             process.send_signal(signal.CTRL_BREAK_EVENT)
         else:
             os.killpg(os.getpgid(process.pid), signal.SIGTERM)
-    except (OSError, AttributeError):
+    except (OSError, AttributeError, ValueError):
         try:
             process.terminate()
         except OSError:

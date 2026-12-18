@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from linguaforge.core.models import DetectionResult
+from linguaforge.plugins.renpy.archives import find_archives
 from linguaforge.plugins.renpy.sdk import detect_game_engine_version
 
 
@@ -39,11 +40,7 @@ class RenpyDetector:
 
         rpy = _count_scripts(game_dir, (".rpy",))
         rpyc = _count_scripts(game_dir, (".rpyc",))
-        rpa = sum(
-            1
-            for candidate in game_dir.rglob("*.rpa")
-            if candidate.is_file()
-        )
+        rpa = len(find_archives(game_dir))
 
         engine_root = root if root.name != "game" else root.parent
         engine_version = detect_game_engine_version(engine_root)

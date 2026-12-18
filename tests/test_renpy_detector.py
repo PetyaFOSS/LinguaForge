@@ -72,3 +72,11 @@ def test_details_include_engine_version(tmp_path: Path) -> None:
     )
     result = DETECTOR.detect(root)
     assert result.details["engine_version"] == "8.5.2.26010301"
+
+
+def test_rpi_and_uppercase_archive_only(tmp_path: Path) -> None:
+    root = _game(tmp_path)
+    (root / "game" / "archive.RPI").write_bytes(b"archive")
+    result = DETECTOR.detect(root)
+    assert result.engine_id == "renpy"
+    assert result.details["rpa"] == 1
