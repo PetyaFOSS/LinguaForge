@@ -3,9 +3,16 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
-dist/
-build/
+/dist/
+/build/
 *.egg-info/
 
 # Experimentos locales
 scratch/
+
+# Artefactos del build Windows
+port windows/build/dist/
+port windows/build/.venv-build/
+port windows/build/work/
+port windows/build/*.zip
+port windows/build/renpy-*-sdk/

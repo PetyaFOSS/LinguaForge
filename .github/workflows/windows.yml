@@ -1,0 +1,32 @@
+name: Windows portable
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build portable folder
+        shell: pwsh
+        run: |
+          $sha = "${{ secrets.RENPY_SDK_SHA256 }}"
+          if ([string]::IsNullOrWhiteSpace($sha)) {
+            throw "Define RENPY_SDK_SHA256 (SHA-256 del ZIP del SDK de Ren'Py)."
+          }
+          & ".\port windows\build\build_windows.ps1" `
+            -RepoRoot $PWD `
+            -SdkVersion "8.5.3" `
+            -SdkSha256 $sha
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LinguaForge-windows
+          path: port windows/build/dist/LinguaForge-windows.zip
+          if-no-files-found: error

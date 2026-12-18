@@ -10,7 +10,11 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-PORT = ROOT.parent / "port windows"
+PORT = (
+    ROOT.parent / "port windows"
+    if (ROOT.parent / "port windows").is_dir()
+    else ROOT / "port windows"
+)
 BACKEND = PORT / "launchers" / "gui_backend.py"
 BAT = PORT / "launchers" / "jugar_es.bat"
 
