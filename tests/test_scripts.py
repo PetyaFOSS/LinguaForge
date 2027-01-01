@@ -61,6 +61,13 @@ def fake_sdk(root: Path, lint_mode: str = "ok") -> Path:
             "  echo 'ParseError: zz_linguaforge_strings.rpy:1: invalid syntax' >&2\n"
             "  exit 1\n"
         )
+    elif lint_mode == "base_parse":
+        lint_body = (
+            "  echo 'File \"game/script/013fishingChristmas.rpy\", line 532: "
+            "leading zeros in decimal integer literals are not permitted; "
+            "use an 0o prefix for octal integers' >&2\n"
+            "  exit 1\n"
+        )
     elif lint_mode == "duplicate":
         lint_body = (
             "  echo \"A translation for 'x' already exists at game/tl/spanish.bak-20260101-010203/common.rpy:7\" >&2\n"
@@ -948,6 +955,58 @@ def test_final_lint_parse_failure_is_still_an_error(
     copy = Path(env["LF_COPY"])
     assert copy.is_dir()
     assert not (copy / "jugar_es.sh").exists()
+
+
+def test_final_lint_base_game_parse_error_is_warning(
+    tmp_path: Path,
+) -> None:
+    _cli, env, _calls, _tee = fake_cli_flow(
+        tmp_path, lint_mode="base_parse"
+    )
+    completed = subprocess.run(
+        [str(GUI), "--headless"],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "no es compatible con la versión de Ren'Py del juego" in completed.stdout
+    assert "ERROR " not in completed.stderr
+    copy = Path(env["LF_COPY"])
+    assert (copy / "jugar_es.sh").is_file()
+
+
+def test_final_lint_prefers_game_engine_when_selected(
+    tmp_path: Path,
+) -> None:
+    _cli, env, _calls, _tee = fake_cli_flow(tmp_path, lint_mode="parse")
+    calls = tmp_path / "native_lint.log"
+    launcher = tmp_path / "game" / "game.sh"
+    launcher.write_text(
+        "#!/bin/sh\n"
+        'printf \'%s\\n\' "$*" >> "$NATIVE_LINT_CALLS"\n'
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    launcher.chmod(0o755)
+    env["LF_GAME_ENGINE"] = "1"
+    env["NATIVE_LINT_CALLS"] = str(calls)
+    completed = subprocess.run(
+        [str(GUI), "--headless"],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert "ERROR " not in completed.stderr
+    recorded = calls.read_text(encoding="utf-8")
+    assert str(tmp_path / "copy") in recorded
+    assert "lint" in recorded
+    assert (tmp_path / "copy" / "jugar_es.sh").is_file()
 
 
 def test_lint_duplicate_backup_has_clear_warning(tmp_path: Path) -> None:

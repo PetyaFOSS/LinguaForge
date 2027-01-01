@@ -8,7 +8,7 @@
 [![Python 3.11–3.13](https://img.shields.io/badge/Python-3.11%E2%80%933.13-3776ab.svg)](https://www.python.org/)
 [![Linux y Windows](https://img.shields.io/badge/plataforma-Linux%20%7C%20Windows-0ea5e9.svg)](#descargas)
 [![Tests](https://img.shields.io/badge/tests-pytest-8b5cf6.svg)](#pruebas)
-[![Release](https://img.shields.io/badge/release-v0.2.0-2563eb.svg)](https://github.com/PetyaFOSS/LinguaForge/releases)
+[![Release](https://img.shields.io/badge/release-v0.2.1-2563eb.svg)](https://github.com/PetyaFOSS/LinguaForge/releases)
 
 [Descargas](#descargas) · [Inicio rápido](#inicio-rápido) · [Características](#características) · [CLI](#línea-de-comandos) · [Arquitectura](#arquitectura) · [Plugins](#cómo-crear-un-plugin-de-motor)
 

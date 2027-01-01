@@ -1077,8 +1077,15 @@ verification_duplicate_backups() {
 
 verification_parse_error() {
   local lang="${RENPY_LANG:-spanish}"
-  grep -aiE 'ParseError|SyntaxError|invalid syntax|unexpected token|parse error|expected .* at' "$LOG_FILE" 2>/dev/null \
+  grep -aiE 'ParseError|SyntaxError|invalid syntax|unexpected token|parse error|leading zeros|expected .* at' "$LOG_FILE" 2>/dev/null \
     | grep -aiE "zz_linguaforge_|tl/${lang}(_lf[0-9]*)?/" \
+    | head -n 1 >/dev/null
+}
+
+verification_base_parse_error() {
+  local lang="${RENPY_LANG:-spanish}"
+  grep -aiE 'ParseError|SyntaxError|invalid syntax|unexpected token|parse error|leading zeros|expected .* at' "$LOG_FILE" 2>/dev/null \
+    | grep -avE "zz_linguaforge_|tl/${lang}(_lf[0-9]*)?/" \
     | head -n 1 >/dev/null
 }
 
@@ -1091,6 +1098,21 @@ verification_nonconclusive() {
   fi
   grep -aiE 'No module named|ModuleNotFoundError|Could not find|FileNotFoundError|No such file|missing asset|not found' "$LOG_FILE" 2>/dev/null \
     | head -n 1 >/dev/null
+}
+
+find_native_launcher() {
+  local copy="$1" candidate
+  NATIVE_LAUNCHER=""
+  while IFS= read -r -d '' candidate; do
+    if [[ -z "$NATIVE_LAUNCHER" ]]; then
+      NATIVE_LAUNCHER=$candidate
+    fi
+    if [[ "$(basename "$candidate" .sh)" == "$(basename "$copy")" ]]; then
+      NATIVE_LAUNCHER=$candidate
+      return 0
+    fi
+  done < <(find "$copy" -maxdepth 1 -type f -name '*.sh' ! -name 'jugar_es.sh' -print0 2>/dev/null)
+  [[ -n "$NATIVE_LAUNCHER" ]]
 }
 
 repair_native_perms() {
@@ -1106,15 +1128,8 @@ repair_native_perms() {
 
 create_wrapper() {
   local launcher="" candidate launcher_name="" exe_launcher=""
-  while IFS= read -r -d '' candidate; do
-    if [[ -z "$launcher" ]]; then
-      launcher=$candidate
-    fi
-    if [[ "$(basename "$candidate" .sh)" == "$(basename "$COPY")" ]]; then
-      launcher=$candidate
-      break
-    fi
-  done < <(find "$COPY" -maxdepth 1 -type f -name '*.sh' ! -name 'jugar_es.sh' -print0 2>/dev/null)
+  find_native_launcher "$COPY" || true
+  launcher="$NATIVE_LAUNCHER"
   repair_native_perms "$COPY" "$launcher"
   while IFS= read -r -d '' candidate; do
     if [[ -z "$exe_launcher" ]]; then
@@ -1228,6 +1243,7 @@ main() {
     select_sdk
   fi
 
+  export RENPY_SDK="$SDK"
   choose_language
   choose_engine
 
@@ -1403,8 +1419,23 @@ main() {
       images_warning="No se pudieron aplicar las imágenes; la copia conserva las originales."
     fi
   fi
-  run_monitored 95 "Etapa 5 de 5: verificando" "$SDK/renpy.sh" "$COPY" lint \
+  local verify_cmd=("$SDK/renpy.sh" "$COPY" lint)
+  local verify_engine="sdk"
+  if [[ "${LF_GAME_ENGINE:-0}" == "1" ]]; then
+    find_native_launcher "$COPY" || true
+    if [[ -n "$NATIVE_LAUNCHER" ]]; then
+      repair_native_perms "$COPY" "$NATIVE_LAUNCHER"
+      verify_cmd=("$NATIVE_LAUNCHER" "$COPY" lint)
+      verify_engine="game"
+    fi
+  fi
+  run_monitored 95 "Etapa 5 de 5: verificando" "${verify_cmd[@]}" \
     || verify_rc=$?
+  if (( verify_rc == 126 || verify_rc == 127 )) && [[ "$verify_engine" == "game" ]]; then
+    verify_rc=0
+    run_monitored 95 "Etapa 5 de 5: verificando" "$SDK/renpy.sh" "$COPY" lint \
+      || verify_rc=$?
+  fi
   if ((verify_rc != 0)); then
     if verification_parse_error; then
       handle_error "$verify_rc"
@@ -1418,6 +1449,8 @@ main() {
       else
         final_warning="No se pudo verificar la copia con el SDK: faltan assets o no son accesibles. La traducción se instaló; pruébala jugando."
       fi
+    elif verification_base_parse_error; then
+      final_warning="No se pudo verificar la copia: el SDK no es compatible con la versión de Ren'Py del juego. La traducción se instaló; pruébala jugando."
     else
       handle_error "$verify_rc"
     fi

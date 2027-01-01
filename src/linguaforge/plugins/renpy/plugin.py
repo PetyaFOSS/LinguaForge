@@ -31,7 +31,7 @@ class RenpyPlugin(EnginePlugin):
 
     id = "renpy"
     name = "Ren'Py"
-    version = "0.2.0"
+    version = "0.2.1"
     api_version = 1
 
     def __init__(self) -> None:

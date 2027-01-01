@@ -15,6 +15,7 @@ import signal
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from datetime import datetime
@@ -83,6 +84,9 @@ def _pop_cli(arguments: list[str]) -> subprocess.Popen[str]:
     env.setdefault("PYTHONUTF8", "1")
     env.setdefault("PYTHONIOENCODING", "utf-8")
     env.setdefault("PYTHONUNBUFFERED", "1")
+    sdk_env = os.environ.get("LF_SDK", "").strip()
+    if sdk_env:
+        env["RENPY_SDK"] = sdk_env
     process = subprocess.Popen(
         _cli() + arguments,
         stdout=subprocess.PIPE,
@@ -577,7 +581,27 @@ def _write_launcher(copy: Path, language: str) -> Path:
     return target
 
 
+def _verify_with_game_engine(copy: Path) -> bool:
+    from linguaforge.plugins.renpy.sdk import (
+        materialize_game_engine_sdk,
+        run as sdk_run,
+    )
+
+    temporary = Path(tempfile.mkdtemp(prefix="linguaforge-verify-"))
+    try:
+        engine = materialize_game_engine_sdk(copy, temporary)
+        sdk_run(engine, copy, ["lint"], timeout=900)
+        return True
+    except Exception:
+        return False
+    finally:
+        shutil.rmtree(temporary, ignore_errors=True)
+
+
 def _verify(sdk: Path | None, copy: Path) -> int:
+    if os.environ.get("LF_GAME_ENGINE") == "1":
+        if _verify_with_game_engine(copy):
+            return 0
     if sdk is None or not sdk.is_dir():
         return 0
     try:

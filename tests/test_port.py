@@ -166,3 +166,42 @@ def test_entrypoint_rejects_backend_without_path() -> None:
     )
     assert completed.returncode == 2
     assert "backend" in completed.stderr
+
+
+def test_backend_verify_prefers_game_engine_when_selected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if not BACKEND.is_file():
+        return
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("lf_gui_backend3", BACKEND)
+    assert spec is not None and spec.loader is not None
+    backend = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(backend)
+
+    copy = tmp_path / "Demo_es"
+    (copy / "game").mkdir(parents=True)
+    (copy / "renpy").mkdir()
+    (copy / "renpy" / "__init__.py").write_text(
+        "version_tuple = (8, 0, 3)\n", encoding="utf-8"
+    )
+    (copy / "lib").mkdir()
+    marker = tmp_path / "native_lint.log"
+    launcher = copy / "Demo.sh"
+    launcher.write_text(
+        "#!/bin/sh\n"
+        'printf \'%s\\n\' "$*" >> "$NATIVE_LINT_CALLS"\n'
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    launcher.chmod(0o755)
+    bad_sdk = tmp_path / "sdk"
+    bad_sdk.mkdir()
+    bad_launcher = bad_sdk / "renpy.sh"
+    bad_launcher.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    bad_launcher.chmod(0o755)
+    monkeypatch.setenv("LF_GAME_ENGINE", "1")
+    monkeypatch.setenv("NATIVE_LINT_CALLS", str(marker))
+    assert backend._verify(bad_sdk, copy) == 0
+    assert "lint" in marker.read_text(encoding="utf-8")
