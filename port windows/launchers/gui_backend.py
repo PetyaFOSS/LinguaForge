@@ -639,6 +639,7 @@ def _execute() -> int:
     project_raw = os.environ.get("LF_PROJECT", "").strip()
     copy_raw = os.environ.get("LF_COPY", "").strip()
     engine = os.environ.get("LF_ENGINE", "opus_big")
+    source = os.environ.get("LF_SRC", "en")
     target = os.environ.get("LF_TARGET", "es")
     language = {"es": "spanish", "en": "english"}.get(target, target)
     if not game_raw or not project_raw or not copy_raw:
@@ -716,7 +717,18 @@ def _execute() -> int:
     if not resume:
         if not (project / "linguaforge.toml").is_file():
             _progress(10, "Etapa 1 de 5: iniciando proyecto")
-            code = _run(["init", str(game), "--project", str(project)])
+            code = _run(
+                [
+                    "init",
+                    str(game),
+                    "--project",
+                    str(project),
+                    "--src",
+                    source,
+                    "--tgt",
+                    target,
+                ]
+            )
             if code != 0:
                 print(
                     f"ERROR {code} No se pudo iniciar el proyecto",
@@ -763,7 +775,8 @@ def _execute() -> int:
         "--offline",
     ]
     if engine in {"opus_big", "opus_base"}:
-        translate += ["--opus-variant", engine.removeprefix("opus_")]
+        variant = "ru" if source == "ru" else engine.removeprefix("opus_")
+        translate += ["--opus-variant", variant]
     code = _run_translate(translate, project)
     if code != 0:
         print(f"ERROR {code} No se pudo traducir", file=sys.stderr)
@@ -895,6 +908,7 @@ def main() -> int:
     _utf8_stdio()
     if "--list-pairs" in sys.argv:
         print("en|es|spanish|Inglés a Español")
+        print("ru|es|spanish|Ruso a Español")
         return 0
     if "--list-engines" in sys.argv:
         try:

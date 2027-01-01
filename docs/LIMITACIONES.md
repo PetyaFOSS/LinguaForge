@@ -71,8 +71,13 @@ lista de funciones futuras ni una promesa de cobertura.
 ## Juegos multiidioma con base no inglesa
 
 - Si el juego trae su texto base en ruso (u otro idioma) y una traducción
-  inglesa en `tl/english`, LinguaForge usa esa traducción como fuente.
-- Las líneas que no tengan texto inglés se quedan en el idioma base.
+  inglesa en `tl/english` (en `.rpy` o `.rpyc`), LinguaForge usa esa
+  traducción como fuente.
+- Si el texto pendiente es mayoritariamente ruso y no hay traducción inglesa,
+  LinguaForge detecta el idioma y usa automáticamente el modelo OPUS-MT
+  `ru→es`; también puede seleccionarse el par **Ruso → Español** en la GUI.
+- Las líneas que no tengan texto en el idioma fuente se quedan en el idioma
+  base.
 - Para que el español aparezca en el selector del juego se publica como
   `english_lf` y se redirige el botón inglés con `--alias-language english`.
   Si el menú usa botones propios que no pasan por `Language`/`SetVariable`,

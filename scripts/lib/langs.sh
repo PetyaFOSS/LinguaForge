@@ -2,6 +2,7 @@
 # shellcheck disable=SC2034
 LF_LANG_PAIRS=(
   "en|es|spanish|Inglés a Español"
+  "ru|es|spanish|Ruso a Español"
 )
 
 lf_pair_label() {

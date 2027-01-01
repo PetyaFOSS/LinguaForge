@@ -311,6 +311,7 @@ def build_env(
     env["LF_GAME"] = str(game)
     env["LF_SDK"] = str(sdk)
     env["LF_ENGINE"] = engine
+    env["LF_SRC"] = pair.src
     env["LF_TARGET"] = pair.tgt
     if project is not None:
         env["LF_PROJECT"] = str(project)

@@ -247,6 +247,33 @@ def _instantiate_provider(
     return provider_class(config, glossary, **kwargs)
 
 
+def _effective_source_lang(
+    units: Sequence[TranslationUnit],
+    configured: str,
+) -> str:
+    if configured != "en" or not units:
+        return configured
+    eligible = [
+        unit
+        for unit in units
+        if unit.target is None
+        or unit.status in {UnitStatus.PENDING, UnitStatus.ERROR}
+    ]
+    texts = [
+        (unit.mt_source or unit.source or "").strip()
+        for unit in eligible
+        if (unit.mt_source or unit.source or "").strip()
+    ]
+    if len(texts) < 5:
+        return configured
+    cyrillic = sum(
+        1 for text in texts if re.search(r"[\u0400-\u04FF]", text)
+    )
+    if cyrillic / len(texts) >= 0.2:
+        return "ru"
+    return configured
+
+
 def build_providers(
     project: Project,
     order: Sequence[str],
@@ -255,9 +282,11 @@ def build_providers(
     opus_variant: str | None = None,
     performance: str | None = None,
     shared: bool | None = None,
+    src_lang: str | None = None,
 ) -> tuple[list[TranslationProvider], TMProvider]:
     """Construye la cadena y el registrador de TM."""
     config: Config = project.config
+    source_lang = src_lang or config.project.source_lang
     use_shared = shared_enabled(project, shared)
     glossary = effective_glossary(project, use_shared)
     shared_tm = _shared_tm(project, use_shared)
@@ -280,7 +309,15 @@ def build_providers(
         }
         if provider_id == "opus_mt":
             if opus_variant:
-                options["variant"] = opus_variant
+                if (source_lang, config.project.target_lang) == ("ru", "es"):
+                    options["variant"] = "ru"
+                elif (
+                    (source_lang, config.project.target_lang) == ("en", "es")
+                    and opus_variant == "ru"
+                ):
+                    options["variant"] = "auto"
+                else:
+                    options["variant"] = opus_variant
             profile_options = resolve_profile(performance)
             profile_options.pop("chain_batch_size", None)
             profile_options.pop("adaptive_batches", None)
@@ -290,7 +327,7 @@ def build_providers(
             options,
             glossary,
             project,
-            config.project.source_lang,
+            source_lang,
             config.project.target_lang,
             shared_tm=shared_tm,
         )
@@ -384,6 +421,7 @@ def translate(
     """Traduce units.json y guarda checkpoint + TM tras cada lote."""
     units = project.load_units()
     config = project.config
+    effective_src = _effective_source_lang(units, config.project.source_lang)
     order = list(chain or config.chain.order)
     if not order:
         raise ProviderUnavailableError("la cadena de proveedores está vacía")
@@ -396,6 +434,7 @@ def translate(
         opus_variant=opus_variant,
         performance=performance,
         shared=use_shared,
+        src_lang=effective_src,
     )
     profile_config = resolve_profile(performance)
     batch_size = int(
@@ -443,7 +482,7 @@ def translate(
         if pending_tm:
             tm_recorder.record(
                 pending_tm,
-                config.project.source_lang,
+                effective_src,
                 config.project.target_lang,
                 project=config.project.name,
             )
@@ -461,7 +500,7 @@ def translate(
 
     translated = provider_chain.translate(
         representatives,
-        config.project.source_lang,
+        effective_src,
         config.project.target_lang,
         force=force,
         checkpoint_batch=checkpoint_batch,
@@ -474,6 +513,10 @@ def translate(
             duplicate.confidence = representative.confidence
     project.save_units(units, engine=engine_id)
     warnings = list(provider_chain.warnings)
+    if effective_src != config.project.source_lang:
+        warnings.append(
+            f"idioma fuente detectado automáticamente: {effective_src}"
+        )
     if aliases:
         warnings.append(
             f"deduplicadas: {len(aliases)} líneas repetidas del mismo hablante"

@@ -47,16 +47,49 @@ _LANGUAGE_MARKER = "# Archivo generado por LinguaForge: idioma forzado.\n"
 _ALIAS_MARKER = "# Archivo generado por LinguaForge: alias de idioma.\n"
 
 
-def _forced_language_file(language: str) -> str:
-    """Fuerza el idioma antes de `_init_language` (prioridad -1700)."""
+def _language_force_file(language: str, marker: str) -> str:
+    literal = json.dumps(language)
     return (
-        _LANGUAGE_MARKER
-        + "init -1700 python:\n"
-        + "    import os\n"
-        + f"    os.environ[\"RENPY_LANGUAGE\"] = {json.dumps(language)}\n"
+        marker
+        + f"define config.default_language = {literal}\n"
+        + f"define config.language = {literal}\n"
         + "\n"
-        + f"define config.language = {json.dumps(language)}\n"
+        + "init -999 python:\n"
+        + "    import os\n"
+        + f"    os.environ[\"RENPY_LANGUAGE\"] = {literal}\n"
+        + "\n"
+        + "init 999 python:\n"
+        + "    try:\n"
+        + "        _lf_string_types = (basestring,)\n"
+        + "    except NameError:\n"
+        + "        _lf_string_types = (str,)\n"
+        + f"    _lf_language = {literal}\n"
+        + "    try:\n"
+        + "        config.language = _lf_language\n"
+        + "        config.default_language = _lf_language\n"
+        + "    except Exception:\n"
+        + "        pass\n"
+        + "    if not getattr(renpy, \"_lf_language_guard\", False):\n"
+        + "        renpy._lf_language_target = _lf_language\n"
+        + "        renpy._lf_change_language_original = renpy.change_language\n"
+        + "        def _lf_change_language(language, force=False):\n"
+        + "            if language is None or (\n"
+        + "                isinstance(language, _lf_string_types)\n"
+        + "                and language.lower() == \"english\"\n"
+        + "            ):\n"
+        + "                language = renpy._lf_language_target\n"
+        + "            return renpy._lf_change_language_original(\n"
+        + "                language, force=force\n"
+        + "            )\n"
+        + "        renpy.change_language = _lf_change_language\n"
+        + "        renpy._lf_language_guard = True\n"
+        + "\n"
     )
+
+
+def _forced_language_file(language: str) -> str:
+    """Fuerza el idioma antes de `_init_language` y ante cambios del juego."""
+    return _language_force_file(language, _LANGUAGE_MARKER)
 
 
 def _is_ours(path: Path) -> bool:
@@ -750,9 +783,9 @@ def _build_outputs(
         outputs[Path(_UI_PATCH_FILE)] = _UI_PATCH
 
     if set_default_language:
-        outputs[Path("zz_linguaforge_lang.rpy")] = (
-            "# Archivo generado por LinguaForge.\n"
-            f"define config.default_language = {json.dumps(target_language)}\n"
+        outputs[Path("zz_linguaforge_lang.rpy")] = _language_force_file(
+            target_language,
+            "# Archivo generado por LinguaForge: idioma forzado.\n",
         )
     _validate_dialogue_outputs(outputs)
     _validate_generated_literals(

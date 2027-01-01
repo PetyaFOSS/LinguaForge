@@ -215,7 +215,12 @@ def test_variant_auto_selects_model_by_pair(model_dir: Path) -> None:
         {"model_dir": str(model_dir), "variant": "big"},
         src_lang="ru",
         tgt_lang="es",
-    ).variant == "big"
+    ).variant == "ru"
+    assert OpusMtProvider(
+        {"model_dir": str(model_dir), "variant": "base"},
+        src_lang="ru",
+        tgt_lang="es",
+    ).variant == "ru"
 
 
 def test_supports_model_pairs(model_dir: Path) -> None:

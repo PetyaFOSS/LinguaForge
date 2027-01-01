@@ -608,7 +608,11 @@ engine_available() {
       ;;
     opus_base|opus_big)
       provider_registered opus_mt || return 1
-      opus_model_installed "${engine#opus_}"
+      if [[ "${SRC:-en}" == "ru" ]]; then
+        opus_model_installed ru
+      else
+        opus_model_installed "${engine#opus_}"
+      fi
       ;;
     *) return 1 ;;
   esac
@@ -680,7 +684,7 @@ tk_missing_hint() {
 choose_language() {
   local chosen="" src tgt lang label
   if ((HEADLESS)); then
-    SRC="en"
+    SRC="${LF_SRC:-en}"
     TARGET="${LF_TARGET:-es}"
     lf_pair_exists "$SRC" "$TARGET" || die 2 "par no soportado: $SRC a $TARGET"
     RENPY_LANG=$(lf_renpy_language "$TARGET")
@@ -723,15 +727,20 @@ choose_engine() {
     opus_registered=1
   fi
   if ((opus_registered)); then
-    if opus_model_installed base; then
-      rows+=(FALSE "opus_base" "OPUS-MT base - disponible")
-    else
-      rows+=(FALSE "opus_base" "OPUS-MT base - no instalado (se puede instalar)")
+    local model_base="base" model_big="big"
+    if [[ "${SRC:-en}" == "ru" ]]; then
+      model_base="ru"
+      model_big="ru"
     fi
-    if opus_model_installed big; then
-      rows+=(FALSE "opus_big" "OPUS-MT big - disponible")
+    if opus_model_installed "$model_base"; then
+      rows+=(FALSE "opus_base" "OPUS-MT $model_base - disponible")
     else
-      rows+=(FALSE "opus_big" "OPUS-MT big - no instalado (se puede instalar)")
+      rows+=(FALSE "opus_base" "OPUS-MT $model_base - no instalado (se puede instalar)")
+    fi
+    if opus_model_installed "$model_big"; then
+      rows+=(FALSE "opus_big" "OPUS-MT $model_big - disponible")
+    else
+      rows+=(FALSE "opus_big" "OPUS-MT $model_big - no instalado (se puede instalar)")
     fi
   else
     rows+=(FALSE "opus_base" "OPUS-MT base - no disponible (requiere Fase 10.1)")
@@ -747,6 +756,9 @@ choose_engine() {
     fi
     if [[ "$choice" == "opus_base" || "$choice" == "opus_big" ]] && ((opus_registered)); then
       variant="${choice#opus_}"
+      if [[ "${SRC:-en}" == "ru" ]]; then
+        variant="ru"
+      fi
       question=$(printf 'El modelo %s no está instalado.\n\n¿Ejecutar scripts/install_models.sh --model %s ahora? Puede tardar y requiere red.' "$choice" "$variant")
       if zenity --question --title="Instalar modelo OPUS-MT" \
         --text="$question" --width=680; then
@@ -1032,8 +1044,20 @@ run_translate() {
   local translate_cmd=(translate --project "$PROJECT" --chain "$CHAIN" --offline)
   translate_cmd+=(--profile "${LF_PERFORMANCE:-default}")
   case "$ENGINE" in
-    opus_big) translate_cmd+=(--opus-variant big) ;;
-    opus_base) translate_cmd+=(--opus-variant base) ;;
+    opus_big)
+      if [[ "$SRC" == "ru" ]]; then
+        translate_cmd+=(--opus-variant ru)
+      else
+        translate_cmd+=(--opus-variant big)
+      fi
+      ;;
+    opus_base)
+      if [[ "$SRC" == "ru" ]]; then
+        translate_cmd+=(--opus-variant ru)
+      else
+        translate_cmd+=(--opus-variant base)
+      fi
+      ;;
   esac
   if ((USE_SETSID)); then
     setsid "$CLI" "${translate_cmd[@]}" >>"$LOG_FILE" 2>&1 &
@@ -1334,7 +1358,7 @@ main() {
 
   progress_start
   if (( ! RESUME )); then
-    run_stage 10 "Etapa 1 de 5: iniciando proyecto" "$CLI" init "$GAME" --project "$PROJECT"
+    run_stage 10 "Etapa 1 de 5: iniciando proyecto" "$CLI" init "$GAME" --project "$PROJECT" --src "$SRC" --tgt "$TARGET"
     local extract_rc=0
     local extract_cmd=(extract --project "$PROJECT")
     local extract_label="Etapa 2 de 5: extrayendo"
@@ -1389,7 +1413,7 @@ main() {
     run_stage 82 "Etapa 4 de 5: copiando juego" cp -a "$GAME"/. "$COPY"/
     : >"$COPY/.linguaforge_copy_ok"
   fi
-  local inject_cmd=(inject --project "$PROJECT" --game-path "$COPY")
+  local inject_cmd=(inject --project "$PROJECT" --game-path "$COPY" --set-default-language)
   local inject_label="Etapa 5 de 5: inyectando"
   if [[ "${LF_CAPTURE:-0}" == "1" ]]; then
     inject_cmd+=(--capture)

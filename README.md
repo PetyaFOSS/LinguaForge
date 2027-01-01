@@ -8,7 +8,7 @@
 [![Python 3.11–3.13](https://img.shields.io/badge/Python-3.11%E2%80%933.13-3776ab.svg)](https://www.python.org/)
 [![Linux y Windows](https://img.shields.io/badge/plataforma-Linux%20%7C%20Windows-0ea5e9.svg)](#descargas)
 [![Tests](https://img.shields.io/badge/tests-pytest-8b5cf6.svg)](#pruebas)
-[![Release](https://img.shields.io/badge/release-v0.2.1-2563eb.svg)](https://github.com/PetyaFOSS/LinguaForge/releases)
+[![Release](https://img.shields.io/badge/release-v0.2.2-2563eb.svg)](https://github.com/PetyaFOSS/LinguaForge/releases)
 
 [Descargas](#descargas) · [Inicio rápido](#inicio-rápido) · [Características](#características) · [CLI](#línea-de-comandos) · [Arquitectura](#arquitectura) · [Plugins](#cómo-crear-un-plugin-de-motor)
 
@@ -39,7 +39,8 @@ Las versiones listas para usar están en **[GitHub Releases](https://github.com/
 - Lee **RPA-1, RPA-2, RPA-3 y variantes** (RPA-3.2, RPA-4, ALT-1.0, cabeceras personalizadas e índices comprimidos o sin comprimir).
 - Extrae diálogo, cadenas `_()`, menús, pantallas SL2 y cadenas de datos que el juego lee en tiempo de ejecución.
 - Extrae también literales de pantalla `.rpy` sin `_()` (`text`, `textbutton`, `label`, `tooltip`, `alt`).
-- Para juegos compilados usa el motor/AST de Ren'Py y ofrece extracción tolerante cuando el juego depende de módulos propios.
+- Para juegos compilados usa el motor/AST de Ren'Py, incluyendo `.rpa` que solo contienen `.rpyc`, y ofrece extracción tolerante cuando el juego depende de módulos propios.
+- En juegos multiidioma con base rusa y traducción inglesa incluida (`tl/english` en `.rpy` o `.rpyc`), usa la traducción inglesa como texto fuente para traducir al español.
 - Guarda `units.json` de forma atómica y avisa de posibles extracciones parciales.
 
 ### Traducción
@@ -49,6 +50,7 @@ Las versiones listas para usar están en **[GitHub Releases](https://github.com/
 - **Memoria de traducción SQLite** con WAL, búsqueda exacta/difusa, importación/exportación CSV y TMX y soporte para `human`/`machine`.
 - **TM y glosario compartidos** entre proyectos, opcionales, para reutilizar trabajo entre juegos y actualizaciones.
 - **Argos Translate** y **OPUS-MT** (CTranslate2) en local; proveedores opcionales por red con `--offline`.
+- Pares de la GUI: **Inglés → Español** y **Ruso → Español**. Si el texto pendiente es mayoritariamente ruso, se detecta automáticamente y se usa el modelo `ru→es` aunque el proyecto se haya creado con el par inglés.
 - Protección de placeholders `{tags}`, `[variables]`, `%s`, `%d`, `{{`, `[[`, `%%` y `\n`; validación de multiconjunto y respaldo por segmentos.
 - Lotes con checkpoint, reanudación, perfiles de rendimiento (`Por defecto`, `Bajo`, `Medio`, `Alto`, `GPU`) y detección de textos sospechosos.
 - La reextracción **conserva traducciones previas** cuyo identificador y texto de origen no han cambiado.
@@ -59,6 +61,7 @@ Las versiones listas para usar están en **[GitHub Releases](https://github.com/
 - Exportación/importación de revisión en **CSV** y **PO** compatible con Poedit.
 - Inyección segura en `game/tl/<idioma>/`: escritura en workspace, respaldo fuera de `game/`, publicación atómica, limpieza de `strings` duplicados y validación estática independiente del SDK.
 - `--dry-run`, `--overwrite`, `--set-default-language`, alias de idioma para juegos multiidioma y retirada de capturas previas.
+- El idioma de destino se fuerza de forma robusta al arrancar (entorno, configuración y protección ante scripts del juego que intenten volver a inglés o al idioma base).
 - Respaldo de glifos por carácter con `FontGroup` cuando una fuente no cubre el español.
 
 ### Herramientas adicionales
@@ -75,7 +78,7 @@ Las versiones listas para usar están en **[GitHub Releases](https://github.com/
 
 1. Descarga y descomprime `LinguaForge-Windows-Portable.zip` en una ruta corta, por ejemplo `C:\LinguaForge`.
 2. Ejecuta `LinguaForge.exe` o `Iniciar-LinguaForge.bat`.
-3. Selecciona la carpeta del juego (la que contiene `game\`), el SDK incluido y el motor OPUS-MT.
+3. Selecciona la carpeta del juego (la que contiene `game\`), el SDK incluido, el par de idioma y el motor OPUS-MT.
 4. Pulsa **EMPEZAR**. Al terminar, la copia jugable y `jugar_es.bat` quedan listos.
 
 Modelos y SDK ya viajan dentro de la carpeta portable. No se necesita instalar Python, Ren'Py ni permisos de administrador.
@@ -99,6 +102,7 @@ Para instalar los extras de traducción:
 ```bash
 uv pip install -e ".[dev,argos,opus,images]"
 ./scripts/install_models.sh --model base --yes
+# opcional para juegos en ruso: --model ru
 ```
 
 Sin `uv`, usa `python3.12 -m venv .venv` y `pip install -e ".[dev]"`.
@@ -128,7 +132,7 @@ La inyección crea `game/tl/spanish/`. Si el destino ya existía, guarda el resp
 | `tm` | No | No | Local; SQLite con exacta/difusa y preferencia por `human` |
 | `manual` | No | No | Local; revisión, CSV/PO y TM humana |
 | `argos` | No | No | Local; requiere `argostranslate` y paquete en→es |
-| `opus_mt` | No | Opcional | Local; CTranslate2 + SentencePiece; modelos OPUS-MT base, big y ru→es |
+| `opus_mt` | No | Opcional | Local; CTranslate2 + SentencePiece; modelos OPUS-MT base, big (en→es) y ru→es; elige el modelo según el idioma fuente |
 | `apertium` | No | No | CLI externo opcional |
 | `ollama` | Sí | Opcional | HTTP local compatible con Ollama |
 | `libretranslate` | Sí | No | HTTP; servidor opcional |
@@ -140,12 +144,12 @@ Los proveedores de red nunca se usan con `--offline`. Los reintentos de red son 
 
 ```text
 linguaforge detect <ruta>
-linguaforge init <ruta_juego> --project <dir> [--src en] [--tgt es]
+linguaforge init <ruta_juego> --project <dir> [--src en|ru] [--tgt es]
 linguaforge extract --project <dir> [--sdk <ruta>]
 linguaforge translate --project <dir> [--chain ...] [--force] [--offline] [--shared]
 linguaforge review export --project <dir> --format csv|po
 linguaforge review import --project <dir> <archivo> [--shared]
-linguaforge inject --project <dir> [--game-path <copia>] [--overwrite] [--dry-run]
+linguaforge inject --project <dir> [--game-path <copia>] [--overwrite] [--set-default-language] [--dry-run]
 linguaforge glossary import|export <archivo> --project <dir> [--shared]
 linguaforge tm import|export <archivo> --project <dir> [--shared]
 linguaforge models install argos --src en --tgt es
@@ -284,7 +288,7 @@ shellcheck -x scripts/*.sh scripts/lib/*.sh
 
 Consulta [docs/LIMITACIONES.md](docs/LIMITACIONES.md). Resumen:
 
-- Los `.rpyc` no se descompilan: se extraen con el motor/AST y pueden quedar como extracción parcial.
+- Los `.rpyc` no se descompilan a `.rpy`: se leen con el motor/AST; los scripts que el motor no puede cargar pueden quedar como extracción parcial.
 - La traducción es automática o asistida; puede requerir revisión editorial.
 - El texto dentro de imágenes es experimental y limitado a etiquetas con fondo plano.
 - Las cadenas construidas dinámicamente fuera del diccionario y los textos en vídeos no se traducen automáticamente.

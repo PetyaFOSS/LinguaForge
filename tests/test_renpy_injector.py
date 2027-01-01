@@ -194,9 +194,12 @@ def test_set_default_language(tmp_path: Path) -> None:
 
     config = game / "game" / "tl" / "spanish" / "zz_linguaforge_lang.rpy"
     assert config.is_file()
-    assert 'config.default_language = "spanish"' in config.read_text(
-        encoding="utf-8"
-    )
+    text = config.read_text(encoding="utf-8")
+    assert 'config.default_language = "spanish"' in text
+    assert 'define config.language = "spanish"' in text
+    assert "os.environ[\"RENPY_LANGUAGE\"] = \"spanish\"" in text
+    assert "_lf_language_guard" in text
+    assert "renpy.change_language" in text
 
 
 def _duplicate_workspace(

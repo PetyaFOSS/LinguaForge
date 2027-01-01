@@ -215,14 +215,83 @@ init 999 python:
 
     _lf_units = []
     _lf_translate_items = []
+    _lf_translation_say_items = []
+    _lf_translation_string_items = []
     _lf_menu_items = []
     _lf_string_items = []
     _lf_data_files = []
     _lf_menus = 0
+    try:
+        _lf_source_langs = set(
+            str(_lf_item).lower()
+            for _lf_item in json.loads(
+                os.environ.get("LF_DUMP_SOURCE_LANGS", "[]")
+            )
+        )
+    except Exception:
+        _lf_source_langs = set()
+    _lf_translate_say_type = getattr(renpy.ast, "TranslateSay", None)
+    _lf_translate_string_type = getattr(renpy.ast, "TranslateString", None)
     for _lf_node in renpy.game.script.all_stmts:
         _lf_fn = str(getattr(_lf_node, "filename", "") or "")
         _lf_norm = _lf_fn.replace("\\", "/")
-        if "/tl/" in _lf_norm or _lf_norm.startswith("tl/"):
+        _lf_lang_value = getattr(_lf_node, "language", None)
+        _lf_lang = (
+            str(_lf_lang_value).lower()
+            if isinstance(_lf_lang_value, _lf_string_types)
+            else None
+        )
+        _lf_in_tl = "/tl/" in _lf_norm or _lf_norm.startswith("tl/")
+        if (
+            _lf_in_tl
+            and _lf_lang is not None
+            and _lf_lang in _lf_source_langs
+        ):
+            _lf_origin = _lf_norm
+            try:
+                _lf_origin = os.path.relpath(_lf_fn, os.getcwd())
+            except Exception:
+                pass
+            _lf_origin = _lf_origin.replace("\\", "/")
+            if (
+                _lf_translate_string_type is not None
+                and isinstance(_lf_node, _lf_translate_string_type)
+            ):
+                _lf_old = getattr(_lf_node, "old", None)
+                _lf_new = getattr(_lf_node, "new", None)
+                if _lf_old and _lf_new:
+                    _lf_translation_string_items.append({
+                        "language": _lf_lang,
+                        "old": _lf_old,
+                        "new": _lf_new,
+                        "origin": _lf_origin,
+                    })
+            elif (
+                _lf_translate_say_type is not None
+                and isinstance(_lf_node, _lf_translate_say_type)
+            ):
+                _lf_id = getattr(_lf_node, "identifier", None)
+                _lf_what = getattr(_lf_node, "what", None)
+                if _lf_id and _lf_what:
+                    _lf_translation_say_items.append({
+                        "language": _lf_lang,
+                        "id": str(_lf_id),
+                        "source": _lf_what,
+                        "origin": _lf_origin,
+                    })
+            elif isinstance(_lf_node, renpy.ast.Translate):
+                _lf_block = getattr(_lf_node, "block", []) or []
+                _lf_first = _lf_block[0] if _lf_block else None
+                _lf_id = getattr(_lf_node, "identifier", None)
+                _lf_what = getattr(_lf_first, "what", None) if _lf_first else None
+                if _lf_id and _lf_what:
+                    _lf_translation_say_items.append({
+                        "language": _lf_lang,
+                        "id": str(_lf_id),
+                        "source": _lf_what,
+                        "origin": _lf_origin,
+                    })
+        if _lf_in_tl:
             continue
         _lf_origin = _lf_norm
         try:
@@ -327,6 +396,8 @@ init 999 python:
     _lf_payload = json.dumps({
         "say": _lf_units,
         "translates": _lf_translate_items,
+        "translations": _lf_translation_say_items,
+        "translate_strings": _lf_translation_string_items,
         "menus": _lf_menus,
         "menu_items": _lf_menu_items,
         "strings": _lf_string_items,
@@ -360,6 +431,16 @@ def _loose_rpyc_primary(game_dir: Path, archives: list[Path]) -> bool:
             continue
         for name in index:
             normalized = name.replace("\\", "/").lower()
+            while normalized.startswith("./"):
+                normalized = normalized[2:]
+            normalized = normalized.lstrip("/")
+            if normalized.startswith("assets/game/"):
+                normalized = normalized[len("assets/game/") :]
+            elif normalized.startswith("game/"):
+                normalized = normalized[len("game/") :]
+            parts = normalized.split("/")
+            if "tl" in parts[:-1]:
+                continue
             if normalized.endswith((".rpy", ".rpym")):
                 packed_rpy += 1
             elif normalized.endswith((".rpyc", ".rpymc")):
@@ -1068,7 +1149,45 @@ def apply_source_translation(
         )
     return kept
 
-def _extract_rpyc_units(
+def _source_maps_from_dump(data: Mapping[str, Any]) -> dict[str, Any]:
+    dialogue: dict[str, str] = {}
+    strings_by_id: dict[str, tuple[str, str]] = {}
+    strings_by_source: dict[str, tuple[str, str]] = {}
+    files: set[str] = set()
+    for item in data.get("translations") or []:
+        if not isinstance(item, Mapping):
+            continue
+        identifier = str(item.get("id") or "")
+        source = str(item.get("source") or "")
+        if not identifier or not source:
+            continue
+        safe_id = identifier.replace(".", "_")
+        dialogue[f"{safe_id}#0"] = source
+        origin = str(item.get("origin") or "")
+        if origin:
+            files.add(origin)
+    for item in data.get("translate_strings") or []:
+        if not isinstance(item, Mapping):
+            continue
+        old = str(item.get("old") or "")
+        new = str(item.get("new") or "")
+        if not old or not new:
+            continue
+        string_id = _unit_id_strings(old)
+        strings_by_id[string_id] = (old, new)
+        strings_by_source[old] = (old, new)
+        origin = str(item.get("origin") or "")
+        if origin:
+            files.add(origin)
+    return {
+        "dialogue": dialogue,
+        "strings_by_id": strings_by_id,
+        "strings_by_source": strings_by_source,
+        "files": len(files),
+    }
+
+
+def _extract_rpyc_dump(
     root: Path,
     sdk: Path,
     work: Path,
@@ -1076,8 +1195,10 @@ def _extract_rpyc_units(
     timeout: float,
     warnings: list[str],
     tolerant_modules: list[str] | None = None,
-) -> list[TranslationUnit]:
-    """Carga .rpyc con el SDK y vuelca los nodos Say con su identifier."""
+    source_langs: list[str] | None = None,
+    write_dump: bool = True,
+) -> tuple[list[TranslationUnit], dict[str, Any]]:
+    """Carga .rpyc con el SDK y vuelca diálogo, cadenas y traducciones fuente."""
     dump_root = work / "rpyc_dump"
     if dump_root.exists():
         shutil.rmtree(dump_root)
@@ -1110,6 +1231,9 @@ def _extract_rpyc_units(
                 env_extra={
                     **_HEADLESS_ENV,
                     "LF_DUMP_PATH": str(dump_json),
+                    "LF_DUMP_SOURCE_LANGS": json.dumps(
+                        list(source_langs or [])
+                    ),
                 },
             )
         except Exception:
@@ -1235,7 +1359,7 @@ def _extract_rpyc_units(
             f"rpyc: {menus} menús detectados; captions como strings, "
             "sin IDs de diálogo"
         )
-    if units:
+    if units and write_dump:
         generated = work / "tl_generated" / language
         generated.mkdir(parents=True, exist_ok=True)
         lines: list[str] = []
@@ -1257,6 +1381,30 @@ def _extract_rpyc_units(
         (generated / "rpyc_dump.rpy").write_text(
             "\n".join(lines).rstrip("\n") + "\n", encoding="utf-8"
         )
+    return units, _source_maps_from_dump(data)
+
+
+def _extract_rpyc_units(
+    root: Path,
+    sdk: Path,
+    work: Path,
+    language: str,
+    timeout: float,
+    warnings: list[str],
+    tolerant_modules: list[str] | None = None,
+    source_langs: list[str] | None = None,
+) -> list[TranslationUnit]:
+    """Carga .rpyc con el SDK y devuelve los nodos de diálogo y cadenas."""
+    units, _maps = _extract_rpyc_dump(
+        root,
+        sdk,
+        work,
+        language,
+        timeout,
+        warnings,
+        tolerant_modules=tolerant_modules,
+        source_langs=source_langs,
+    )
     return units
 
 
@@ -1450,6 +1598,8 @@ def extract(
         config_path=options.get("config_path"),
     )
     language = str(options.get("language_name", "spanish"))
+    source_lang = str(options.get("source_lang") or "en")
+    source_langs = _source_language_names(source_lang)
     timeout = float(options.get("timeout", 900))
     copy_mode = str(options.get("copy_mode", "scripts"))
     link_threshold = int(options.get("link_threshold", 50_000_000))
@@ -1528,9 +1678,11 @@ def extract(
                     )
                 )
 
+    rpyc_sources: dict[str, Any] = {}
+    rpyc_dumped = False
     if _loose_rpyc_primary(game_dir, archives):
         try:
-            extra_units = _extract_rpyc_units(
+            extra_units, rpyc_sources = _extract_rpyc_dump(
                 root,
                 sdk,
                 work,
@@ -1538,10 +1690,12 @@ def extract(
                 timeout,
                 warnings,
                 tolerant_modules=tolerant_modules,
+                source_langs=source_langs,
             )
         except Exception as exc:
             warnings.append(f"rpyc: no se pudo volcar el AST: {exc}")
         else:
+            rpyc_dumped = True
             for unit in extra_units:
                 if unit.id in seen:
                     continue
@@ -1583,7 +1737,6 @@ def extract(
             f"pantallas: {screen_added} cadenas sin _() extraídas"
         )
 
-    source_lang = str(options.get("source_lang") or "en")
     if units and _cyrillic_ratio(units) >= 0.2:
         try:
             dialogue, by_id, by_source, _files = source_translation_maps(
@@ -1591,16 +1744,51 @@ def extract(
             )
         except Exception as exc:
             warnings.append(f"fuente: no se pudo leer tl/{source_lang}: {exc}")
-        else:
-            if not dialogue and not by_id:
-                warnings.append(
-                    "fuente: el texto base no parece estar en "
-                    f"{source_lang} y no se encontró tl/{source_lang}; "
-                    "revisa source_lang o añade la traducción de origen"
+            dialogue, by_id, by_source = {}, {}, {}
+        if not dialogue and not by_id and not rpyc_dumped:
+            try:
+                _ignored, dumped_sources = _extract_rpyc_dump(
+                    root,
+                    sdk,
+                    work,
+                    language,
+                    timeout,
+                    warnings,
+                    tolerant_modules=tolerant_modules,
+                    source_langs=source_langs,
+                    write_dump=False,
                 )
-            units = apply_source_translation(
-                units, dialogue, by_id, by_source, source_lang, warnings
+            except Exception as exc:
+                warnings.append(
+                    f"fuente: no se pudo leer tl/{source_lang} desde "
+                    f".rpyc: {exc}"
+                )
+            else:
+                rpyc_sources = dumped_sources
+        rpyc_dialogue = rpyc_sources.get("dialogue") or {}
+        rpyc_by_id = rpyc_sources.get("strings_by_id") or {}
+        rpyc_by_source = rpyc_sources.get("strings_by_source") or {}
+        if rpyc_dialogue or rpyc_by_id:
+            for key, value in rpyc_dialogue.items():
+                dialogue.setdefault(key, value)
+            for key, value in rpyc_by_id.items():
+                by_id.setdefault(key, value)
+            for key, value in rpyc_by_source.items():
+                by_source.setdefault(key, value)
+            warnings.append(
+                f"fuente: tl/{source_langs[-1]} (.rpyc) leído para extraer "
+                f"el texto original ({len(rpyc_dialogue)} diálogos, "
+                f"{len(rpyc_by_id)} cadenas)"
             )
+        if not dialogue and not by_id:
+            warnings.append(
+                "fuente: el texto base no parece estar en "
+                f"{source_lang} y no se encontró tl/{source_lang}; "
+                "revisa source_lang o añade la traducción de origen"
+            )
+        units = apply_source_translation(
+            units, dialogue, by_id, by_source, source_lang, warnings
+        )
 
     _populate_dialogue_context(units)
 

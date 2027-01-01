@@ -89,6 +89,7 @@ def test_build_env_and_command(tmp_path: Path) -> None:
     )
     assert env["KEEP"] == "1"
     assert env["LF_ENGINE"] == "opus_base"
+    assert env["LF_SRC"] == "en"
     assert env["LF_TARGET"] == "es"
     assert "LF_FORCE_RESET" not in env
     assert "LF_GAME_ENGINE" not in env
@@ -111,7 +112,10 @@ def test_list_flags() -> None:
         text=True,
         check=True,
     )
-    assert pairs.stdout.strip() == "en|es|spanish|Inglés a Español"
+    assert pairs.stdout.strip().splitlines() == [
+        "en|es|spanish|Inglés a Español",
+        "ru|es|spanish|Ruso a Español",
+    ]
     engines = subprocess.run(
         ["bash", str(GUI), "--list-engines"],
         capture_output=True,

@@ -30,6 +30,7 @@ def test_windows_gui_backend_lists_pairs_without_bash() -> None:
     )
     assert completed.returncode == 0
     assert "en|es|spanish" in completed.stdout
+    assert "ru|es|spanish" in completed.stdout
 
 
 def test_jugar_es_bat_sets_language_and_relative_path() -> None:

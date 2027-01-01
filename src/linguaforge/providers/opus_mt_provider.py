@@ -126,7 +126,13 @@ class OpusMtProvider(TranslationProvider):
                 if pair == (src_lang, tgt_lang):
                     return variant
             return "base"
-        return cls._validate_variant(value)
+        requested = cls._validate_variant(value)
+        if (src_lang, tgt_lang) == ("ru", "es") and requested in {
+            "base",
+            "big",
+        }:
+            return "ru"
+        return requested
 
     @staticmethod
     def _validate_variant(value: Any) -> str:

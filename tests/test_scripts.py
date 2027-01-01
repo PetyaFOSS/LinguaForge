@@ -918,6 +918,28 @@ def test_headless_tolerant_flag_reaches_extract(tmp_path: Path) -> None:
     assert "--tolerant-imports" in args.read_text(encoding="utf-8")
 
 
+def test_headless_passes_source_language_and_default_language(
+    tmp_path: Path,
+) -> None:
+    _cli, env, _calls, _tee = fake_cli_flow(tmp_path)
+    args = tmp_path / "args.log"
+    env["LF_SRC"] = "ru"
+    env["LF_TARGET"] = "es"
+    env["FAKE_ARGS"] = str(args)
+    completed = subprocess.run(
+        [str(GUI), "--headless"],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert completed.returncode == 0, completed.stderr
+    recorded = args.read_text(encoding="utf-8")
+    assert "--src ru --tgt es" in recorded
+    assert "--set-default-language" in recorded
+
+
 def test_final_lint_module_failure_keeps_copy_with_warning(
     tmp_path: Path,
 ) -> None:

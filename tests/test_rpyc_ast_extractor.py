@@ -51,6 +51,20 @@ def test_loose_rpyc_primary_and_packed_rpy_exclusion(tmp_path: Path) -> None:
     assert _loose_rpyc_primary(with_rpy, [with_rpy / "archive.rpa"]) is False
 
 
+def test_rpa_only_rpyc_ignores_tl_modules(tmp_path: Path) -> None:
+    game = tmp_path / "juego" / "game"
+    game.mkdir(parents=True)
+    _rpa(
+        game / "archive.rpa",
+        {
+            "game/script.rpyc": b"compiled",
+            "tl/None/common.rpym": b"module",
+            "tl/english/script.rpyc": b"translation",
+        },
+    )
+    assert _loose_rpyc_primary(game, [game / "archive.rpa"]) is True
+
+
 def test_ast_dump_creates_units_and_translation_file(
     tmp_path: Path, monkeypatch
 ) -> None:
@@ -228,6 +242,64 @@ def test_real_sdk_compiled_rpyc_extraction(
     assert "sadness" in sources
     assert "Probe Game" in sources
     assert (workspace / "tl_generated" / "spanish" / "rpyc_dump.rpy").is_file()
+
+
+def test_ast_dump_collects_source_translation_maps(
+    tmp_path: Path, monkeypatch
+) -> None:
+    root = tmp_path / "juego"
+    (root / "game").mkdir(parents=True)
+    (root / "game" / "script.rpyc").write_bytes(b"x")
+    workspace = tmp_path / "work"
+
+    def fake_run(sdk, basedir, args, **kwargs):
+        env = kwargs.get("env_extra") or {}
+        assert "english" in env.get("LF_DUMP_SOURCE_LANGS", "")
+        target = Path(env["LF_DUMP_PATH"])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            json.dumps(
+                {
+                    "say": [],
+                    "translates": [],
+                    "translations": [
+                        {
+                            "id": "start_abc",
+                            "source": "Hello",
+                            "origin": "tl/english/script.rpyc",
+                        }
+                    ],
+                    "translate_strings": [
+                        {
+                            "old": "Привет",
+                            "new": "Hello",
+                            "origin": "tl/english/script.rpyc",
+                        }
+                    ],
+                    "menus": 0,
+                    "menu_items": [],
+                    "strings": [],
+                    "data_files": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        return SimpleNamespace(stderr="")
+
+    monkeypatch.setattr(extractor, "run", fake_run)
+    units, maps = extractor._extract_rpyc_dump(
+        root,
+        tmp_path / "sdk",
+        workspace,
+        "spanish",
+        30,
+        [],
+        source_langs=["en", "english"],
+    )
+    assert units == []
+    assert maps["dialogue"]["start_abc#0"] == "Hello"
+    assert maps["strings_by_source"]["Привет"] == ("Привет", "Hello")
+    assert maps["files"] == 1
 
 
 def test_translate_identifier_fallback(tmp_path: Path, monkeypatch) -> None:

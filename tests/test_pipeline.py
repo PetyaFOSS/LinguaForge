@@ -65,6 +65,18 @@ def _units() -> list[TranslationUnit]:
     ]
 
 
+def test_effective_source_lang_detects_russian_text() -> None:
+    russian = [
+        TranslationUnit(f"u{i}", "Привет, мир") for i in range(5)
+    ]
+    assert pipeline._effective_source_lang(russian, "en") == "ru"
+    assert pipeline._effective_source_lang(russian, "es") == "es"
+    english = [
+        TranslationUnit(f"u{i}", "Hello world") for i in range(5)
+    ]
+    assert pipeline._effective_source_lang(english, "en") == "en"
+
+
 def test_translate_records_machine_and_is_idempotent(
     tmp_path: Path,
     sample_game: Path,

@@ -455,7 +455,7 @@ class TranslationMemory:
             "header",
             {
                 "creationtool": "LinguaForge",
-                "creationtoolversion": "0.2.1",
+                "creationtoolversion": "0.2.2",
                 "datatype": "plaintext",
                 "segtype": "sentence",
                 "adminlang": "en",
