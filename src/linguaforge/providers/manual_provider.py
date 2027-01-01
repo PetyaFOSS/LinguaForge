@@ -94,6 +94,7 @@ class ManualProvider(TranslationProvider):
         tm: TranslationMemory | None = None,
         src_lang: str = "en",
         tgt_lang: str = "es",
+        mark_unchanged: bool = False,
     ) -> ImportReport:
         """Aplica filas de revisión; solo modifica ids existentes.
 
@@ -115,7 +116,25 @@ class ManualProvider(TranslationProvider):
                 new_target = ""
             current_target = unit.target if unit.target is not None else ""
             if new_target == current_target:
-                report.unchanged += 1
+                if (
+                    mark_unchanged
+                    and current_target != ""
+                    and unit.status is not UnitStatus.REVIEWED
+                ):
+                    unit.status = UnitStatus.REVIEWED
+                    report.updated.append(row_id)
+                    if tm is not None:
+                        tm.add(
+                            TMEntry(
+                                source=unit.mt_source or unit.source,
+                                target=unit.target,
+                                src_lang=src_lang,
+                                tgt_lang=tgt_lang,
+                                quality="human",
+                            )
+                        )
+                else:
+                    report.unchanged += 1
                 continue
 
             unit.target = str(new_target)
@@ -124,7 +143,7 @@ class ManualProvider(TranslationProvider):
             if tm is not None:
                 tm.add(
                     TMEntry(
-                        source=unit.source,
+                        source=unit.mt_source or unit.source,
                         target=unit.target,
                         src_lang=src_lang,
                         tgt_lang=tgt_lang,

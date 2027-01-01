@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import inspect
+import logging
+import os
 import re
 import time
 from collections.abc import Iterable, Mapping, Sequence
@@ -10,8 +12,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from linguaforge import platform as portability
 from linguaforge.core.config import Config
-from linguaforge.core.errors import EngineNotFoundError, ProviderUnavailableError
+from linguaforge.core.errors import (
+    EngineNotFoundError,
+    GlossaryError,
+    LinguaForgeError,
+    ProviderUnavailableError,
+)
+from linguaforge.core.glossary import Glossary
 from linguaforge.core.performance import resolve_profile
 from linguaforge.core.models import (
     DetectionResult,
@@ -27,6 +36,7 @@ from linguaforge.core.plugin_loader import (
 )
 from linguaforge.core.project import Project
 from linguaforge.core.provider_chain import ProviderChain
+from linguaforge.core.translation_memory import TMEntry, TranslationMemory
 from linguaforge.engines.base import EnginePlugin
 from linguaforge.providers.apertium_provider import ApertiumProvider
 from linguaforge.providers.argos_provider import ArgosProvider
@@ -38,6 +48,8 @@ from linguaforge.providers.manual_provider import ImportReport, ManualProvider
 from linguaforge.providers.ollama_provider import OllamaProvider
 from linguaforge.providers.opus_mt_provider import OpusMtProvider
 from linguaforge.providers.tm_provider import TMProvider
+
+logger = logging.getLogger("linguaforge.pipeline")
 
 
 @dataclass(slots=True)
@@ -73,6 +85,47 @@ def _engine_opts(
     return options
 
 
+def merge_extracted_units(
+    previous: Sequence[TranslationUnit],
+    extracted: Sequence[TranslationUnit],
+) -> tuple[list[TranslationUnit], int]:
+    """Fusiona una extracción nueva con las traducciones ya guardadas.
+
+    Conserva ``target``/``status``/``provider``/``confidence``/``notes`` de
+    las unidades previas cuyo ``id`` y texto de origen sigan coincidiendo.
+    Para cadenas también acepta coincidencia por ``source`` y ``mt_source``.
+    Las unidades nuevas o con texto cambiado quedan como ``PENDING``.
+    """
+    by_id: dict[str, TranslationUnit] = {unit.id: unit for unit in previous}
+    strings: dict[tuple[str, str], TranslationUnit] = {}
+    for unit in previous:
+        if unit.kind == "string":
+            strings.setdefault((unit.source, unit.mt_source or ""), unit)
+
+    merged: list[TranslationUnit] = []
+    preserved = 0
+    for new in extracted:
+        candidate = by_id.get(new.id)
+        if candidate is None and new.kind == "string":
+            candidate = strings.get((new.source, new.mt_source or ""))
+        if (
+            candidate is not None
+            and candidate.source == new.source
+            and (candidate.mt_source or "") == (new.mt_source or "")
+            and candidate.target is not None
+            and candidate.status
+            not in {UnitStatus.PENDING, UnitStatus.ERROR}
+        ):
+            new.target = candidate.target
+            new.status = candidate.status
+            new.provider = candidate.provider
+            new.confidence = candidate.confidence
+            new.notes = candidate.notes
+            preserved += 1
+        merged.append(new)
+    return merged, preserved
+
+
 def extract(
     project: Project,
     *,
@@ -90,6 +143,7 @@ def extract(
         engine,
         {
             "sdk": sdk,
+            "config_path": project.config_path,
             "timeout": timeout,
             "copy_mode": copy_mode,
             "link_threshold": link_threshold,
@@ -101,9 +155,57 @@ def extract(
             ),
         },
     )
+    previous: list[TranslationUnit] = []
+    try:
+        previous = project.load_units()
+    except LinguaForgeError:
+        previous = []
     result = engine.extract(project.game_path, project.workspace, options)
+    merged, preserved = merge_extracted_units(previous, result.units)
+    result.units = merged
+    if preserved:
+        result.warnings.append(
+            f"extracción: {preserved} traducciones previas conservadas"
+        )
     project.save_units(result.units, engine=engine.id)
     return result
+
+
+def shared_enabled(project: Project, explicit: bool | None = None) -> bool:
+    """Decide si se usa la TM/glosario compartidos entre proyectos."""
+    if explicit is not None:
+        return bool(explicit)
+    raw = (
+        os.environ.get("LF_SHARED")
+        or os.environ.get("LINGUAFORGE_SHARED", "")
+    ).strip().lower()
+    if raw:
+        return raw in {"1", "true", "yes", "si", "sí", "on"}
+    return bool(getattr(project.config.chain, "shared_memory", False))
+
+
+def effective_glossary(project: Project, shared: bool = False) -> Glossary:
+    """Glosario del proyecto más, si se pide, el glosario compartido."""
+    glossary = project.load_glossary()
+    if not shared:
+        return glossary
+    path = portability.shared_glossary_path()
+    if not path.is_file():
+        return glossary
+    try:
+        shared_glossary = Glossary.load(path)
+    except (GlossaryError, OSError) as exc:
+        logger.warning("glosario compartido ignorado: %s", exc)
+        return glossary
+    for entry in shared_glossary.entries:
+        glossary.entries.append(entry)
+    return glossary
+
+
+def _shared_tm(project: Project, shared: bool) -> TranslationMemory | None:
+    if not shared:
+        return None
+    return project.shared_tm
 
 
 def _provider_classes() -> dict[str, type[TranslationProvider]]:
@@ -130,11 +232,14 @@ def _instantiate_provider(
     project: Project,
     src_lang: str,
     tgt_lang: str,
+    shared_tm: TranslationMemory | None = None,
 ) -> TranslationProvider:
     kwargs: dict[str, Any] = {}
     parameters = inspect.signature(provider_class.__init__).parameters
     if "tm" in parameters:
         kwargs["tm"] = project.tm
+    if "shared_tm" in parameters:
+        kwargs["shared_tm"] = shared_tm
     if "src_lang" in parameters:
         kwargs["src_lang"] = src_lang
     if "tgt_lang" in parameters:
@@ -149,10 +254,13 @@ def build_providers(
     offline: bool = False,
     opus_variant: str | None = None,
     performance: str | None = None,
+    shared: bool | None = None,
 ) -> tuple[list[TranslationProvider], TMProvider]:
     """Construye la cadena y el registrador de TM."""
     config: Config = project.config
-    glossary = project.load_glossary()
+    use_shared = shared_enabled(project, shared)
+    glossary = effective_glossary(project, use_shared)
+    shared_tm = _shared_tm(project, use_shared)
     classes = _provider_classes()
     providers: list[TranslationProvider] = []
 
@@ -184,6 +292,7 @@ def build_providers(
             project,
             config.project.source_lang,
             config.project.target_lang,
+            shared_tm=shared_tm,
         )
         if offline and getattr(provider, "requires_network", False):
             raise ProviderUnavailableError(
@@ -195,6 +304,7 @@ def build_providers(
         {"fuzzy_threshold": config.chain.fuzzy_threshold},
         glossary,
         tm=project.tm,
+        shared_tm=shared_tm,
     )
     return providers, tm_provider
 
@@ -217,7 +327,7 @@ _SPANISH_STOPWORDS = {
 def _looks_untranslated(unit: TranslationUnit) -> bool:
     """Heurística conservadora para detectar texto que sigue en inglés."""
     target = (unit.target or "").strip()
-    source = (unit.source or "").strip()
+    source = (unit.mt_source or unit.source or "").strip()
     if not target:
         return bool(source)
     words = set(re.findall(r"[a-záéíóúüñ]+", target.lower()))
@@ -269,6 +379,7 @@ def translate(
     offline: bool = False,
     opus_variant: str | None = None,
     performance: str | None = None,
+    shared: bool | None = None,
 ) -> TranslateReport:
     """Traduce units.json y guarda checkpoint + TM tras cada lote."""
     units = project.load_units()
@@ -277,12 +388,14 @@ def translate(
     if not order:
         raise ProviderUnavailableError("la cadena de proveedores está vacía")
 
+    use_shared = shared_enabled(project, shared)
     providers, tm_recorder = build_providers(
         project,
         order,
         offline=offline,
         opus_variant=opus_variant,
         performance=performance,
+        shared=use_shared,
     )
     profile_config = resolve_profile(performance)
     batch_size = int(
@@ -295,7 +408,7 @@ def translate(
         fuzzy_threshold=config.chain.fuzzy_threshold,
         batch_size=batch_size,
         max_workers=config.chain.max_workers,
-        glossary=project.load_glossary(),
+        glossary=effective_glossary(project, use_shared),
         adaptive_batches=adaptive_batches,
     )
     representatives, aliases = _dedupe_translation_units(units, force=force)
@@ -334,11 +447,9 @@ def translate(
                 config.project.target_lang,
                 project=config.project.name,
             )
-        # Propaga lo ya traducido a los duplicados del lote antes de
-        # guardar, para que el JSON mantenga todas las unidades.
         batch_ids = {unit.id for unit in batch}
         for duplicate, representative in aliases:
-            if representative.id in batch_ids and representative.target:
+            if representative.id in batch_ids and representative.target is not None:
                 duplicate.target = representative.target
                 duplicate.status = representative.status
                 duplicate.provider = representative.provider
@@ -356,7 +467,7 @@ def translate(
         checkpoint_batch=checkpoint_batch,
     )
     for duplicate, representative in aliases:
-        if representative.target:
+        if representative.target is not None:
             duplicate.target = representative.target
             duplicate.status = representative.status
             duplicate.provider = representative.provider
@@ -379,17 +490,39 @@ def translate(
 def review_import(
     project: Project,
     rows: Iterable[Mapping[str, Any]],
+    *,
+    mark_unchanged: bool = False,
+    shared: bool | None = None,
 ) -> ImportReport:
     """Aplica filas de revisión y persiste unidades y TM humana."""
     units = project.load_units()
-    provider = ManualProvider({}, project.load_glossary())
+    use_shared = shared_enabled(project, shared)
+    provider = ManualProvider({}, effective_glossary(project, use_shared))
     report = provider.apply_import(
         units,
         list(rows),
         tm=project.tm,
         src_lang=project.config.project.source_lang,
         tgt_lang=project.config.project.target_lang,
+        mark_unchanged=mark_unchanged,
     )
+    if use_shared and report.updated:
+        updated = set(report.updated)
+        shared_tm = project.shared_tm
+        entries = [
+            TMEntry(
+                source=unit.mt_source or unit.source,
+                target=unit.target or "",
+                src_lang=project.config.project.source_lang,
+                tgt_lang=project.config.project.target_lang,
+                quality="human",
+                project=project.config.project.name,
+            )
+            for unit in units
+            if unit.id in updated and unit.target is not None
+        ]
+        if entries:
+            shared_tm.add_many(entries)
     project.save_units(units, engine=project.engine_id)
     return report
 
@@ -404,6 +537,7 @@ def inject(
     publish_language: str | None = None,
     alias_language: str | None = None,
     timeout: float | None = None,
+    capture: bool = False,
 ) -> InjectionReport:
     """Inyecta las unidades actuales con el plugin de motor."""
     units = project.load_units()
@@ -419,6 +553,7 @@ def inject(
             "publish_language": publish_language,
             "alias_language": alias_language,
             "timeout": timeout,
+            "capture": True if capture else None,
         },
     )
     return engine.inject(project.game_path, units, project.workspace, options)

@@ -109,7 +109,6 @@ class Glossary:
         """Añade una entrada."""
         self.entries.append(entry)
 
-    # ---------------------------------------------------------------- carga
 
     @classmethod
     def load(cls, path: Path | str) -> Glossary:
@@ -252,7 +251,6 @@ class Glossary:
                 raise GlossaryError(f"conceptGrp TBX inválido: {exc}") from exc
         return cls(entries)
 
-    # ------------------------------------------------------------- escritura
 
     def save(self, path: Path | str) -> None:
         """Guarda el glosario según la extensión del archivo."""
@@ -349,7 +347,6 @@ class Glossary:
         ET.indent(root, space="  ")
         return ET.tostring(root, encoding="unicode") + "\n"
 
-    # ------------------------------------------------------------- consulta
 
     def lookup_exact(self, text: str) -> GlossaryEntry | None:
         """Busca una entrada cuya fuente coincida con la cadena completa."""

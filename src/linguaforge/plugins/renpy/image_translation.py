@@ -97,7 +97,7 @@ def _parse_tsv(text: str, min_confidence: float) -> list[ImageRegion]:
             continue
         if not any(char.isalpha() for char in word):
             continue
-        key = (parts[1], parts[2], parts[4])
+        key = (parts[1], parts[2], parts[3], parts[4])
         lines.setdefault(key, []).append(
             {
                 "left": left,
@@ -152,7 +152,6 @@ def _sample_background(
     pixels = _pixels(crop)
     if not pixels:
         return (0, 0, 0, 255), (255, 255, 255, 255), False
-    # Colores del borde: muestran si el fondo es plano.
     border: list[tuple[int, int, int, int]] = []
     for x in range(crop.width):
         border.append(pixels[x])
@@ -167,7 +166,6 @@ def _sample_background(
         stds.append((sum((value - mean) ** 2 for value in channel) / len(channel)) ** 0.5)
     flat = max(stds[:3]) <= 15.0
     background = tuple(int(round(value)) for value in means)
-    # Color del texto: píxel interior más alejado del fondo.
     inner = image.crop(
         (
             region.left,
@@ -222,8 +220,6 @@ def scan_image(
                 height=height,
                 sha256=hashlib.sha256(data).hexdigest(),
             )
-        # En Windows un NamedTemporaryFile abierto no se puede leer desde
-        # otro proceso (Tesseract); se cierra antes de lanzarlo.
         handle = tempfile.NamedTemporaryFile(
             suffix=path.suffix or ".png", delete=False
         )
@@ -298,7 +294,17 @@ def translate_image_texts(
         return {}
     order = list(project.config.chain.order)
     providers, _tm = build_providers(project, order, offline=offline)
-    chain = ProviderChain(providers, order=[provider.id for provider in providers])
+    glossary = (
+        project.load_glossary() if hasattr(project, "load_glossary") else None
+    )
+    chain = ProviderChain(
+        providers,
+        order=[provider.id for provider in providers],
+        fuzzy_threshold=getattr(
+            project.config.chain, "fuzzy_threshold", 0.85
+        ),
+        glossary=glossary,
+    )
     units = [
         TranslationUnit(
             id=f"image#{hashlib.sha1(text.encode('utf-8')).hexdigest()[:10]}",
@@ -407,7 +413,15 @@ def _scan_archive_images(
                     continue
                 relative = Path("game") / safe
                 entry.path = relative.as_posix()
-                entry.archive = archive.relative_to(root).as_posix()
+                base_root = (
+                    root.parent
+                    if root.name == "game" and not (root / "game").is_dir()
+                    else root
+                )
+                try:
+                    entry.archive = archive.relative_to(base_root).as_posix()
+                except ValueError:
+                    entry.archive = archive.as_posix()
                 entries.append(entry)
     return entries
 
@@ -441,6 +455,29 @@ def scan_root(
     return entries
 
 
+def _report_path(entry_path: str, root: Path) -> str:
+    """Devuelve la ruta del informe relativa a la raíz cuando sea posible."""
+    path = Path(entry_path)
+    if not path.is_absolute():
+        relative = path.as_posix()
+    else:
+        try:
+            relative = path.relative_to(root).as_posix()
+        except ValueError:
+            try:
+                relative = path.relative_to(root.resolve()).as_posix()
+            except ValueError:
+                relative = path.as_posix()
+    root_is_game = (
+        root.name == "game"
+        and root.is_dir()
+        and not (root / "game").is_dir()
+    )
+    if root_is_game and not relative.startswith("game/"):
+        relative = "game/" + relative
+    return relative
+
+
 def report_payload(entries: Sequence[ImageEntry], root: Path) -> dict[str, Any]:
     return {
         "root": str(root),
@@ -452,7 +489,7 @@ def report_payload(entries: Sequence[ImageEntry], root: Path) -> dict[str, Any]:
         "images": [
             {
                 **{key: value for key, value in asdict(entry).items() if key != "regions"},
-                "path": str(Path(entry.path).relative_to(root)),
+                "path": _report_path(entry.path, root),
                 "regions": [asdict(region) for region in entry.regions],
             }
             for entry in entries
@@ -587,6 +624,12 @@ def apply_scan(
 ) -> tuple[int, int, list[str]]:
     """Aplica las regiones escaneadas a una copia; nunca al juego original."""
     root = root.resolve()
+    if (
+        root.name == "game"
+        and root.is_dir()
+        and not (root / "game").is_dir()
+    ):
+        root = root.parent
     written = 0
     skipped = 0
     errors: list[str] = []
@@ -608,6 +651,7 @@ def apply_scan(
             written += len(regions)
             continue
         temporary_source: Path | None = None
+        temporary: Path | None = None
         try:
             if entry.archive:
                 from linguaforge.plugins.renpy import rpa_extractor
@@ -661,14 +705,21 @@ def apply_scan(
             )
             if applied:
                 portability.atomic_replace(temporary, destination)
+                temporary = None
                 written += applied
             else:
                 temporary.unlink(missing_ok=True)
+                temporary = None
                 skipped += 1
         except Exception as exc:
             errors.append(f"{entry.path}: {exc}")
             skipped += 1
         finally:
+            if temporary is not None:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    pass
             if temporary_source is not None:
                 temporary_source.unlink(missing_ok=True)
     return written, skipped, errors
@@ -707,14 +758,14 @@ def translate_image_entries(
     """Traduce bloques de líneas contiguas y reparte el resultado."""
     processed = 0
     unique_texts = {
-        "\\n".join(region.source for region in group)
+        "\n".join(region.source for region in group)
         for entry in entries
         for group in _region_groups(entry.regions)
     }
     targets = translate_image_texts(project, list(unique_texts), offline=offline)
     for entry in entries:
         for group in _region_groups(entry.regions):
-            source = "\\n".join(region.source for region in group)
+            source = "\n".join(region.source for region in group)
             target = targets.get(source)
             if not target:
                 continue
@@ -728,8 +779,6 @@ def translate_image_entries(
                 region.target = " ".join(line.strip() for line in lines if line.strip())
                 processed += 1
             else:
-                # Si el motor pierde los saltos, se usa un bloque único que
-                # cubre todas las líneas para no dejar texto viejo debajo.
                 first = group[0]
                 first.left = min(region.left for region in group)
                 first.top = min(region.top for region in group)

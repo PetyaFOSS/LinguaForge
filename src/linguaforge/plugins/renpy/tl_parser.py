@@ -9,8 +9,8 @@ from dataclasses import dataclass, field
 
 from linguaforge.core.errors import InjectionError
 
-_HEADER_RE = re.compile(r"^\s*translate\s+(\S+)\s+([^:\s]+):\s*$")
-_ORIGIN_RE = re.compile(r"^\s*#\s*(\S+:\d+)\s*$")
+_HEADER_RE = re.compile(r"^\ufeff?\s*translate\s+(\S+)\s+([^:\s]+):\s*$")
+_ORIGIN_RE = re.compile(r"^\ufeff?\s*#\s*(\S+:\d+)\s*$")
 _STATEMENT_COMMENT_RE = re.compile(r"^\s*#\s*")
 
 
@@ -110,8 +110,10 @@ def quote_renpy_literal(value: str, unit_id: str | None = None) -> str:
             parts.append("\\r")
         elif char == "\t":
             parts.append("\\t")
-        elif code < 0x20 or code == 0x7F:
+        elif code < 0x20 or code == 0x7F or 0x80 <= code <= 0x9F:
             parts.append(f"\\x{code:02x}")
+        elif code in (0x2028, 0x2029):
+            parts.append(f"\\u{code:04x}")
         else:
             parts.append(char)
     return '"' + "".join(parts) + '"'
@@ -196,6 +198,30 @@ def _speaker_from_prefix(prefix: str) -> str | None:
     if not words or words[0] == "extend":
         return None
     return words[0]
+
+
+_NON_DIALOGUE_KEYWORDS = {
+    "voice", "play", "queue", "stop", "show", "scene", "with", "window",
+    "camera", "pause", "call", "jump", "python", "if", "while", "for",
+    "define", "init", "return", "menu", "label", "transform", "image",
+    "style", "screen", "default", "nvl", "$",
+}
+
+
+def _dialogue_literal(text: str, starts: list[int], line_index: int) -> _Literal | None:
+    """Devuelve el literal de una línea activa de diálogo, si lo es."""
+    literal = _find_literal(text, starts[line_index])
+    if literal is None:
+        return None
+    prefix = text[starts[line_index] : literal.start].strip()
+    if not prefix:
+        return literal
+    if prefix.startswith("$") or "=" in prefix:
+        return None
+    words = prefix.split()
+    if words and words[0].lower() in _NON_DIALOGUE_KEYWORDS:
+        return None
+    return literal
 
 
 def _unit_id_strings(source: str) -> str:
@@ -305,6 +331,43 @@ def parse(text: str) -> ParsedFile:
                     index += 1
                     continue
 
+                candidate_index = index
+                candidate_hash = hash_offset
+                candidate_literal = source_literal
+                next_index = _line_index(starts, source_literal.end - 1) + 1
+                while next_index < len(starts) and starts[next_index] < block_end:
+                    candidate = _line_content(text, starts, next_index)
+                    if not candidate.strip():
+                        next_index += 1
+                        continue
+                    if candidate.lstrip().startswith("#"):
+                        comment_pos = candidate.find("#")
+                        comment_hash = starts[next_index] + comment_pos
+                        comment_literal = _find_literal(
+                            text, comment_hash + 1
+                        )
+                        if comment_literal is not None:
+                            comment_prefix = text[
+                                comment_hash + 1 : comment_literal.start
+                            ]
+                            if ":" not in comment_prefix:
+                                candidate_index = next_index
+                                candidate_hash = comment_hash
+                                candidate_literal = comment_literal
+                        next_index = (
+                            _line_index(
+                                starts, comment_literal.end - 1
+                            )
+                            + 1
+                            if comment_literal is not None
+                            else next_index + 1
+                        )
+                        continue
+                    break
+
+                source_literal = candidate_literal
+                hash_offset = candidate_hash
+                index = candidate_index
                 _mark_range(consumed, starts, starts[index], source_literal.end)
                 next_index = _line_index(starts, source_literal.end - 1) + 1
                 while next_index < len(starts) and starts[next_index] < block_end:
@@ -322,29 +385,22 @@ def parse(text: str) -> ParsedFile:
                     continue
 
                 first_active_index = next_index
-                target_literal = _find_literal(text, starts[next_index])
-                # Una sentencia intermedia sin cadena (por ejemplo
-                # `nvl clear`) puede aparecer entre el comentario y la
-                # línea activa. Se conserva intacta y se busca la
-                # siguiente línea activa que sí contenga cadena.
-                while target_literal is None:
+                target_literal: _Literal | None = None
+                while next_index < len(starts) and starts[next_index] < block_end:
+                    candidate = _line_content(text, starts, next_index)
+                    if (
+                        not candidate.strip()
+                        or candidate.lstrip().startswith("#")
+                    ):
+                        next_index += 1
+                        continue
+                    target_literal = _dialogue_literal(
+                        text, starts, next_index
+                    )
+                    if target_literal is not None:
+                        break
                     _mark_line(consumed, starts, next_index, len(text))
                     next_index += 1
-                    while (
-                        next_index < len(starts)
-                        and starts[next_index] < block_end
-                    ):
-                        candidate = _line_content(text, starts, next_index)
-                        if (
-                            not candidate.strip()
-                            or candidate.lstrip().startswith("#")
-                        ):
-                            next_index += 1
-                            continue
-                        break
-                    if next_index >= len(starts) or starts[next_index] >= block_end:
-                        break
-                    target_literal = _find_literal(text, starts[next_index])
 
                 if target_literal is None:
                     parsed.warnings.append(

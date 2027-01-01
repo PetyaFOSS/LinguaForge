@@ -81,8 +81,6 @@ def test_fuzzy_prefilter_by_length(
         def ratio(self) -> float:
             return 1.0
 
-    # Si no existiera el prefiltro por longitud, el falso comparador
-    # devolvería una coincidencia perfecta para una entrada de 200 caracteres.
     monkeypatch.setattr(tm_module, "SequenceMatcher", AlwaysEqual)
     assert tm.lookup_fuzzy("a", threshold=0.1) == []
 

@@ -67,9 +67,6 @@ def _is_ours(path: Path) -> bool:
         return False
 
 
-# Un hablante puede llamarse literalmente "old"; no se puede prohibir
-# cualquier línea que empiece por `old`. Lo que no debe quedar en un archivo
-# de diálogo es una cabecera `translate <idioma> strings:`.
 _FORBIDDEN_DIALOGUE_RE = re.compile(
     r"^\ufeff?\s*translate\s+\S+\s+strings\s*:\s*$",
     re.MULTILINE,
@@ -201,6 +198,18 @@ def _quote_target(target: str, unit_id: str) -> str:
     return quote_renpy_literal(target, unit_id)
 
 
+def _base_root(path: Path | str) -> Path:
+    """Raíz del juego: acepta la carpeta que contiene game/ o la propia game/."""
+    root = Path(path)
+    if (
+        root.name == "game"
+        and root.is_dir()
+        and not (root / "game").is_dir()
+    ):
+        return root.parent
+    return root
+
+
 def _archive_has_language(game_root: Path, language: str) -> bool:
     """Indica si algún .rpa/.rpi del juego ya trae traducciones para `language`."""
     prefix = f"tl/{language.casefold()}/"
@@ -213,11 +222,11 @@ def _archive_has_language(game_root: Path, language: str) -> bool:
         try:
             index = read_index(archive)
         except (RpaError, OSError):
-            # Si el paquete no se puede leer, lo prudente es publicar en un
-            # idioma aislado para no chocar con traducciones desconocidas.
             return True
         for name in index:
             normalized = name.replace("\\", "/").lstrip("/").casefold()
+            while normalized.startswith("./"):
+                normalized = normalized[2:]
             if normalized.startswith("assets/game/"):
                 normalized = normalized[len("assets/game/") :]
             elif normalized.startswith("game/"):
@@ -364,8 +373,21 @@ def _rpyc_payloads(data: bytes) -> list[bytes]:
     return payloads
 
 
+def _normalized_archive_name(name: str) -> str:
+    """Normaliza una ruta interna de RPA para compararla sin prefijos."""
+    normalized = name.replace("\\", "/").lstrip("/")
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    if normalized.lower().startswith("assets/game/"):
+        normalized = normalized[len("assets/game/") :]
+    elif normalized.lower().startswith("game/"):
+        normalized = normalized[len("game/") :]
+    return normalized
+
+
 def _script_blobs(root: Path):
     """Bloques de guion utilizables, sin archivos generados por LinguaForge."""
+    root = _base_root(root)
     game = root / "game"
     if not game.is_dir():
         return
@@ -375,36 +397,42 @@ def _script_blobs(root: Path):
         relative = path.relative_to(game)
         if "tl" in relative.parts[:-1] or path.name.startswith("zz_linguaforge_"):
             continue
-        if path.suffix == ".rpy":
+        suffix = path.suffix.lower()
+        if suffix == ".rpy":
             try:
                 yield path.read_bytes()
             except OSError:
                 continue
-        elif path.suffix == ".rpyc":
+        elif suffix == ".rpyc":
             try:
                 data = path.read_bytes()
             except OSError:
                 continue
             for payload in _rpyc_payloads(data):
                 yield payload
-    for archive in sorted(game.glob("*.rpa")):
+    for archive in sorted(find_archives(game)):
         try:
             index = read_index(archive)
         except (RpaError, OSError):
             continue
         for name, entry in sorted(index.items()):
-            if not name.endswith(".rpyc"):
+            normalized = _normalized_archive_name(name)
+            lower = normalized.lower()
+            if not lower.endswith((".rpy", ".rpyc")):
                 continue
-            if name.startswith("tl/") or Path(name).name.startswith(
-                "zz_linguaforge_"
-            ):
+            if "tl" in Path(normalized).parts[:-1] or Path(
+                normalized
+            ).name.startswith("zz_linguaforge_"):
                 continue
             try:
                 data = read_entry(archive, entry)
             except (RpaError, OSError):
                 continue
-            for payload in _rpyc_payloads(data):
-                yield payload
+            if lower.endswith(".rpy"):
+                yield data
+            else:
+                for payload in _rpyc_payloads(data):
+                    yield payload
 
 
 def _font_references(root: Path, names: set[str]) -> tuple[set[str], set[str]]:
@@ -427,11 +455,12 @@ def _font_references(root: Path, names: set[str]) -> tuple[set[str], set[str]]:
 
 def _collect_fonts(root: Path) -> dict[str, dict[str, Any]]:
     """Metadatos de fuentes sueltas y empaquetadas, sin extraer nada."""
+    root = _base_root(root)
     game = root / "game"
     fonts: dict[str, dict[str, Any]] = {}
 
     def add(name: str, path: str, data: bytes | None) -> None:
-        key = Path(name).name
+        key = Path(name.replace("\\", "/")).name
         if key in fonts:
             return
         missing = None if data is None else font_tools.missing_spanish(data)
@@ -457,23 +486,24 @@ def _collect_fonts(root: Path) -> dict[str, dict[str, Any]]:
             except OSError:
                 data = None
             add(path.name, relative.as_posix(), data)
-        for archive in sorted(game.glob("*.rpa")):
+        for archive in sorted(find_archives(game)):
             try:
                 index = read_index(archive)
             except (RpaError, OSError):
                 continue
             for name, entry in sorted(index.items()):
-                if Path(name).suffix.lower() not in _FONT_SUFFIXES:
+                normalized = _normalized_archive_name(name)
+                if Path(normalized).suffix.lower() not in _FONT_SUFFIXES:
                     continue
-                if name.startswith("tl/") or Path(name).name.startswith(
-                    "zz_linguaforge_"
-                ):
+                if "tl" in Path(normalized).parts[:-1] or Path(
+                    normalized
+                ).name.startswith("zz_linguaforge_"):
                     continue
                 try:
                     data = read_entry(archive, entry)
                 except (RpaError, OSError):
                     data = None
-                add(name, name, data)
+                add(normalized, normalized, data)
     return fonts
 
 
@@ -481,11 +511,13 @@ def _find_fallback(
     root: Path, options: Mapping[str, Any]
 ) -> tuple[str | None, Path | None]:
     candidates: list[Path] = []
-    sdk = options.get("sdk")
+    sdk = options.get("sdk") or options.get("sdk_path")
     if sdk:
         candidates.append(Path(sdk) / "renpy" / "common" / _FALLBACK_FONT)
     candidates.append(root / "renpy" / "common" / _FALLBACK_FONT)
     candidates.append(root / "game" / "renpy" / "common" / _FALLBACK_FONT)
+    if root.name == "game" and root.parent != root:
+        candidates.append(root.parent / "renpy" / "common" / _FALLBACK_FONT)
     for candidate in candidates:
         if not candidate.is_file():
             continue
@@ -508,7 +540,7 @@ def font_fallback_outputs(
     respaldo completo, devuelve un diccionario vacío y explica el motivo.
     """
     settings = dict(options or {})
-    root = Path(root)
+    root = _base_root(root)
     report: dict[str, Any] = {
         "enabled": bool(settings.get("font_fallback", True)),
         "fallback": None,
@@ -692,9 +724,6 @@ def _build_outputs(
             outputs[relative] = path.read_bytes()
             continue
 
-        # Los strings se consolidan aparte: Ren'Py no permite el mismo `old`
-        # en dos archivos de traducción. Los bloques strings: del origen se
-        # eliminan para no duplicarlos.
         stripped = _strip_strings_blocks(_read_text(path))
         stripped = _retarget_language(stripped, language, target_language)
         parsed = parse(stripped)
@@ -773,9 +802,6 @@ def _publish(
     output_dir: Path,
     overwrite: bool,
 ) -> tuple[list[Path], Path | None]:
-    # En juegos empaquetados en .rpa, Ren'Py busca primero los archivos
-    # físicos: game/tl/<idioma>/ tiene prioridad sobre el contenido del .rpa.
-    # El .rpa original no se modifica nunca.
     game_tl = game_root / "game" / "tl"
     game_tl.mkdir(parents=True, exist_ok=True)
     target = game_tl / language
@@ -835,25 +861,32 @@ def inject(
 ) -> InjectionReport:
     """Publica las traducciones en el juego, con respaldo si hace falta."""
     options = dict(opts or {})
-    root = Path(game_root)
+    root = _base_root(game_root)
     work = Path(workspace)
     language = str(options.get("language_name", "spanish"))
-    moved = _relocate_legacy_backups(root, language)
-    for path in moved:
-        print(
-            "aviso: respaldo antiguo movido fuera de game/tl: " + str(path),
-            file=sys.stderr,
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", language):
+        raise InjectionError(
+            f"nombre de idioma inválido para inyectar: {language!r}"
         )
+    moved: list[Path] = []
+    if not options.get("dry_run", False):
+        moved = _relocate_legacy_backups(root, language)
+        for path in moved:
+            print(
+                "aviso: respaldo antiguo movido fuera de game/tl: " + str(path),
+                file=sys.stderr,
+            )
     generated = work / "tl_generated" / language
     if not generated.is_dir():
         raise InjectionError("ejecuta extract primero")
 
-    # Si el .rpa ya trae traducciones para este idioma, Ren'Py carga ambas
-    # copias y cualquier `old` repetido aborta con "already exists". En ese
-    # caso se publica un idioma aislado y se fuerza al arrancar.
     requested_publish = options.get("publish_language")
     if requested_publish:
         publish_language = str(requested_publish)
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", publish_language):
+            raise InjectionError(
+                f"nombre de idioma inválido para publicar: {publish_language!r}"
+            )
     else:
         publish_language = language
         if _archive_has_language(root, language):
@@ -896,19 +929,6 @@ def inject(
             file=sys.stderr,
         )
 
-    output_dir = work / "tl_out" / publish_language
-    if output_dir.exists():
-        shutil.rmtree(output_dir)
-    output_dir.mkdir(parents=True)
-
-    for relative, content in outputs.items():
-        destination = output_dir / relative
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        if isinstance(content, bytes):
-            destination.write_bytes(content)
-        else:
-            _write_text(destination, content)
-
     forced_file = root / "game" / "zz_linguaforge_language.rpy"
     alias_file = root / "game" / _LANG_ALIAS_FILE
     alias_language = options.get("alias_language")
@@ -926,6 +946,19 @@ def inject(
         if alias_language:
             intended.append(alias_file)
         return InjectionReport(written_files=intended)
+
+    output_dir = work / "tl_out" / publish_language
+    if output_dir.exists():
+        shutil.rmtree(output_dir)
+    output_dir.mkdir(parents=True)
+
+    for relative, content in outputs.items():
+        destination = output_dir / relative
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, bytes):
+            destination.write_bytes(content)
+        else:
+            _write_text(destination, content)
 
     written, backup = _publish(
         root,

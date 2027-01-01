@@ -16,7 +16,6 @@ PARTIAL_EXTRACTION_WARNING = (
 )
 
 _ARCHIVE_SUFFIXES = {".rpa", ".rpi"}
-# Sufijos de recursos que nunca son archivos RPA aunque se renombren.
 _SKIP_SNIFF_SUFFIXES = {
     ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif", ".tga", ".psd",
     ".svg", ".ico", ".icns", ".ogg", ".mp3", ".wav", ".opus", ".flac",
@@ -84,7 +83,9 @@ def warnings_for_archives(
     if generated_dir is not None:
         generated = Path(generated_dir)
         if generated.is_dir() and any(
-            candidate.is_file() and candidate.suffix.lower() == ".rpy"
+            candidate.is_file()
+            and candidate.suffix.lower() == ".rpy"
+            and candidate.name.lower() != "common.rpy"
             for candidate in generated.rglob("*")
         ):
             return []

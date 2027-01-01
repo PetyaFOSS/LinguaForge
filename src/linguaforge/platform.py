@@ -131,6 +131,19 @@ def cache_dir(windows: bool | None = None) -> Path:
     return data_root(windows) / "cache"
 
 
+def shared_dir(windows: bool | None = None) -> Path:
+    """Carpeta de recursos compartidos entre proyectos (TM/glosario)."""
+    return data_root(windows) / "shared"
+
+
+def shared_glossary_path(windows: bool | None = None) -> Path:
+    return shared_dir(windows) / "glossary.csv"
+
+
+def shared_tm_path(windows: bool | None = None) -> Path:
+    return shared_dir(windows) / "tm.sqlite"
+
+
 def config_dir(windows: bool | None = None) -> Path:
     portable = portable_root()
     if portable is not None and _is_writable(portable / "config"):

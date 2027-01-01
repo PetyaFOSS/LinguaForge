@@ -6,6 +6,7 @@ del entorno/orden del lanzador headless y parseo de sus líneas de estado.
 
 from __future__ import annotations
 
+import json
 import os
 import queue
 import re
@@ -23,7 +24,6 @@ from typing import Iterable, Mapping
 from linguaforge import platform as portability
 
 
-# ---------------------------------------------------------------- modelos
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,7 +81,6 @@ class FlowResult:
     log: str = ""
 
 
-# ------------------------------------------------------------- validación
 
 
 def is_game_folder(path: str | Path) -> bool:
@@ -124,7 +123,6 @@ def default_paths(game: str | Path) -> tuple[Path, Path]:
     return copy, project
 
 
-# --------------------------------------------------------------- configuración
 
 
 def read_conf(path: str | Path) -> dict[str, str]:
@@ -139,7 +137,7 @@ def read_conf(path: str | Path) -> dict[str, str]:
             continue
         key, value = raw.split("=", 1)
         key = key.strip()
-        if key in {"GAME", "SDK", "PAIR", "ENGINE"}:
+        if key in {"GAME", "SDK", "PAIR", "ENGINE", "SHARED"}:
             result[key] = value.strip()
     return result
 
@@ -149,14 +147,13 @@ def write_conf(path: str | Path, values: Mapping[str, str]) -> None:
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     lines: list[str] = []
-    for key in ("GAME", "SDK", "PAIR", "ENGINE"):
+    for key in ("GAME", "SDK", "PAIR", "ENGINE", "SHARED"):
         value = str(values.get(key, "")).strip()
         if value and ("\n" not in value and "\r" not in value):
             lines.append(f"{key}={value}")
     target.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
 
 
-# ------------------------------------------------------------------- listas
 
 
 def parse_pairs(text: str) -> list[Pair]:
@@ -228,7 +225,6 @@ def load_engines(script: str | Path) -> list[Engine]:
     return parse_engines(completed.stdout)
 
 
-# --------------------------------------------------------------- comandos
 
 
 def build_command(script: str | Path) -> list[str]:
@@ -303,6 +299,7 @@ def build_env(
     tolerant: bool = False,
     capture: bool = False,
     images: bool = False,
+    shared: bool = False,
     performance: str = "default",
     cli: str | Path | None = None,
 ) -> dict[str, str]:
@@ -341,8 +338,70 @@ def build_env(
         env["LF_IMAGES"] = "1"
     else:
         env.pop("LF_IMAGES", None)
+    if shared:
+        env["LF_SHARED"] = "1"
+    else:
+        env.pop("LF_SHARED", None)
     env["LF_PERFORMANCE"] = performance or "default"
     return env
+
+
+
+REVIEW_STATUS_FILTERS: tuple[tuple[str, str], ...] = (
+    ("all", "Todas"),
+    ("pending", "Pendientes"),
+    ("untranslated", "Sin traducir"),
+    ("mt", "Traducidas MT"),
+    ("tm_fuzzy", "Sugerencia TM"),
+    ("reviewed", "Revisadas"),
+    ("error", "Errores"),
+)
+
+_REVIEW_STATUS_SETS: dict[str, set[str] | None] = {
+    "all": None,
+    "pending": {"pending"},
+    "untranslated": {"pending", "error"},
+    "mt": {"mt"},
+    "tm_fuzzy": {"tm_fuzzy"},
+    "reviewed": {"reviewed"},
+    "error": {"error"},
+}
+
+
+def load_units_json(path: str | Path) -> list[dict[str, object]]:
+    """Carga la lista de unidades de `units.json` para revisión en la GUI."""
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("units.json no es un objeto")
+    raw = data.get("units")
+    if not isinstance(raw, list):
+        raise ValueError("units.json no contiene una lista 'units'")
+    return [item for item in raw if isinstance(item, dict)]
+
+
+def filter_review_units(
+    units: list[dict[str, object]],
+    query: str = "",
+    status_filter: str = "all",
+    limit: int = 300,
+) -> tuple[list[dict[str, object]], int]:
+    """Filtra unidades por texto y estado; devuelve (visibles, total)."""
+    allowed = _REVIEW_STATUS_SETS.get(status_filter, None)
+    terms = [term.casefold() for term in query.split() if term.strip()]
+    matched: list[dict[str, object]] = []
+    for unit in units:
+        if allowed is not None and str(unit.get("status") or "pending") not in allowed:
+            continue
+        if terms:
+            haystack = " ".join(
+                str(unit.get(key) or "")
+                for key in ("id", "source", "target", "speaker", "notes", "origin")
+            ).casefold()
+            if any(term not in haystack for term in terms):
+                continue
+        matched.append(unit)
+    safe_limit = max(1, int(limit))
+    return matched[:safe_limit], len(matched)
 
 
 def tolerant_applicable(reason: str, lines: object = ()) -> bool:
@@ -391,8 +450,6 @@ def install_command(script_dir: str | Path, engine_id: str) -> list[str] | None:
     else:
         return None
     if getattr(sys, "frozen", False):
-        # El paquete portable ya trae los modelos y no incluye el conversor
-        # de HuggingFace; no se ofrece una instalación que no puede correr.
         return None
     root = Path(script_dir)
     installer_sh = root / "install_models.sh"
@@ -408,7 +465,6 @@ def install_command(script_dir: str | Path, engine_id: str) -> list[str] | None:
     return None
 
 
-# --------------------------------------------------------------- estado
 
 
 def parse_event(line: str) -> Event:
@@ -603,7 +659,6 @@ def size_for(path: str | Path) -> str:
         return "desconocido"
 
 
-# --------------------------------------------------------------- ejecución
 
 
 class HeadlessRunner:
@@ -665,7 +720,11 @@ class HeadlessRunner:
                 options["creationflags"] = flags
         else:
             options["start_new_session"] = True
-        self.process = subprocess.Popen(self.command, **options)
+        try:
+            self.process = subprocess.Popen(self.command, **options)
+        except Exception:
+            self._cleanup_cancel_file()
+            raise
         self._thread = threading.Thread(target=self._reader, daemon=True)
         self._thread.start()
 
@@ -697,7 +756,6 @@ class HeadlessRunner:
             except OSError:
                 pass
             if os.name == "nt":
-                # El backend lee el archivo, detiene al hijo y devuelve 130.
                 return
         portability.cancel_process(self.process)
 
@@ -755,7 +813,6 @@ def run_flow(
     if code is None:
         runner.cancel()
         code = runner.wait(timeout=5)
-    # Vaciar lo que haya quedado tras el exit.
     for kind, payload in runner.poll():
         if kind == "line":
             event = parse_event(str(payload))

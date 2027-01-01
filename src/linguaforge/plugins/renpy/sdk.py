@@ -244,9 +244,6 @@ def run(
             message = f"{message} {hint}"
         raise LinguaForgeError(message.strip()) from exc
     except OSError as exc:
-        # En Windows, un motor de otra plataforma/arquitectura produce
-        # WinError 193 al intentar ejecutarlo. Se convierte en un error de
-        # LinguaForge para que la cadena pueda caer al SDK.
         raise LinguaForgeError(
             f"No se pudo ejecutar el SDK: {exc}"
         ) from exc
@@ -279,23 +276,32 @@ def get_version(sdk: Path | str) -> tuple[int, ...] | None:
     return tuple(int(part) for part in match.group(1).split("."))
 
 
+def _engine_roots(root: Path) -> list[Path]:
+    """Raíces donde buscar renpy/: la dada y su padre si es la carpeta game/."""
+    candidates = [root]
+    if root.name == "game" and root.parent != root:
+        candidates.append(root.parent)
+    return candidates
+
+
 def detect_game_engine_version(game_root: Path | str) -> tuple[int, ...] | None:
     """Lee la versión del motor del juego sin ejecutarlo."""
     root = Path(game_root)
-    for relative in ("renpy/vc_version.py", "renpy/__init__.py"):
-        candidate = root / relative
-        if not candidate.is_file():
-            continue
-        try:
-            text = candidate.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        match = _VERSION_ASSIGNMENT.search(text)
-        if match is not None:
-            return tuple(int(part) for part in match.group(1).split("."))
-        match = _VERSION_TUPLE.search(text)
-        if match is not None:
-            return tuple(int(part) for part in match.groups())
+    for engine_root in _engine_roots(root):
+        for relative in ("renpy/vc_version.py", "renpy/__init__.py"):
+            candidate = engine_root / relative
+            if not candidate.is_file():
+                continue
+            try:
+                text = candidate.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            match = _VERSION_ASSIGNMENT.search(text)
+            if match is not None:
+                return tuple(int(part) for part in match.group(1).split("."))
+            match = _VERSION_TUPLE.search(text)
+            if match is not None:
+                return tuple(int(part) for part in match.groups())
     return None
 
 
@@ -415,6 +421,13 @@ def materialize_game_engine_sdk(
     juego. Pensada para extraer con el motor que el juego incluye.
     """
     source = Path(game_root).expanduser()
+    if (
+        source.name == "game"
+        and not (source / "renpy").is_dir()
+        and (source.parent / "renpy").is_dir()
+        and (source.parent / "lib").is_dir()
+    ):
+        source = source.parent
     target = Path(destination)
     if not (source / "renpy").is_dir() or not (source / "lib").is_dir():
         raise LinguaForgeError(
@@ -445,16 +458,14 @@ def materialize_game_engine_sdk(
                 windows_launcher = target / candidate.name
     wrapper = target / "renpy.sh"
     if not wrapper.is_file():
+        if portability.is_windows() and portability.engine_command_prefix(target):
+            return target
         if launcher is not None:
             wrapper.write_text(
                 "#!/bin/sh\nexec \"$(dirname \"$0\")/"
                 f"{launcher.name}\" \"$@\"\n",
                 encoding="utf-8",
             )
-        elif portability.is_windows() and portability.engine_command_prefix(target):
-            # En Windows nativo no hace falta renpy.sh: se usa el Python
-            # empaquetado en lib/ con renpy.py o renpy.exe.
-            return target
         elif windows_launcher is not None and shutil.which("wine"):
             wrapper.write_text(
                 "#!/bin/sh\nexec wine \"$(dirname \"$0\")/"

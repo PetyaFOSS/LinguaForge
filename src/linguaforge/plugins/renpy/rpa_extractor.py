@@ -205,8 +205,6 @@ def _parse_header_parts(parts: list[str]) -> RpaHeader:
             raise RpaError(f"clave {tag} inválida")
         key_candidates: list[int] = []
         if upper == "RPA-3.2":
-            # Variante de autor: el tercer campo puede ser un token dummy y
-            # la clave real es el XOR de las subclaves posteriores.
             subkeys = _hex_tokens(parts[3:])
             if subkeys:
                 key_candidates.append(_xor_all(subkeys))
@@ -218,8 +216,6 @@ def _parse_header_parts(parts: list[str]) -> RpaHeader:
                 [hex_values[0], _xor_all(hex_values), 0]
             )
         else:
-            # RPA-3.0 estándar: normalmente una sola clave; si el autor
-            # añadió más subclaves hexadecimales se combinan con XOR.
             key_candidates.extend([_xor_all(hex_values), hex_values[0], 0])
         key_candidates.append(offset)
         offset_candidates = [offset]
@@ -244,8 +240,6 @@ def _parse_header_parts(parts: list[str]) -> RpaHeader:
             offset_candidates=tuple(dict.fromkeys(offset_candidates)),
         )
 
-    # Cabecera personalizada: algunos autores cambian solo la etiqueta de
-    # versión pero conservan la estructura "etiqueta offset clave".
     if len(parts) >= 3:
         try:
             offset = _parse_int_hex(parts[1])
@@ -384,6 +378,7 @@ def read_header(path: Path | str) -> RpaHeader:
                 or raw[:2] in _ZLIB_PREFIXES
                 or raw[:2] == _GZIP_PREFIX
                 or raw[:1] == b"\x80"
+                or raw.startswith((b"(d", b"(l", b"}"))
                 or suffix == ".rpi"
             ):
                 return RpaHeader(
@@ -399,17 +394,17 @@ def read_header(path: Path | str) -> RpaHeader:
     if fixed is not None:
         return fixed
 
-    # RPA-1.0 real (.rpi): índice zlib/pickle directamente al inicio, sin
-    # cabecera textual; puede llevar los datos detrás del flujo zlib.
     if (
         _is_zlib_stream(raw[:2])
         or raw[:2] in _ZLIB_PREFIXES
         or raw[:2] == _GZIP_PREFIX
         or raw[:1] == b"\x80"
+        or raw.startswith((b"(d", b"(l", b"}"))
         or suffix == ".rpi"
     ):
         if (
             raw[:1] == b"\x80"
+            or raw.startswith((b"(d", b"(l", b"}"))
             or _is_zlib_stream(raw[:2])
             or raw[:2] in _ZLIB_PREFIXES
             or raw[:2] == _GZIP_PREFIX
@@ -671,7 +666,7 @@ def _fallback_offsets(
         windows.append((max(0, size - 2 * 1024 * 1024), size))
 
     patterns = tuple(
-        dict.fromkeys((*_ZLIB_PREFIXES, *_PICKLE_PREFIXES))
+        dict.fromkeys((*_ZLIB_PREFIXES, _GZIP_PREFIX, *_PICKLE_PREFIXES))
     )
     candidates: list[int] = []
     for start, end in windows:
@@ -789,8 +784,6 @@ def safe_relative_name(name: str) -> Path | None:
         part in {"", ".", ".."} or ":" in part for part in parts
     ):
         return None
-    # En Windows se rechazan además nombres reservados o terminados en punto
-    # o espacio, que no se pueden crear de forma fiable.
     try:
         from linguaforge import platform as portability
 
@@ -872,6 +865,7 @@ def looks_like_archive_file(path: Path | str) -> bool:
         or raw[:2] in _ZLIB_PREFIXES
         or raw[:2] == _GZIP_PREFIX
         or raw[:1] == b"\x80"
+        or raw.startswith((b"(d", b"(l", b"}"))
     ):
         try:
             obj = _read_index_object(
@@ -893,7 +887,7 @@ def write_archive(
     version: str = "RPA-3.0",
     key: int = 0xDEADBEEF,
 ) -> Path:
-    """Escribe un RPA-2/3 estándar de forma atómica.
+    """Escribe un RPA-1/2/3 estándar de forma atómica.
 
     No modifica archivos existentes salvo el destino, que se reemplaza de
     forma atómica. Las claves y el índice siguen el formato de Ren'Py.
@@ -901,6 +895,43 @@ def write_archive(
     if version not in {"RPA-1.0", "RPA-2.0", "RPA-3.0"}:
         raise RpaError("solo se puede escribir RPA-1.0, RPA-2.0 o RPA-3.0")
     target = Path(path)
+    normalized_files: dict[str, bytes] = {}
+    for name, content in files.items():
+        normalized = safe_relative_name(name)
+        if normalized is None:
+            raise RpaError(f"ruta no segura en el archivo: {name}")
+        posix_name = normalized.as_posix()
+        if posix_name in normalized_files:
+            raise RpaError(f"entrada duplicada: {posix_name}")
+        normalized_files[posix_name] = bytes(content)
+
+    if version == "RPA-1.0":
+        data = b"".join(normalized_files.values())
+        prefix_len = 0
+        compressed = b""
+        for _attempt in range(50):
+            index: dict[str, list[tuple[int, int]]] = {}
+            position = prefix_len
+            for name, content in normalized_files.items():
+                index[name] = [(position, len(content))]
+                position += len(content)
+            compressed = zlib.compress(pickle.dumps(index, protocol=4))
+            if len(compressed) == prefix_len:
+                break
+            prefix_len = len(compressed)
+        else:
+            raise RpaError("no se pudo estabilizar el índice RPA-1.0")
+        blob = compressed + data
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_name(f"{target.name}.tmp-{os.getpid()}")
+        temporary.write_bytes(blob)
+        try:
+            os.replace(temporary, target)
+        except OSError as exc:
+            temporary.unlink(missing_ok=True)
+            raise RpaError(f"no se pudo publicar el RPA: {exc}") from exc
+        return target
+
     header_name = version.encode("ascii")
     header_placeholder = (
         header_name + b" " + b"0" * 16 + b" " + f"{key & 0xFFFFFFFF:08x}".encode("ascii") + b"\n"
@@ -909,15 +940,9 @@ def write_archive(
     )
     payload = bytearray()
     real_index: dict[str, list[tuple[int, int]]] = {}
-    for name, content in files.items():
-        normalized = safe_relative_name(name)
-        if normalized is None:
-            raise RpaError(f"ruta no segura en el archivo: {name}")
-        posix_name = normalized.as_posix()
-        if posix_name in real_index:
-            raise RpaError(f"entrada duplicada: {posix_name}")
+    for name, content in normalized_files.items():
         offset = len(header_placeholder) + len(payload)
-        real_index[posix_name] = [(offset, len(content))]
+        real_index[name] = [(offset, len(content))]
         payload.extend(content)
     if version == "RPA-3.0":
         masked_key = key & 0xFFFFFFFF
@@ -1012,7 +1037,24 @@ def extract(
         target = target_root / relative
         if skip_existing and target.exists():
             continue
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(read_entry(rpa, entry))
+        try:
+            root_resolved = target_root.resolve()
+            parent_resolved = target.parent.resolve()
+            inside = (
+                parent_resolved == root_resolved
+                or root_resolved in parent_resolved.parents
+            )
+            if not inside or target.is_symlink():
+                if warnings is not None:
+                    warnings.append(
+                        f"RPA: ruta no segura ignorada: {name}"
+                    )
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(read_entry(rpa, entry))
+        except OSError as exc:
+            if warnings is not None:
+                warnings.append(f"RPA: no se pudo extraer {name}: {exc}")
+            continue
         extracted.append(target)
     return extracted

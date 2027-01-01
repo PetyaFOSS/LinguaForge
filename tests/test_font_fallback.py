@@ -54,8 +54,8 @@ def test_font_fallback_wraps_used_font(tmp_path: Path) -> None:
     assert "FontGroup" in text
     assert '"fonts/bad.ttf"' in text
     assert '"DejaVuSans.ttf"' in text
-    assert "241, 241" in text  # ñ
-    assert "191, 191" in text  # ¿
+    assert "241, 241" in text
+    assert "191, 191" in text
     assert "0x10ffff" in text
     assert "start_callbacks" in text
     assert report["wrapped"] == [

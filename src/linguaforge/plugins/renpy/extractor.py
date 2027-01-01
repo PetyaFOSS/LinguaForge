@@ -428,6 +428,175 @@ def data_string_candidates(text: str) -> list[str]:
     return found
 
 
+def _strip_renpy_comment(line: str) -> str:
+    """Quita un comentario ``#`` fuera de cadenas simples o triples."""
+    quote: str | None = None
+    triple = False
+    index = 0
+    while index < len(line):
+        char = line[index]
+        if quote is not None:
+            if char == "\\":
+                index += 2
+                continue
+            if triple and line.startswith(quote * 3, index):
+                index += 3
+                quote = None
+                triple = False
+                continue
+            if not triple and char == quote:
+                quote = None
+            index += 1
+            continue
+        if char in {"'", '"'}:
+            quote = char
+            triple = line.startswith(char * 3, index)
+            index += 3 if triple else 1
+            continue
+        if char == "#":
+            return line[:index]
+        index += 1
+    return line
+
+
+def _renpy_literal_at(line: str, start: int) -> tuple[str, int] | None:
+    """Lee un literal de texto en ``line[start:]`` y devuelve (valor, fin)."""
+    if start >= len(line) or line[start] not in {"'", '"'}:
+        return None
+    quote = line[start]
+    triple = line.startswith(quote * 3, start)
+    delimiter = quote * 3 if triple else quote
+    index = start + len(delimiter)
+    while index < len(line):
+        if line[index] == "\\":
+            index += 2
+            continue
+        if line.startswith(delimiter, index):
+            raw = line[start : index + len(delimiter)]
+            try:
+                value = ast.literal_eval(raw)
+            except (SyntaxError, ValueError):
+                return None
+            if not isinstance(value, str):
+                return None
+            return value, index + len(delimiter)
+        if not triple and line[index] == "\n":
+            return None
+        index += 1
+    return None
+
+
+def _screen_literal_from_statement(line: str) -> str | None:
+    """Extrae un literal puro de pantalla; ignora ``_()`` (lo cubre el SDK)."""
+    match = re.match(
+        r"^\s*(text|textbutton|label|tooltip|alt)(?:\s+|$)",
+        line,
+    )
+    if match is None:
+        return None
+    rest = line[match.end() :]
+    stripped = rest.lstrip()
+    offset = match.end() + (len(rest) - len(stripped))
+    parsed = _renpy_literal_at(line, offset)
+    if parsed is None:
+        return None
+    value, end = parsed
+    tail = line[end:].lstrip()
+    if tail.startswith(("+", "%", ".")):
+        return None
+    if not value.strip() or len(value) > 2000:
+        return None
+    flat = re.sub(r"\[[^\[\]]*\]|\{[^{}]*\}", "", value)
+    if len(re.findall(r"[^\W\d_]", flat, re.UNICODE)) < 2:
+        return None
+    if value.startswith(("#", "gui.", "style.")):
+        return None
+    asset_suffixes = (
+        ".png", ".jpg", ".jpeg", ".webp", ".gif", ".ogg", ".mp3",
+        ".wav", ".opus", ".ttf", ".otf", ".rpy", ".rpyc",
+    )
+    if value.lower().endswith(asset_suffixes):
+        return None
+    return value
+
+
+def screen_literals_from_rpy_text(text: str) -> list[tuple[str, int]]:
+    """Devuelve ``(texto, línea)`` de literales visibles de pantallas SL2."""
+    results: list[tuple[str, int]] = []
+    seen: set[str] = set()
+    screen_indent: int | None = None
+    skip_indent: int | None = None
+    for number, raw in enumerate(text.splitlines(), start=1):
+        if number == 1:
+            raw = raw.lstrip("\ufeff")
+        stripped = raw.lstrip()
+        if not stripped:
+            continue
+        indent = len(raw) - len(stripped)
+        if stripped.startswith("#"):
+            continue
+        without_comment = _strip_renpy_comment(stripped).rstrip()
+        if screen_indent is not None and indent <= screen_indent:
+            screen_indent = None
+            skip_indent = None
+        if without_comment.startswith("screen "):
+            match = re.match(r"^screen\s+[A-Za-z_]\w*\b.*:\s*$", without_comment)
+            if match is not None:
+                screen_indent = indent
+                skip_indent = None
+                continue
+        if screen_indent is None:
+            continue
+        if skip_indent is not None:
+            if indent > skip_indent:
+                continue
+            skip_indent = None
+        if re.match(r"^python(?:\s+early)?\s*:\s*$", without_comment):
+            skip_indent = indent
+            continue
+        if stripped.startswith("$"):
+            continue
+        value = _screen_literal_from_statement(stripped)
+        if value is not None and value not in seen:
+            seen.add(value)
+            results.append((value, number))
+    return results
+
+
+def extract_screen_literals_from_rpy(
+    game_dir: Path | str,
+) -> list[tuple[str, str, int]]:
+    """Recorre ``.rpy``/``.rpym`` de un juego y devuelve literales de pantalla.
+
+    Devuelve ``(texto, origen_relativo, línea)`` con origen ``game/...``.
+    """
+    root = Path(game_dir)
+    if not root.is_dir():
+        return []
+    found: list[tuple[str, str, int]] = []
+    seen: set[str] = set()
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.suffix.lower() not in {".rpy", ".rpym"}:
+            continue
+        try:
+            relative = path.relative_to(root)
+        except ValueError:
+            continue
+        if "tl" in relative.parts[:-1] or path.name.startswith("zz_linguaforge_"):
+            continue
+        try:
+            text = path.read_text(encoding="utf-8-sig", errors="replace")
+        except OSError:
+            continue
+        origin = "game/" + relative.as_posix()
+        for value, line in screen_literals_from_rpy_text(text):
+            if value in seen:
+                continue
+            seen.add(value)
+            found.append((value, origin, line))
+    return found
+
+
 def _script_game_dir(root: Path) -> Path:
     """Carpeta de scripts del juego, aceptando la raíz o la carpeta game/."""
     if (root / "game").is_dir():
@@ -508,7 +677,6 @@ def _overlay_archive_files(
     aportando sus scripts. Los archivos sueltos originales nunca se pisan.
     """
     total = 0
-    # Ren'Py indexa los archivos en orden inverso de nombre; el primero gana.
     for archive in sorted(
         archives, key=lambda item: item.as_posix().casefold(), reverse=True
     ):
@@ -532,9 +700,12 @@ def _overlay_archive_files(
             if normalized.lower().endswith(_ARCHIVE_SCRIPT_SUFFIXES)
         ]
         prefix = ""
+        prefix_paths = script_paths or [
+            normalized.lower() for normalized, _entry in entries
+        ]
         for candidate_prefix in ("assets/game/", "game/"):
-            if script_paths and all(
-                path.startswith(candidate_prefix) for path in script_paths
+            if prefix_paths and all(
+                path.startswith(candidate_prefix) for path in prefix_paths
             ):
                 prefix = candidate_prefix
                 break
@@ -705,6 +876,15 @@ def _literal_value(text: str, span: tuple[int, int]) -> str | None:
     return None
 
 
+def _decode_raw_literal(raw: str) -> str:
+    """Interpreta el contenido escapado de un literal de una línea."""
+    try:
+        value = ast.literal_eval('"' + raw + '"')
+    except (SyntaxError, ValueError):
+        return raw
+    return value if isinstance(value, str) else raw
+
+
 def source_translation_maps(
     root: Path,
     source_lang: str,
@@ -783,8 +963,10 @@ def source_translation_maps(
             if entry.kind == "dialogue":
                 dialogue[entry.unit_id] = target
             else:
-                strings_by_id[entry.unit_id] = (entry.source, target)
-                strings_by_source[entry.source] = (entry.source, target)
+                base_source = _decode_raw_literal(entry.source)
+                string_id = _unit_id_strings(base_source)
+                strings_by_id[string_id] = (base_source, target)
+                strings_by_source[base_source] = (base_source, target)
     if texts:
         warnings.append(
             f"fuente: tl/{names[-1]} leído para extraer el texto original "
@@ -838,8 +1020,6 @@ def apply_source_translation(
                 used_strings.add(unit.id)
                 text = pair[1]
                 if text and text != unit.source:
-                    # La clave de inyección (`old`) debe seguir siendo el
-                    # texto base; el inglés solo se usa como entrada de MT.
                     unit.mt_source = text
                     unit.target = None
                     unit.status = UnitStatus.PENDING
@@ -854,9 +1034,6 @@ def apply_source_translation(
         if label not in notes:
             unit.notes = f"{notes}; {label}" if notes else label
         kept.append(unit)
-    # Cadenas que solo existen en la traducción de origen (por ejemplo,
-    # menús o pantallas que el texto base no incluía). Se añaden con su
-    # clave base como `source` para que la inyección las encuentre.
     name = _source_language_names(source_lang)[-1]
     for unit_id, (base_text, source_text) in strings_by_id.items():
         if unit_id in used_strings or unit_id in seen:
@@ -1147,20 +1324,21 @@ def _install_tolerant_modules(
         if len(parts) == 1:
             target = target.with_suffix(".py")
             target.parent.mkdir(parents=True, exist_ok=True)
-            # Se sobrescribe solo en la copia temporal de extracción. Si el
-            # juego trae un módulo roto, el relleno debe ganar.
             target.write_text(_STUB_SOURCE, encoding="utf-8")
         else:
             target.mkdir(parents=True, exist_ok=True)
             init = target / "__init__.py"
             init.write_text(_STUB_SOURCE, encoding="utf-8")
-            # Asegura también los paquetes padre.
             parent = root
             for part in parts[:-1]:
                 parent = parent / part
                 parent.mkdir(parents=True, exist_ok=True)
                 init_parent = parent / "__init__.py"
-                init_parent.write_text(_STUB_SOURCE, encoding="utf-8")
+                if (
+                    not init_parent.exists()
+                    and not (parent / "__init__.pyc").exists()
+                ):
+                    init_parent.write_text(_STUB_SOURCE, encoding="utf-8")
         installed.append(module)
     return installed
 
@@ -1202,7 +1380,6 @@ def _extract_from_rpa(
                 "El .rpa no contenía archivos .rpy/.rpyc; el SDK solo "
                 "podrá extraer cadenas del motor."
             )
-        # Un tl/ del propio .rpa no debe confundirse con el generado.
         target_tl = game_dir / "tl" / language
         if target_tl.exists():
             shutil.rmtree(target_tl)
@@ -1269,7 +1446,7 @@ def extract(
     work.mkdir(parents=True, exist_ok=True)
 
     sdk = locate_sdk(
-        cli_path=options.get("sdk"),
+        cli_path=options.get("sdk") or options.get("sdk_path") or None,
         config_path=options.get("config_path"),
     )
     language = str(options.get("language_name", "spanish"))
@@ -1368,8 +1545,43 @@ def extract(
             for unit in extra_units:
                 if unit.id in seen:
                     continue
+                origin = (unit.origin or "").replace("\\", "/")
+                if (
+                    not include_common
+                    and origin.startswith("renpy/common/")
+                ):
+                    continue
                 seen.add(unit.id)
                 units.append(unit)
+
+    screen_added = 0
+    try:
+        screen_literals = extract_screen_literals_from_rpy(game_copy)
+    except Exception as exc:
+        warnings.append(f"pantallas: no se pudieron leer: {exc}")
+        screen_literals = []
+    for source, origin, line in screen_literals:
+        unit_id = _unit_id_strings(source)
+        if unit_id in seen:
+            continue
+        seen.add(unit_id)
+        screen_added += 1
+        units.append(
+            TranslationUnit(
+                id=unit_id,
+                source=source,
+                target=None,
+                status=UnitStatus.PENDING,
+                provider=None,
+                kind="string",
+                origin=f"{origin}:{line}",
+                notes="cadena de pantalla (.rpy)",
+            )
+        )
+    if screen_added:
+        warnings.append(
+            f"pantallas: {screen_added} cadenas sin _() extraídas"
+        )
 
     source_lang = str(options.get("source_lang") or "en")
     if units and _cyrillic_ratio(units) >= 0.2:
@@ -1412,7 +1624,6 @@ def extract(
         )
 
     if completed.stderr:
-        # El SDK puede escribir avisos útiles en stderr sin fallar.
         tail = "\n".join(completed.stderr.splitlines()[-3:]).strip()
         if tail:
             warnings.append(f"SDK: {tail[:500]}")

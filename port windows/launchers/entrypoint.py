@@ -15,7 +15,16 @@ def _bundle_root() -> Path:
 
 
 def _scripts_dir() -> Path:
-    return _bundle_root() / "scripts"
+    root = _bundle_root()
+    if getattr(sys, "frozen", False):
+        return root / "scripts"
+    repo_candidate = root.parent / "scripts"
+    if (repo_candidate / "lf_gui_tk.py").is_file():
+        return repo_candidate
+    local_candidate = root / "scripts"
+    if (local_candidate / "lf_gui_tk.py").is_file():
+        return local_candidate
+    return repo_candidate
 
 
 def _launchers_dir() -> Path:
@@ -51,7 +60,11 @@ def _run_gui(scripts: Path, launchers: Path, args: list[str]) -> int:
         cli = Path(sys.executable).with_name("LinguaForgeCLI.exe")
         if cli.is_file():
             os.environ["LF_BACKEND_EXE"] = str(cli)
-    runpy.run_path(str(scripts / "lf_gui_tk.py"), run_name="__main__")
+    try:
+        runpy.run_path(str(scripts / "lf_gui_tk.py"), run_name="__main__")
+    except SystemExit as exc:
+        code = exc.code
+        return code if isinstance(code, int) else (0 if code is None else 1)
     return 0
 
 
@@ -63,11 +76,10 @@ def _run_backend(index: int) -> int:
     if raw.is_absolute():
         candidates = [raw]
     else:
-        candidates = [raw]
+        candidates = [raw, _launchers_dir() / raw]
         if getattr(sys, "frozen", False):
             candidates.extend(
                 [
-                    _launchers_dir() / raw,
                     Path.cwd() / raw,
                     Path(sys.executable).resolve().parent / raw,
                 ]
@@ -80,7 +92,11 @@ def _run_backend(index: int) -> int:
         )
         return 2
     sys.argv = [str(backend), *sys.argv[index + 2 :]]
-    runpy.run_path(str(backend), run_name="__main__")
+    try:
+        runpy.run_path(str(backend), run_name="__main__")
+    except SystemExit as exc:
+        code = exc.code
+        return code if isinstance(code, int) else (0 if code is None else 1)
     return 0
 
 
@@ -101,7 +117,6 @@ def main() -> int:
 
     if str(scripts) not in sys.path:
         sys.path.insert(0, str(scripts))
-    # El paquete congelado ya está en sys.path; en desarrollo se añade src.
     source = _bundle_root().parent / "src"
     if not getattr(sys, "frozen", False) and source.is_dir():
         if str(source) not in sys.path:

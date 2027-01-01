@@ -73,9 +73,14 @@ def score(csv_path: Path, key_path: Path) -> tuple[dict, dict]:
         raise ValueError("el CSV está vacío")
 
     totals: dict[str, dict] = {}
-    versions = {
+    versions_by_column = {
         column: str((key.get("engines") or {}).get(column, {}).get("version", "?"))
         for column in columns
+    }
+    versions_by_engine = {
+        str(entry.get("id")): str(entry.get("version", "?"))
+        for entry in (key.get("engines") or {}).values()
+        if isinstance(entry, dict) and entry.get("id")
     }
     for row in rows:
         uid = (row.get("id") or "").strip()
@@ -99,7 +104,9 @@ def score(csv_path: Path, key_path: Path) -> tuple[dict, dict]:
                     "sum": 0,
                     "scores": Counter(),
                     "errors": Counter(),
-                    "version": versions.get(column, "?"),
+                    "version": versions_by_engine.get(
+                        engine, versions_by_column.get(column, "?")
+                    ),
                 },
             )
             entry["n"] += 1

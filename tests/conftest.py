@@ -77,7 +77,7 @@ def _argos_en_es_installed() -> bool:
     """Comprueba de forma perezosa que Argos y el paquete en->es existen."""
     try:
         from argostranslate import package  # type: ignore[import-not-found]
-    except Exception:  # ImportError y fallos de inicialización de la librería
+    except Exception:
         return False
     try:
         installed = package.get_installed_packages()

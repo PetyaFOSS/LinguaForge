@@ -83,8 +83,6 @@ def build_game_copy(
         shutil.rmtree(destination_game)
     destination_game.mkdir(parents=True)
 
-    # Archivos RPA detectados (incluidas variantes con extensión rara) se
-    # conservan en la copia de scripts; el SDK los ignora si no los reconoce.
     extra_archives: set[Path] = set()
     try:
         from linguaforge.plugins.renpy.archives import find_archives

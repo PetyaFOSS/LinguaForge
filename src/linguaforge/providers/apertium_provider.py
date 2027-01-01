@@ -15,7 +15,6 @@ from linguaforge.providers.base import TranslationProvider
 
 logger = logging.getLogger(__name__)
 
-#: Códigos ISO 639-1 → ISO 639-3 usados por los paquetes de Apertium.
 ISO3 = {
     "ca": "cat",
     "de": "deu",

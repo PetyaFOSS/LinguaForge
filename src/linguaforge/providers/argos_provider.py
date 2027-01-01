@@ -15,7 +15,6 @@ from linguaforge.providers.base import TranslationProvider
 
 logger = logging.getLogger(__name__)
 
-# Caché de modelos por proceso: (src_lang, tgt_lang) -> objeto de traducción.
 _MODEL_CACHE: dict[tuple[str, str], Any] = {}
 _MODEL_LOCK = threading.Lock()
 

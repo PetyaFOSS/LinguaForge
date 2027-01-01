@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Instalador de modelos OPUS-MT (en→es y ru→es) para LinguaForge.
-# Único script de la fase que usa red; siempre pide confirmación salvo --yes.
 set -Eeuo pipefail
 
 MODEL="base"

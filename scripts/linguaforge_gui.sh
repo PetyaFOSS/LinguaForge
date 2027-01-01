@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# Lanzador gráfico simple de LinguaForge (zenity) y modo --headless.
 set -Eeuo pipefail
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+ROOT_DIR=$(cd -- "$SCRIPT_DIR/.." && pwd)
+if [[ -d "$ROOT_DIR/src/linguaforge" ]]; then
+  export PYTHONPATH="$ROOT_DIR/src${PYTHONPATH:+:$PYTHONPATH}"
+fi
 # shellcheck source=scripts/lib/langs.sh
 source "$SCRIPT_DIR/lib/langs.sh"
 
@@ -504,11 +507,9 @@ select_sdk() {
 
 check_deps() {
   local missing=() tool pkg
-  for tool in python3 jq; do
-    if ! command -v "$tool" >/dev/null 2>&1; then
-      missing+=("$tool")
-    fi
-  done
+  if ! command -v python3 >/dev/null 2>&1; then
+    missing+=(python3)
+  fi
   if (( ! HEADLESS )); then
     if ! command -v zenity >/dev/null 2>&1; then
       missing+=(zenity)
@@ -531,12 +532,17 @@ find_cli() {
     printf '%s\n' "$LF_CLI"
     return 0
   fi
-  if command -v linguaforge >/dev/null 2>&1; then
-    command -v linguaforge
+  if [[ -x "$ROOT_DIR/.venv/bin/linguaforge" ]] \
+    && "$ROOT_DIR/.venv/bin/linguaforge" --help >/dev/null 2>&1; then
+    printf '%s\n' "$ROOT_DIR/.venv/bin/linguaforge"
     return 0
   fi
-  if [[ -x "$SCRIPT_DIR/../.venv/bin/linguaforge" ]]; then
-    printf '%s\n' "$SCRIPT_DIR/../.venv/bin/linguaforge"
+  if [[ -x "$SCRIPT_DIR/linguaforge_cli.sh" ]]; then
+    printf '%s\n' "$SCRIPT_DIR/linguaforge_cli.sh"
+    return 0
+  fi
+  if command -v linguaforge >/dev/null 2>&1; then
+    command -v linguaforge
     return 0
   fi
   return 1
@@ -557,8 +563,8 @@ load_conf() {
   LAST_GAME=""
   LAST_SDK=""
   if [[ -f "$CONF" ]]; then
-    LAST_GAME=$(sed -n 's/^GAME=//p' "$CONF" | head -n 1)
-    LAST_SDK=$(sed -n 's/^SDK=//p' "$CONF" | head -n 1)
+    LAST_GAME=$(sed -n 's/^GAME=//p' "$CONF" | head -n 1 | tr -d '\r')
+    LAST_SDK=$(sed -n 's/^SDK=//p' "$CONF" | head -n 1 | tr -d '\r')
   fi
 }
 
@@ -644,7 +650,7 @@ has_graphical_env() {
 
 tk_python() {
   local candidate
-  for candidate in "${LF_TK_PYTHON:-}" "$SCRIPT_DIR/../.venv/bin/python" python3; do
+  for candidate in "${LF_TK_PYTHON:-}" "$ROOT_DIR/.venv/bin/python" python3; do
     [[ -n "$candidate" ]] || continue
     if "$candidate" -c 'import tkinter' >/dev/null 2>&1; then
       printf '%s\n' "$candidate"
@@ -917,6 +923,8 @@ reset_project() {
     "$PROJECT/linguaforge.toml" \
     "$PROJECT/units.json" \
     "$PROJECT/tm.sqlite" \
+    "$PROJECT/tm.sqlite-wal" \
+    "$PROJECT/tm.sqlite-shm" \
     "$PROJECT/glossary.csv"
 }
 
@@ -1070,7 +1078,7 @@ verification_duplicate_backups() {
 verification_parse_error() {
   local lang="${RENPY_LANG:-spanish}"
   grep -aiE 'ParseError|SyntaxError|invalid syntax|unexpected token|parse error|expected .* at' "$LOG_FILE" 2>/dev/null \
-    | grep -aiE "zz_linguaforge_|tl/${lang}/" \
+    | grep -aiE "zz_linguaforge_|tl/${lang}(_lf[0-9]*)?/" \
     | head -n 1 >/dev/null
 }
 
@@ -1117,11 +1125,10 @@ create_wrapper() {
       break
     fi
   done < <(find "$COPY" -maxdepth 1 -type f -name '*.exe' ! -name 'jugar_es.exe' -print0 2>/dev/null)
+  local quoted_launcher=""
   if [[ -n "$launcher" ]]; then
     launcher_name=$(basename "$launcher")
-    if [[ ! "$launcher_name" =~ ^[A-Za-z0-9._+-]+$ ]]; then
-      launcher_name=""
-    fi
+    quoted_launcher=$(python3 -I -c 'import shlex,sys; print(shlex.quote(sys.argv[1]))' "./$launcher_name")
   fi
   local wrapper_lang="$RENPY_LANG"
   local forced="$COPY/game/zz_linguaforge_language.rpy"
@@ -1158,12 +1165,11 @@ create_wrapper() {
       # shellcheck disable=SC2016
       printf '%s\n' 'cd "$(dirname "$0")"'
       printf 'export RENPY_LANGUAGE=%s\n' "$wrapper_lang"
-      # Las copias hechas desde Windows pueden perder el bit de ejecución.
-      printf 'chmod +x ./%s 2>/dev/null || true\n' "$launcher_name"
+      printf 'chmod +x %s 2>/dev/null || true\n' "$quoted_launcher"
       printf '%s\n' "if [ -d ./lib ]; then"
       printf '%s\n' "  find ./lib -maxdepth 2 -type f -path '*/linux-*/*' -exec chmod +x {} + 2>/dev/null || true"
       printf '%s\n' "fi"
-      printf 'exec ./%s "$@"\n' "$launcher_name"
+      printf 'exec %s "$@"\n' "$quoted_launcher"
     } >"$COPY/jugar_es.sh"
     chmod +x "$COPY/jugar_es.sh"
   elif [[ -z "$exe_launcher" ]]; then
@@ -1226,16 +1232,34 @@ main() {
   choose_engine
 
   local safe
-  safe=$(printf '%s' "$(basename "$GAME")" | tr -cs '[:alnum:]_-' '_')
+  safe=$(printf '%s' "$(basename "$GAME")" | LC_ALL=C sed -E 's/[^A-Za-z0-9_-]+/_/g')
   COPY="${LF_COPY:-$(dirname "$GAME")/${safe}_linguaforge_es}"
   PROJECT="${LF_PROJECT:-$HOME/proyectos/linguaforge_${safe}}"
 
-  local game_real copy_real
+  local game_real copy_real project_real home_real
   game_real=$(realpath -m "$GAME")
   copy_real=$(realpath -m "$COPY")
+  project_real=$(realpath -m "$PROJECT")
+  home_real=$(realpath -m "$HOME")
   [[ "$copy_real" != "$game_real" ]] || die 2 "la copia no puede ser el juego original"
   case "$copy_real/" in
     "$game_real/"*) die 2 "la copia no puede estar dentro del juego original" ;;
+  esac
+  case "$project_real/" in
+    "$game_real/"*) die 2 "el proyecto no puede estar dentro del juego original" ;;
+  esac
+  [[ "$project_real" != "$game_real" ]] || die 2 "el proyecto no puede ser el juego original"
+  [[ "$project_real" != "/" && "$project_real" != "$home_real" ]] || die 2 "la carpeta del proyecto no es válida: $PROJECT"
+  if [[ -e "$PROJECT" && ! -d "$PROJECT" ]]; then
+    die 2 "la ruta del proyecto existe pero no es un directorio: $PROJECT"
+  fi
+  [[ "$copy_real" != "/" && "$copy_real" != "$home_real" ]] || die 2 "la carpeta de la copia no es válida: $COPY"
+  [[ "$copy_real" != "$project_real" ]] || die 2 "la copia no puede ser la carpeta del proyecto"
+  case "$copy_real/" in
+    "$project_real/"*) die 2 "la copia no puede estar dentro del proyecto" ;;
+  esac
+  case "$project_real/" in
+    "$copy_real/"*) die 2 "la copia no puede contener la carpeta del proyecto" ;;
   esac
 
   STATE_LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/linguaforge/logs"
@@ -1366,8 +1390,6 @@ main() {
   if [[ ! -d "$COPY/game/tl/$published" && ! -d "$COPY/game/tl/${published}_lf" ]]; then
     handle_error 6
   fi
-  # A partir de aquí la inyección ya terminó: la copia debe conservarse
-  # aunque falle la verificación final.
   KEEP_COPY=1
   local verify_rc=0
   local final_warning=""

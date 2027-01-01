@@ -130,7 +130,6 @@ def test_nested_rpa_and_archive_language_diagnostic(tmp_path: Path) -> None:
     )
     report = build_report(tmp_path)
     assert report["archives"][0]["path"] == "game/sub/archive.rpa"
-    # Corregido: también busca .rpa anidados bajo la carpeta de scripts.
     assert _archive_has_language(tmp_path, "spanish") is True
 
 
@@ -146,7 +145,7 @@ def test_json_is_deterministic_and_read_only(tmp_path: Path, capsys) -> None:
     assert first == second
     data = json.loads(first)
     assert data["schema"] == 1
-    assert list(data)[0] == "archives"  # sort_keys=True
+    assert list(data)[0] == "archives"
     assert tree_state(tmp_path) == before
 
 

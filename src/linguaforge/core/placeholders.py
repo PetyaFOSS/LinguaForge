@@ -13,10 +13,8 @@ import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
 
-#: Token enmascarado, p. ej. `XPH0X`.
 TOKEN_RE = re.compile(r"XPH\d+X")
 
-#: Formatos estilo printf admitidos: `%s`, `%d`, `%(nombre)s`, `%(nombre)d`.
 _FORMAT_RE = re.compile(r"%(?:\([^()\s]+\))?[sd]")
 
 _INDEX_RE = re.compile(r"^XPH(\d+)X$")
@@ -53,8 +51,6 @@ def _pieces(text: str) -> list[tuple[bool, str]]:
     while index < length:
         char = text[index]
 
-        # Escapes de llave y corchete: `{{` y `[[` van antes que sus
-        # respectivos bloques para no consumirlos como etiquetas.
         if char == "{" and text.startswith("{{", index):
             _append_piece(pieces, True, "{{")
             index += 2

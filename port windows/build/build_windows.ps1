@@ -31,8 +31,6 @@ $Py = Join-Path $Venv "Scripts\python.exe"
 & $Py -m pip install -r (Join-Path $BuildRoot "requirements-windows.txt")
 & $Py -m pip install -e $RepoRoot
 & $Py -m pip install "pyinstaller==6.16.0"
-# El instalador de modelos se ejecuta aparte:
-#   $Py scripts\install_models.py --model base
 
 
 if (-not $SdkSha256) {
@@ -70,12 +68,11 @@ Copy-Item -Recurse -Force $rootSdk.FullName (Join-Path $out "sdks")
 Copy-Item -Force (Join-Path $PortRoot "models") (Join-Path $out "models") -Recurse
 Copy-Item -Force (Join-Path $PortRoot "launchers") (Join-Path $out "launchers") -Recurse
 Copy-Item -Force (Join-Path $PortRoot "LEEME.md") $out
-Copy-Item -Force (Join-Path $PortRoot "PRUEBAS_WINDOWS.md") $out
-Copy-Item -Force (Join-Path $PortRoot "AUDITORIA.md") $out
+Copy-Item -Force (Join-Path $RepoRoot "LICENSE") $out
+Copy-Item -Force (Join-Path $RepoRoot "CREDITS.md") $out
 
 $zip = Join-Path $Dist "LinguaForge-windows.zip"
 if (Test-Path $zip) { Remove-Item -Force $zip }
 Compress-Archive -Path $out -DestinationPath $zip
 
 Write-Host "Listo: $zip"
-Write-Host "Prueba en Windows con PRUEBAS_WINDOWS.md"

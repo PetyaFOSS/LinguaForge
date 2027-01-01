@@ -92,13 +92,13 @@ def test_backend_writes_unix_launcher_for_multiplatform_copy(tmp_path: Path) -> 
     backend = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(backend)
 
-    copy = tmp_path / "DDLC_es"
+    copy = tmp_path / "Demo_es"
     copy.mkdir()
-    (copy / "DDLC.exe").write_bytes(b"MZ")
-    launcher = copy / "DDLC.sh"
+    (copy / "Demo.exe").write_bytes(b"MZ")
+    launcher = copy / "Demo.sh"
     launcher.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     launcher.chmod(0o644)
-    native = copy / "lib" / "linux-x86_64" / "DDLC"
+    native = copy / "lib" / "linux-x86_64" / "Demo"
     native.parent.mkdir(parents=True)
     native.write_bytes(b"\x7fELF")
     native.chmod(0o644)
@@ -111,12 +111,12 @@ def test_backend_writes_unix_launcher_for_multiplatform_copy(tmp_path: Path) -> 
     assert os.access(unix, os.X_OK)
     text = unix.read_text(encoding="utf-8")
     assert "export RENPY_LANGUAGE=spanish" in text
-    assert "chmod +x ./DDLC.sh" in text
-    assert "exec ./DDLC.sh" in text
+    assert "chmod +x ./Demo.sh" in text
+    assert "exec ./Demo.sh" in text
 
     bat = wrapper.read_text(encoding="utf-8")
     assert "RENPY_LANGUAGE=spanish" in bat
-    assert "DDLC.exe" in bat
+    assert "Demo.exe" in bat
 
 
 def test_backend_rejects_missing_required_paths() -> None:

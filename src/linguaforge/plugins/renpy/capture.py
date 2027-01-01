@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import re
@@ -20,7 +21,10 @@ SCHEMA = 1
 _TAG_RE = re.compile(r"\{[^{}]*\}|\[[^\[\]]*\]")
 _LETTER_RE = re.compile(r"[^\W\d_]", re.UNICODE)
 _IMAGE_NOT_FOUND_RE = re.compile(r"^Image\s+['\"].+['\"]\s+not found\.$", re.IGNORECASE)
-_DATE_TAG_RE = re.compile(r"\{#(?:file_time|month|weekday|date|time)\}", re.IGNORECASE)
+_DATE_TAG_RE = re.compile(
+    r"\{#(?:file_time|month_short|month|weekday_short|weekday|date|time)\}",
+    re.IGNORECASE,
+)
 _COUNTER_RE = re.compile(r"^\s*\d+\s*/\s*\d+\s*$")
 _DATE_RE = re.compile(r"^\s*[\d/:.,+\-]+\s*$")
 _SPANISH_WORDS = {
@@ -45,6 +49,22 @@ _WEEKDAYS = {
     "Monday": "lunes", "Tuesday": "martes", "Wednesday": "miércoles",
     "Thursday": "jueves", "Friday": "viernes", "Saturday": "sábado",
     "Sunday": "domingo",
+}
+_MONTHS_SHORT = {
+    "January": "ene", "February": "feb", "March": "mar",
+    "April": "abr", "May": "may", "June": "jun", "July": "jul",
+    "August": "ago", "September": "sep", "October": "oct",
+    "November": "nov", "December": "dic",
+    "Jan": "ene", "Feb": "feb", "Mar": "mar", "Apr": "abr",
+    "Jun": "jun", "Jul": "jul", "Aug": "ago", "Sep": "sep",
+    "Oct": "oct", "Nov": "nov", "Dec": "dic",
+}
+_WEEKDAYS_SHORT = {
+    "Monday": "lun", "Tuesday": "mar", "Wednesday": "mié",
+    "Thursday": "jue", "Friday": "vie", "Saturday": "sáb",
+    "Sunday": "dom",
+    "Mon": "lun", "Tue": "mar", "Wed": "mié", "Thu": "jue",
+    "Fri": "vie", "Sat": "sáb", "Sun": "dom",
 }
 
 
@@ -78,7 +98,9 @@ def fix_tagged_date(source: str, target: str) -> str:
     """Restaura el nombre del mes/día si el MT dejó solo la etiqueta."""
     for tag, names in (
         ("{#month}", _MONTHS),
+        ("{#month_short}", _MONTHS_SHORT),
         ("{#weekday}", _WEEKDAYS),
+        ("{#weekday_short}", _WEEKDAYS_SHORT),
     ):
         if tag not in source or tag not in target:
             continue
@@ -295,7 +317,9 @@ def load_capture(path: Path | str) -> list[str]:
 def _tl_strings(game_root: Path) -> tuple[set[str], set[str]]:
     old: set[str] = set()
     new: set[str] = set()
-    tl_root = game_root / "game" / "tl"
+    root = Path(game_root)
+    game = root / "game" if (root / "game").is_dir() else root
+    tl_root = game / "tl"
     if not tl_root.is_dir():
         return old, new
     for path in sorted(tl_root.rglob("*.rpy")):
@@ -305,11 +329,25 @@ def _tl_strings(game_root: Path) -> tuple[set[str], set[str]]:
             continue
         parsed = tl_parser.parse(text)
         for entry in parsed.entries:
-            old.add(entry.source)
+            source = entry.source
+            try:
+                decoded_source = ast.literal_eval('"' + source + '"')
+            except (SyntaxError, ValueError):
+                decoded_source = source
+            if isinstance(decoded_source, str):
+                source = decoded_source
+            old.add(source)
             start, end = entry.target_span
             target = text[start:end]
             if len(target) >= 2 and target[:1] in ("\"", "'"):
-                target = target[1:-1]
+                try:
+                    decoded = ast.literal_eval(target)
+                    if isinstance(decoded, str):
+                        target = decoded
+                    else:
+                        target = target[1:-1]
+                except (SyntaxError, ValueError):
+                    target = target[1:-1]
             if target:
                 new.add(target)
     return old, new

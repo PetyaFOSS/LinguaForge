@@ -25,10 +25,12 @@ class TMProvider(TranslationProvider):
         config: Mapping[str, Any],
         glossary: Glossary | None = None,
         tm: TranslationMemory | None = None,
+        shared_tm: TranslationMemory | None = None,
         fuzzy_threshold: float | None = None,
     ) -> None:
         super().__init__(config, glossary)
         self.tm = tm
+        self.shared_tm = shared_tm
         if fuzzy_threshold is None:
             fuzzy_threshold = config.get("fuzzy_threshold", 0.85)
         self.fuzzy_threshold = float(fuzzy_threshold)
@@ -55,10 +57,15 @@ class TMProvider(TranslationProvider):
 
         results: list[ProviderResult] = []
         for unit in units:
-            if not unit.source.strip():
+            effective_source = unit.mt_source or unit.source
+            if not effective_source.strip():
                 continue
 
-            exact = self.tm.lookup_exact(unit.source, src_lang, tgt_lang)
+            exact = self.tm.lookup_exact(effective_source, src_lang, tgt_lang)
+            if exact is None and self.shared_tm is not None:
+                exact = self.shared_tm.lookup_exact(
+                    effective_source, src_lang, tgt_lang
+                )
             if exact is not None:
                 human = exact.quality == "human"
                 results.append(
@@ -73,11 +80,18 @@ class TMProvider(TranslationProvider):
                 continue
 
             fuzzy = self.tm.lookup_fuzzy(
-                unit.source,
+                effective_source,
                 self.fuzzy_threshold,
                 src_lang,
                 tgt_lang,
             )
+            if not fuzzy and self.shared_tm is not None:
+                fuzzy = self.shared_tm.lookup_fuzzy(
+                    effective_source,
+                    self.fuzzy_threshold,
+                    src_lang,
+                    tgt_lang,
+                )
             if fuzzy:
                 entry, similarity = fuzzy[0]
                 results.append(
@@ -117,14 +131,17 @@ class TMProvider(TranslationProvider):
             else:
                 continue
 
+            effective_source = unit.mt_source or unit.source
             if quality == "machine":
-                existing = self.tm.lookup_exact(unit.source, src_lang, tgt_lang)
+                existing = self.tm.lookup_exact(
+                    effective_source, src_lang, tgt_lang
+                )
                 if existing is not None and existing.quality == "human":
                     continue
 
             entries.append(
                 TMEntry(
-                    source=unit.source,
+                    source=effective_source,
                     target=unit.target,
                     src_lang=src_lang,
                     tgt_lang=tgt_lang,
@@ -132,4 +149,17 @@ class TMProvider(TranslationProvider):
                     project=project,
                 )
             )
-        return self.tm.add_many(entries)
+        saved = self.tm.add_many(entries)
+        if self.shared_tm is not None and entries:
+            shared_entries: list[TMEntry] = []
+            for entry in entries:
+                if entry.quality == "machine":
+                    existing = self.shared_tm.lookup_exact(
+                        entry.source, src_lang, tgt_lang
+                    )
+                    if existing is not None and existing.quality == "human":
+                        continue
+                shared_entries.append(entry)
+            if shared_entries:
+                self.shared_tm.add_many(shared_entries)
+        return saved

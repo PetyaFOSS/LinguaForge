@@ -54,6 +54,9 @@ from lf_gui_core import (  # noqa: E402
     is_sdk_folder,
     load_engines,
     load_pairs,
+    load_units_json,
+    filter_review_units,
+    REVIEW_STATUS_FILTERS,
     parse_eta_seconds,
     parse_event,
     parse_tolerant_modules,
@@ -100,6 +103,16 @@ HELP_PERFORMANCE = (
     "el comportamiento actual. Bajo usa un hilo; Medio y Alto usan más "
     "núcleos; GPU intenta CTranslate2 en CUDA y, si falla, se puede volver "
     "a Por defecto. En juegos con Argos el perfil no cambia el motor."
+)
+HELP_SHARED = (
+    "Guarda y reutiliza traducciones y términos de glosario en una memoria "
+    "compartida entre todos los proyectos (TM y glosario en la carpeta de "
+    "datos de LinguaForge). Útil para actualizar juegos y reutilizar trabajo."
+)
+HELP_REVIEW = (
+    "Abre el proyecto actual para revisar y corregir traducciones sin salir "
+    "de LinguaForge. Los cambios se guardan como revisados y pasan a la TM "
+    "como traducción humana."
 )
 
 
@@ -173,6 +186,7 @@ class LinguaForgeApp:
         self.game_engine_var = tk.BooleanVar(value=False)
         self.capture_var = tk.BooleanVar(value=False)
         self.images_var = tk.BooleanVar(value=False)
+        self.shared_var = tk.BooleanVar(value=False)
         self.performance_var = tk.StringVar(value="Por defecto")
         self._option_widgets: list[tk.Widget] = []
         self.stage_var = tk.StringVar(value="Preparado.")
@@ -184,7 +198,6 @@ class LinguaForgeApp:
         self.game_var.trace_add("write", lambda *_: self._validate())
         self.sdk_var.trace_add("write", lambda *_: self._validate())
 
-    # ----------------------------------------------------------- interfaz
 
     def _section(self, parent: ttk.Frame, title: str, row: int) -> ttk.LabelFrame:
         frame = ttk.LabelFrame(parent, text=title, padding=self.pad)
@@ -401,24 +414,53 @@ class LinguaForgeApp:
             row=5, column=4, sticky="w", padx=(self.pad, 0), pady=(0, self.pad)
         )
         self._attach_tooltip(performance_help, HELP_PERFORMANCE)
+        shared_row = ttk.Frame(options)
+        shared_row.grid(
+            row=6, column=0, columnspan=5, sticky="w", pady=(0, self.pad)
+        )
+        shared_check = ttk.Checkbutton(
+            shared_row,
+            text="Compartir TM y glosario entre proyectos",
+            variable=self.shared_var,
+        )
+        shared_check.grid(row=0, column=0, sticky="w")
+        self._option_widgets.append(shared_check)
+        shared_help = ttk.Button(
+            shared_row,
+            text="!",
+            width=2,
+            command=lambda: messagebox.showinfo(
+                "Memoria compartida", HELP_SHARED
+            ),
+        )
+        shared_help.grid(row=0, column=1, padx=(self.pad, 0))
+        self._attach_tooltip(shared_help, HELP_SHARED)
 
         actions = ttk.Frame(main)
         actions.grid(row=2, column=0, sticky="ew", pady=(0, self.pad))
-        actions.columnconfigure(0, weight=1)
+        actions.columnconfigure(1, weight=1)
+        tools = ttk.Frame(actions)
+        tools.grid(row=0, column=0, sticky="w")
         self.harvest_button = ttk.Button(
-            actions, text="Importar captura", command=self.harvest_capture
+            tools, text="Importar captura", command=self.harvest_capture
         )
         self.harvest_button.grid(row=0, column=0, sticky="w")
+        self.review_button = ttk.Button(
+            tools, text="Revisar", command=self.open_review
+        )
+        self.review_button.grid(
+            row=0, column=1, sticky="w", padx=(self.pad, 0)
+        )
         self.start_button = ttk.Button(
             actions, text="EMPEZAR", command=self.start_flow
         )
-        self.start_button.grid(row=0, column=1, padx=(self.pad, 0))
+        self.start_button.grid(row=0, column=2, padx=(self.pad, 0))
         self.cancel_button = ttk.Button(
             actions, text="CANCELAR", command=self.cancel_flow, state="disabled"
         )
-        self.cancel_button.grid(row=0, column=2, padx=(self.pad, 0))
+        self.cancel_button.grid(row=0, column=3, padx=(self.pad, 0))
         ttk.Button(actions, text="Cerrar", command=self.on_close).grid(
-            row=0, column=3, padx=(self.pad, 0)
+            row=0, column=4, padx=(self.pad, 0)
         )
 
         self.status_frame = ttk.LabelFrame(
@@ -462,7 +504,6 @@ class LinguaForgeApp:
 
         self.status_frame.grid_remove()
 
-    # --------------------------------------------------------- validación
 
     def _selected_pair(self):
         return self.pair_by_label.get(self.pair_var.get().strip())
@@ -548,7 +589,6 @@ class LinguaForgeApp:
             ]
         )
 
-    # ------------------------------------------------------------- rutas
 
     def pick_game(self) -> None:
         selected = filedialog.askdirectory(
@@ -568,7 +608,6 @@ class LinguaForgeApp:
         if selected:
             self.sdk_var.set(selected)
 
-    # -------------------------------------------------------- configuración
 
     def _load_conf(self) -> None:
         values = read_conf(self.conf_path)
@@ -596,6 +635,7 @@ class LinguaForgeApp:
         if not self.engine_var.get() and self.engines:
             installed = next((e for e in self.engines if e.installed), self.engines[0])
             self.engine_var.set(installed.display)
+        self.shared_var.set(values.get("SHARED") == "1")
 
     def harvest_capture(self) -> None:
         game = self.game_var.get().strip()
@@ -661,9 +701,42 @@ class LinguaForgeApp:
             values["PAIR"] = pair.key
         if engine is not None:
             values["ENGINE"] = engine.id
+        if self.shared_var.get():
+            values["SHARED"] = "1"
         write_conf(self.conf_path, values)
 
-    # --------------------------------------------------------- instalación
+
+    def open_review(self) -> None:
+        game = self.game_var.get().strip()
+        if not is_game_folder(game):
+            messagebox.showinfo(
+                "Revisar traducción", "Selecciona primero un juego."
+            )
+            return
+        _copy, project = default_paths(game)
+        units_path = project / "units.json"
+        if not units_path.is_file():
+            messagebox.showinfo(
+                "Revisar traducción",
+                "No hay un proyecto traducido todavía para este juego.\n\n"
+                f"Proyecto esperado: {project}",
+            )
+            return
+        try:
+            units = load_units_json(units_path)
+        except Exception as exc:
+            messagebox.showerror(
+                "Revisar traducción",
+                f"No se pudo leer units.json:\n{exc}",
+            )
+            return
+        ReviewDialog(
+            self,
+            project,
+            units,
+            shared=self.shared_var.get(),
+        )
+
 
     def install_selected(self) -> None:
         engine = self._selected_engine()
@@ -709,19 +782,27 @@ class LinguaForgeApp:
             pass
 
     def _after_install(self, completed: subprocess.CompletedProcess[str]) -> None:
+        current = self._selected_engine()
+        current_id = current.id if current else ""
         self.engines = load_engines(GUI_SCRIPT)
         self.engine_by_display = {
             engine.display: engine for engine in self.engines
         }
-        current = self._selected_engine()
-        current_id = current.id if current else ""
         self.engine_combo.configure(
             values=[engine.display for engine in self.engines]
         )
+        selected = None
         for engine in self.engines:
             if engine.id == current_id:
-                self.engine_var.set(engine.display)
+                selected = engine
                 break
+        if selected is None:
+            selected = next(
+                (engine for engine in self.engines if engine.installed),
+                self.engines[0] if self.engines else None,
+            )
+        if selected is not None:
+            self.engine_var.set(selected.display)
         self._validate()
         if completed.returncode == 0:
             messagebox.showinfo(
@@ -735,7 +816,6 @@ class LinguaForgeApp:
                 "No se pudo instalar el modelo.\n\n" + "\n".join(tail),
             )
 
-    # --------------------------------------------------------------- flujo
 
     def _show_status(self) -> None:
         if not self.status_frame.winfo_ismapped():
@@ -770,6 +850,7 @@ class LinguaForgeApp:
         self.cancel_button.configure(state="normal" if locked else "disabled")
         self.install_button.configure(state="disabled")
         self.harvest_button.configure(state="disabled" if locked else "normal")
+        self.review_button.configure(state="disabled" if locked else "normal")
         for widget in self._option_widgets:
             widget.configure(state="disabled" if locked else "normal")
         if not locked:
@@ -852,6 +933,7 @@ class LinguaForgeApp:
             tolerant=tolerant,
             capture=self.capture_var.get(),
             images=self.images_var.get(),
+            shared=self.shared_var.get(),
             performance={
                 "Por defecto": "default",
                 "Bajo": "bajo",
@@ -1138,12 +1220,9 @@ class LinguaForgeApp:
         try:
             if wrapper and Path(wrapper).is_file():
                 target = Path(wrapper)
-                # Bajo Wine, Ren'Py 6.99 no encuentra un formato GL valido.
-                # Si el juego incluye binarios Linux, el lanzador .sh lo evita.
                 if target.suffix.lower() == ".sh":
                     if os.name == "nt":
                         if portability.is_wine():
-                            # Windows/Wine no conserva el bit +x: se usa sh.
                             subprocess.Popen(
                                 [
                                     "cmd", "/c", "start", "", "/unix",
@@ -1209,7 +1288,6 @@ class LinguaForgeApp:
         except OSError as exc:
             messagebox.showerror("Abrir carpeta", str(exc))
 
-    # ------------------------------------------------------------- cierre
 
     def on_close(self) -> None:
         if self.running:
@@ -1228,6 +1306,330 @@ class LinguaForgeApp:
         if self.runner is not None:
             self.runner.cancel()
         self.root.destroy()
+
+
+_REVIEW_STATUS_LABELS = {
+    "pending": "pendiente",
+    "glossary": "glosario",
+    "tm_exact": "tm exacta",
+    "tm_fuzzy": "sugerencia tm",
+    "mt": "mt",
+    "reviewed": "revisada",
+    "error": "error",
+}
+
+
+class ReviewDialog(tk.Toplevel):
+    """Revisión y corrección de traducciones sin exportar CSV/PO."""
+
+    LIMIT = 300
+
+    def __init__(
+        self,
+        app: LinguaForgeApp,
+        project_dir: Path,
+        units: list[dict[str, object]],
+        *,
+        shared: bool = False,
+    ) -> None:
+        super().__init__(app.root)
+        self.app = app
+        self.project_dir = project_dir
+        self.shared = shared
+        self.all_units = units
+        self.visible: list[dict[str, object]] = []
+        self.current: dict[str, object] | None = None
+        self.pad = app.pad
+        self.title("Revisar traducción - LinguaForge")
+        self.geometry("1000x660")
+        self.minsize(760, 520)
+        self.transient(app.root)
+        self._search_job: str | None = None
+        self._status_by_label = {
+            label: key for key, label in REVIEW_STATUS_FILTERS
+        }
+        self._build()
+
+    def _build(self) -> None:
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(0, weight=1)
+        frame = ttk.Frame(self, padding=self.pad)
+        frame.grid(row=0, column=0, sticky="nsew")
+        frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(2, weight=1)
+
+        filters = ttk.Frame(frame)
+        filters.grid(row=0, column=0, sticky="ew", pady=(0, self.pad))
+        ttk.Label(filters, text="Buscar:").grid(row=0, column=0, sticky="w")
+        self.search_var = tk.StringVar()
+        self.search_entry = ttk.Entry(filters, textvariable=self.search_var)
+        self.search_entry.grid(
+            row=0, column=1, sticky="ew", padx=(self.pad, self.pad)
+        )
+        filters.columnconfigure(1, weight=1)
+        ttk.Label(filters, text="Estado:").grid(row=0, column=2, sticky="w")
+        self.filter_var = tk.StringVar(value="Todas")
+        self.filter_combo = ttk.Combobox(
+            filters,
+            textvariable=self.filter_var,
+            state="readonly",
+            width=18,
+            values=[label for _key, label in REVIEW_STATUS_FILTERS],
+        )
+        self.filter_combo.grid(row=0, column=3, sticky="w", padx=(self.pad, 0))
+        self.filter_combo.bind(
+            "<<ComboboxSelected>>", lambda _event: self.refresh()
+        )
+        self.search_var.trace_add("write", lambda *_: self._schedule_refresh())
+        self.summary_var = tk.StringVar(value="")
+        ttk.Label(frame, textvariable=self.summary_var).grid(
+            row=1, column=0, sticky="w", pady=(0, self.pad)
+        )
+
+        table = ttk.Frame(frame)
+        table.grid(row=2, column=0, sticky="nsew")
+        table.columnconfigure(0, weight=1)
+        table.rowconfigure(0, weight=1)
+        self.tree = ttk.Treeview(
+            table,
+            columns=("status", "speaker", "source", "target"),
+            show="headings",
+            selectmode="browse",
+            height=16,
+        )
+        for column, title, width in (
+            ("status", "Estado", 100),
+            ("speaker", "Hablante", 110),
+            ("source", "Original", 330),
+            ("target", "Traducción", 330),
+        ):
+            self.tree.heading(column, text=title)
+            self.tree.column(column, width=width, anchor="w")
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        yscroll = ttk.Scrollbar(
+            table, orient="vertical", command=self.tree.yview
+        )
+        yscroll.grid(row=0, column=1, sticky="ns")
+        self.tree.configure(yscrollcommand=yscroll.set)
+        self.tree.bind("<<TreeviewSelect>>", self._on_select)
+
+        editor = ttk.LabelFrame(frame, text="Unidad seleccionada", padding=self.pad)
+        editor.grid(row=3, column=0, sticky="ew", pady=(self.pad, 0))
+        editor.columnconfigure(0, weight=1)
+        self.detail_var = tk.StringVar(
+            value="Selecciona una unidad de la tabla."
+        )
+        ttk.Label(editor, textvariable=self.detail_var).grid(
+            row=0, column=0, columnspan=2, sticky="w", pady=(0, self.pad)
+        )
+        ttk.Label(editor, text="Original:").grid(row=1, column=0, sticky="nw")
+        self.source_text = tk.Text(
+            editor,
+            height=3,
+            wrap="word",
+            state="disabled",
+            font=tkfont.nametofont("TkFixedFont"),
+        )
+        self.source_text.grid(
+            row=1, column=1, sticky="ew", pady=(0, self.pad)
+        )
+        ttk.Label(editor, text="Traducción:").grid(row=2, column=0, sticky="nw")
+        self.target_text = tk.Text(
+            editor,
+            height=4,
+            wrap="word",
+            state="disabled",
+            font=tkfont.nametofont("TkFixedFont"),
+        )
+        self.target_text.grid(row=2, column=1, sticky="ew")
+        self.save_button = ttk.Button(
+            editor,
+            text="Guardar y marcar revisada",
+            command=self.save_current,
+            state="disabled",
+        )
+        self.save_button.grid(
+            row=3, column=0, sticky="w", pady=(self.pad, 0)
+        )
+        self.next_button = ttk.Button(
+            editor,
+            text="Guardar y siguiente",
+            command=self.save_and_next,
+            state="disabled",
+        )
+        self.next_button.grid(
+            row=3, column=1, sticky="e", pady=(self.pad, 0)
+        )
+
+        footer = ttk.Frame(frame)
+        footer.grid(row=4, column=0, sticky="ew", pady=(self.pad, 0))
+        self.review_status = tk.StringVar(value="")
+        ttk.Label(footer, textvariable=self.review_status).pack(side="left")
+        ttk.Button(footer, text="Cerrar", command=self.destroy).pack(
+            side="right"
+        )
+        if self.shared:
+            ttk.Label(
+                footer,
+                text="TM compartida activa",
+                foreground="#555555",
+            ).pack(side="right", padx=(0, self.pad))
+        self.refresh()
+
+    def _short(self, value: object, limit: int = 180) -> str:
+        text = " ".join(str(value or "").split())
+        if len(text) <= limit:
+            return text
+        return text[: limit - 1] + "…"
+
+    def _status_label(self, value: object) -> str:
+        return _REVIEW_STATUS_LABELS.get(str(value or "pending"), str(value or ""))
+
+    def _schedule_refresh(self) -> None:
+        if self._search_job is not None:
+            try:
+                self.after_cancel(self._search_job)
+            except tk.TclError:
+                pass
+        self._search_job = self.after(180, self._run_scheduled_refresh)
+
+    def _run_scheduled_refresh(self) -> None:
+        self._search_job = None
+        self.refresh()
+
+    def refresh(self) -> None:
+        label = self.filter_var.get()
+        status_key = self._status_by_label.get(label, "all")
+        visible, total = filter_review_units(
+            self.all_units,
+            self.search_var.get(),
+            status_key,
+            self.LIMIT,
+        )
+        self.visible = visible
+        for item in self.tree.get_children():
+            self.tree.delete(item)
+        for index, unit in enumerate(visible):
+            self.tree.insert(
+                "",
+                "end",
+                iid=str(index),
+                values=(
+                    self._status_label(unit.get("status")),
+                    str(unit.get("speaker") or ""),
+                    self._short(unit.get("source")),
+                    self._short(unit.get("target")),
+                ),
+            )
+        if total > len(visible):
+            self.summary_var.set(
+                f"Mostrando {len(visible)} de {total} coincidencias "
+                f"(de {len(self.all_units)} unidades). Afina la búsqueda."
+            )
+        else:
+            self.summary_var.set(
+                f"{total} unidades coinciden (total {len(self.all_units)})."
+            )
+        self._set_editable(False)
+        self.current = None
+
+    def _set_editable(self, enabled: bool) -> None:
+        state = "normal" if enabled else "disabled"
+        self.save_button.configure(state=state)
+        self.next_button.configure(state=state)
+        self.target_text.configure(state=state)
+
+    def _on_select(self, _event: object = None) -> None:
+        selection = self.tree.selection()
+        if not selection:
+            return
+        try:
+            unit = self.visible[int(selection[0])]
+        except (ValueError, IndexError):
+            return
+        self.current = unit
+        self.detail_var.set(
+            f"id: {unit.get('id')} | estado: {self._status_label(unit.get('status'))}"
+            f" | origen: {unit.get('origin') or 'desconocido'}"
+        )
+        self.source_text.configure(state="normal")
+        self.source_text.delete("1.0", "end")
+        self.source_text.insert("1.0", str(unit.get("source") or ""))
+        self.source_text.configure(state="disabled")
+        self.target_text.configure(state="normal")
+        self.target_text.delete("1.0", "end")
+        self.target_text.insert("1.0", str(unit.get("target") or ""))
+        self._set_editable(True)
+
+    def save_current(self) -> bool:
+        if self.current is None:
+            return False
+        target = self.target_text.get("1.0", "end-1c")
+        if not target.strip():
+            messagebox.showwarning(
+                "Revisar traducción",
+                "La traducción no puede estar vacía.",
+                parent=self,
+            )
+            return False
+        unit_id = str(self.current.get("id") or "")
+        from linguaforge.core.project import Project
+        from linguaforge.core import pipeline
+
+        project = Project.load(self.project_dir)
+        try:
+            report = pipeline.review_import(
+                project,
+                [{"id": unit_id, "target": target}],
+                mark_unchanged=True,
+                shared=self.shared,
+            )
+        except Exception as exc:
+            messagebox.showerror(
+                "Revisar traducción",
+                f"No se pudo guardar la revisión:\n{exc}",
+                parent=self,
+            )
+            return False
+        finally:
+            project.close()
+        self.current["target"] = target
+        self.current["status"] = "reviewed"
+        selection = self.tree.selection()
+        if selection:
+            index = selection[0]
+            self.tree.item(
+                index,
+                values=(
+                    self._status_label("reviewed"),
+                    str(self.current.get("speaker") or ""),
+                    self._short(self.current.get("source")),
+                    self._short(self.current.get("target")),
+                ),
+            )
+        changed = bool(report.updated)
+        self.review_status.set(
+            "Revisión guardada." if changed else "Sin cambios (ya revisada)."
+        )
+        return True
+
+    def save_and_next(self) -> None:
+        if not self.save_current():
+            return
+        selection = self.tree.selection()
+        if not selection:
+            return
+        children = self.tree.get_children()
+        try:
+            index = list(children).index(selection[0])
+        except ValueError:
+            return
+        if index + 1 < len(children):
+            self.tree.selection_set(children[index + 1])
+            self.tree.see(children[index + 1])
+            self.tree.event_generate("<<TreeviewSelect>>")
+        else:
+            self.review_status.set("Última unidad de la lista.")
 
 
 def main() -> int:

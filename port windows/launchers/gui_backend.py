@@ -194,12 +194,19 @@ def _units_count(project: Path) -> int:
 def _units_done(project: Path) -> int:
     try:
         data = json.loads((project / "units.json").read_text(encoding="utf-8"))
-        return sum(
+        done = sum(
             1
             for unit in data.get("units", [])
             if unit.get("status") not in {"pending", None}
         )
+        cache = _STATE.setdefault("units_done", {})
+        if isinstance(cache, dict):
+            cache[str(project)] = done
+        return done
     except Exception:
+        cache = _STATE.get("units_done")
+        if isinstance(cache, dict):
+            return int(cache.get(str(project), 0))
         return 0
 
 
@@ -332,6 +339,8 @@ def _reset_project(project: Path) -> bool:
         "linguaforge.toml",
         "units.json",
         "tm.sqlite",
+        "tm.sqlite-wal",
+        "tm.sqlite-shm",
         "glossary.csv",
     ):
         try:
@@ -527,14 +536,23 @@ def _write_launcher(copy: Path, language: str) -> Path:
     if native is not None:
         _write_unix_launcher(copy, safe_language, native)
     exe_name = ""
-    for candidate in sorted(copy.glob("*.exe")):
-        if candidate.stem.casefold() in {"linguaforge", "jugar_es"}:
-            continue
-        if not exe_name:
-            exe_name = candidate.name
+    exe_candidates = [
+        candidate
+        for candidate in sorted(copy.glob("*.exe"))
+        if candidate.stem.casefold() not in {"linguaforge", "jugar_es"}
+    ]
+    native_stem = native.stem.casefold() if native is not None else ""
+    for candidate in exe_candidates:
         if candidate.stem.casefold() == copy.name.casefold():
             exe_name = candidate.name
             break
+    if not exe_name and native_stem:
+        for candidate in exe_candidates:
+            if candidate.stem.casefold() == native_stem:
+                exe_name = candidate.name
+                break
+    if not exe_name and exe_candidates:
+        exe_name = exe_candidates[0].name
     lines = [
         "@echo off",
         "setlocal",
@@ -619,12 +637,21 @@ def _execute() -> int:
     except OSError as exc:
         print(f"ERROR 2 Ruta inválida: {exc}", file=sys.stderr)
         return 2
+    home_res = Path.home().resolve()
     if (
         project_res == game_res
         or game_res in project_res.parents
         or project_res == Path(project_res.anchor)
+        or project_res == home_res
+        or project_res in home_res.parents
     ):
         print("ERROR 2 La carpeta del proyecto no es válida", file=sys.stderr)
+        return 2
+    if project.exists() and not project.is_dir():
+        print(
+            "ERROR 2 La ruta del proyecto existe pero no es un directorio",
+            file=sys.stderr,
+        )
         return 2
     if copy_res == game_res or game_res in copy_res.parents:
         print(
@@ -632,9 +659,15 @@ def _execute() -> int:
             file=sys.stderr,
         )
         return 2
-    if copy_res == project_res or copy_res in project_res.parents:
+    if (
+        copy_res == project_res
+        or copy_res in project_res.parents
+        or copy_res == Path(copy_res.anchor)
+        or copy_res == home_res
+        or copy_res in home_res.parents
+    ):
         print(
-            "ERROR 2 La copia no puede ser la carpeta del proyecto",
+            "ERROR 2 La copia no puede ser la carpeta del proyecto ni una ruta protegida",
             file=sys.stderr,
         )
         return 2
@@ -643,7 +676,7 @@ def _execute() -> int:
     resume = False
     if _project_is_complete(project, language):
         configured_game = _project_game_path(project)
-        if not configured_game or _same_path(configured_game, game):
+        if configured_game and _same_path(configured_game, game):
             resume = True
             _progress(15, "Etapa 1 de 5: reanudando desde el último checkpoint")
         elif not _reset_project(project):
@@ -682,6 +715,12 @@ def _execute() -> int:
                     file=sys.stderr,
                 )
                 return code
+            if _units_count(project) == 0 or not _has_generated(project, language):
+                print(
+                    "ERROR 7 El extractor no obtuvo unidades",
+                    file=sys.stderr,
+                )
+                return 7
 
     _progress(40, "Etapa 3 de 5: traduciendo")
     chain = (
@@ -717,7 +756,22 @@ def _execute() -> int:
             return 10
     try:
         _copy_game(game, copy, protected=(project_res,))
+    except _Cancelled:
+        if (
+            copy.exists()
+            and not (copy / ".linguaforge_copy_ok").is_file()
+            and copy.resolve() not in {game_res, project_res}
+        ):
+            shutil.rmtree(copy, ignore_errors=True)
+        raise
     except Exception as exc:
+        if (
+            not isinstance(exc, ValueError)
+            and copy.exists()
+            and not (copy / ".linguaforge_copy_ok").is_file()
+            and copy.resolve() not in {game_res, project_res}
+        ):
+            shutil.rmtree(copy, ignore_errors=True)
         print(f"ERROR 10 No se pudo copiar el juego: {exc}", file=sys.stderr)
         return 10
     if _cancel_requested():
@@ -737,8 +791,6 @@ def _execute() -> int:
         inject.append("--capture")
     publish = os.environ.get("LF_PUBLISH_LANGUAGE", "").strip()
     if not publish and (copy / "game" / "tl" / language).is_dir():
-        # Evita renombrar/borrar una tl antigua grande en Windows; se publica
-        # en un código aislado y se fuerza al arrancar.
         candidate = f"{language}_lf"
         suffix = 2
         while (copy / "game" / "tl" / candidate).exists():

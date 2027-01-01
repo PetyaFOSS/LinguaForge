@@ -38,6 +38,7 @@ class ChainSection:
     fuzzy_max_candidates: int = 2000
     batch_size: int = DEFAULT_BATCH_SIZE
     max_workers: int = DEFAULT_MAX_WORKERS
+    shared_memory: bool = False
 
 
 @dataclass(slots=True)
@@ -193,6 +194,12 @@ def _parse_chain(data: dict[str, Any]) -> ChainSection:
             1,
             path="chain.max_workers",
         ),
+        shared_memory=_get_bool(
+            table,
+            "shared",
+            False,
+            path="chain.shared",
+        ),
     )
 
 
@@ -233,7 +240,7 @@ def load_config(path: Path | str) -> Config:
     config_path = Path(path)
     try:
         text = config_path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         raise ConfigError(f"No se pudo leer {config_path}: {exc}") from exc
 
     try:

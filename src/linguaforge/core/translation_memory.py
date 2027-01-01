@@ -98,8 +98,6 @@ class TranslationMemory:
         self.default_max_candidates: int | None = None
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
 
-        # check_same_thread=True (por defecto) impide escrituras desde hilos
-        # de trabajo: la regla 7 de la especificación queda así reforzada.
         self._conn: sqlite3.Connection | None = sqlite3.connect(
             str(self.db_path),
             timeout=30.0,
@@ -122,7 +120,6 @@ class TranslationMemory:
         self._conn.execute(_LENGTH_INDEX)
         self._conn.commit()
 
-    # ------------------------------------------------------------ conexión
 
     @property
     def journal_mode(self) -> str:
@@ -147,7 +144,6 @@ class TranslationMemory:
             raise TranslationMemoryError("la memoria de traducción está cerrada")
         return self._conn
 
-    # -------------------------------------------------------------- lectura
 
     def lookup_exact(
         self,
@@ -296,7 +292,6 @@ class TranslationMemory:
             created_at=row["created_at"],
         )
 
-    # ------------------------------------------------------------- escritura
 
     def add(self, entry: TMEntry) -> None:
         """Inserta o actualiza una entrada y hace commit."""
@@ -343,7 +338,6 @@ class TranslationMemory:
             ),
         )
 
-    # ------------------------------------------------------ importar/exportar
 
     def import_csv(self, path: Path | str) -> int:
         """Importa entradas desde CSV; devuelve cuántas se procesaron."""
@@ -461,7 +455,7 @@ class TranslationMemory:
             "header",
             {
                 "creationtool": "LinguaForge",
-                "creationtoolversion": "0.1.0",
+                "creationtoolversion": "0.2.0",
                 "datatype": "plaintext",
                 "segtype": "sentence",
                 "adminlang": "en",

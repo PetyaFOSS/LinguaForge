@@ -30,7 +30,6 @@ WORDS = [
     "sound", "music", "silence", "dream", "memory", "promise", "danger",
     "truth", "lie", "story", "question", "answer",
 ]
-# Vocabulario de ~800 formas (base + flexiones sintéticas).
 for word in list(WORDS):
     WORDS.extend([word + "s", word + "ed", word + "ing"])
 WORDS = sorted(set(WORDS))[:800]

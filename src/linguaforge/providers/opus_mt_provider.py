@@ -31,11 +31,9 @@ _MODEL_PAIRS = {
     "ru": ("ru", "es"),
 }
 
-#: Posiciones máximas del modelo; por encima CTranslate2 falla y, si la unidad
-#: comparte lote, arrastra a las demás.
 _MAX_SOURCE_TOKENS = 512
 
-_MODEL_CACHE: dict[tuple[str, str, int], _Bundle] = {}
+_MODEL_CACHE: dict[tuple[object, ...], Any] = {}
 _MODEL_LOCK = threading.Lock()
 
 
@@ -54,12 +52,11 @@ def _import_sentencepiece() -> Any:
 
 
 def _default_model_root() -> Path:
-    """Modelos: carpeta portable o la ruta histórica de Linux."""
+    """Modelos: carpeta portable, APPDATA en Windows o ruta histórica."""
     try:
         from linguaforge import platform as portability
 
-        if portability.portable_root() is not None:
-            return portability.models_dir() / "opus-mt"
+        return portability.models_dir() / "opus-mt"
     except Exception:
         pass
     xdg = os.environ.get("XDG_DATA_HOME")
@@ -118,7 +115,6 @@ class OpusMtProvider(TranslationProvider):
         self.model_dir = self._resolve_model_dir(config.get("model_dir"))
         self._bundle: _Bundle | None = None
 
-    # ------------------------------------------------------------ config
 
     @classmethod
     def _resolve_variant(
@@ -173,7 +169,6 @@ class OpusMtProvider(TranslationProvider):
             return base
         return base / _MODEL_NAMES[self.variant]
 
-    # ------------------------------------------------------------ estado
 
     def is_available(self) -> tuple[bool, str]:
         """Comprueba extra, directorio y archivos del modelo, sin red."""
@@ -217,7 +212,6 @@ class OpusMtProvider(TranslationProvider):
         """El modelo elegido cubre exactamente el par solicitado."""
         return _MODEL_PAIRS.get(self.variant) == (src_lang, tgt_lang)
 
-    # ---------------------------------------------------------- carga
 
     @staticmethod
     def _read_target_token(model_dir: Path) -> str | None:
@@ -267,8 +261,6 @@ class OpusMtProvider(TranslationProvider):
             except Exception:
                 if self.device != "cuda":
                     raise
-                # Si CUDA no está disponible para este modelo, se conserva la
-                # extracción en CPU en vez de dejar las unidades sin traducir.
                 translator = ct2.Translator(
                     str(self.model_dir),
                     device="cpu",
@@ -285,7 +277,6 @@ class OpusMtProvider(TranslationProvider):
             self._bundle = bundle
             return bundle
 
-    # ------------------------------------------------------ traducción
 
     def translate_batch(
         self,
@@ -344,8 +335,6 @@ class OpusMtProvider(TranslationProvider):
             tokens = bundle.source_sp.encode(unit.source, out_type=str)
             if bundle.target_token:
                 tokens = [bundle.target_token, *tokens]
-            # El modelo convertido necesita el EOS explícito; sin él la
-            # salida degenera. Verificado con opus-mt-en-es real.
             tokens = [*tokens, "</s>"]
             if len(tokens) > _MAX_SOURCE_TOKENS:
                 unit.notes = (
@@ -377,8 +366,6 @@ class OpusMtProvider(TranslationProvider):
                 )
             except Exception as exc:
                 if self.device == "cuda":
-                    # CUDA puede estar anunciado pero faltar libcublas/cuDNN.
-                    # Se reintenta en CPU una vez para no dejar el lote vacío.
                     self.device = "cpu"
                     self.compute_type = "int8"
                     self._bundle = None

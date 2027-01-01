@@ -304,10 +304,8 @@ def fake_zenity_flow(
     sdk = fake_sdk(tmp_path)
     (game / "game" / "tl" / "None").mkdir(parents=True, exist_ok=True)
 
-    bad_sdk = Path("/home/catp/proyectos/bloom_jugable")
-    if not bad_sdk.is_dir() or (bad_sdk / "renpy.sh").is_file():
-        bad_sdk = tmp_path / "bad_sdk"
-        bad_sdk.mkdir()
+    bad_sdk = tmp_path / "bad_sdk"
+    bad_sdk.mkdir(exist_ok=True)
     config_dir = tmp_path / "config" / "linguaforge"
     config_dir.mkdir(parents=True)
     (config_dir / "launcher.conf").write_text(f"SDK={bad_sdk}\n", encoding="utf-8")
@@ -406,9 +404,7 @@ def test_fake_zenity_folder_validation(tmp_path: Path) -> None:
     conf = (config_dir / "launcher.conf").read_text(encoding="utf-8")
     assert f"GAME={game}" in conf
     assert f"SDK={sdk}" in conf
-    bad_sdk = Path("/home/catp/proyectos/bloom_jugable")
-    if not bad_sdk.is_dir() or (bad_sdk / "renpy.sh").is_file():
-        bad_sdk = tmp_path / "bad_sdk"
+    bad_sdk = tmp_path / "bad_sdk"
     assert str(bad_sdk) not in conf
     assert "se descarta" in completed.stderr
 

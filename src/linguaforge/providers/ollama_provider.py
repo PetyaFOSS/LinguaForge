@@ -44,7 +44,6 @@ class OllamaProvider(TranslationProvider):
         raw_num_ctx = config.get("num_ctx")
         self.num_ctx = int(raw_num_ctx) if raw_num_ctx is not None else None
 
-    # ------------------------------------------------------------ estado
 
     def _request_json(
         self,
@@ -112,7 +111,6 @@ class OllamaProvider(TranslationProvider):
         """El modelo se encarga de cualquier par que conozca."""
         return True
 
-    # ---------------------------------------------------------- traducción
 
     @staticmethod
     def _system_prompt(src_lang: str, tgt_lang: str) -> str:

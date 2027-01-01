@@ -10,14 +10,6 @@ ROOT = Path(__file__).resolve().parents[1]
 README = ROOT / "README.md"
 CREDITS = ROOT / "CREDITS.md"
 
-DECLARATION = (
-    "LinguaForge MVP funciona con juegos Ren'Py que tengan archivos `.rpy` en "
-    "claro y con archivos `.rpa` RPA-2/3 que contengan `.rpy`. Los `.rpa` se "
-    "desempaquetan e inyectan; los `.rpyc` no se descompilan, por lo que un "
-    "juego solo-`.rpyc` queda en extracción parcial."
-)
-
-
 def test_plugin_example_executes(tmp_path: Path) -> None:
     text = README.read_text(encoding="utf-8")
     start = text.index("<!-- plugin-example:start -->")
@@ -80,8 +72,20 @@ def test_no_personal_paths_or_sentinels() -> None:
         assert "AUDIT_SENTINEL" not in text
 
 
-def test_readme_declares_rpa_support() -> None:
+def test_readme_documents_key_features() -> None:
     text = README.read_text(encoding="utf-8")
     normalized = " ".join(text.split())
-    assert " ".join(DECLARATION.split()) in normalized
-    assert "Juegos probados" in text
+    for expected in (
+        "LinguaForge",
+        "Ren'Py",
+        "Descargas",
+        "Características",
+        "RPA",
+        "OPUS-MT",
+        "Windows",
+        "Linux",
+        "Revisión",
+        "Memoria de traducción",
+        "MIT",
+    ):
+        assert expected in text or expected in normalized

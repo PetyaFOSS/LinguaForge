@@ -8,7 +8,7 @@ generó cada traducción.
 ```bash
 python scripts/bench_blind.py \
   --units /ruta/proyecto/units.json \
-  --game BloomAgain \
+  --game MiJuego \
   --n 100 \
   --seed 20261128 \
   --engines argos,opus_base
@@ -44,8 +44,8 @@ Edita el CSV:
 
 ```bash
 python scripts/bench_score.py \
-  --csv /ruta/proyecto/bench/bench_BloomAgain_blind.csv \
-  --key /ruta/proyecto/bench/bench_BloomAgain_key.json
+  --csv /ruta/proyecto/bench/bench_MiJuego_blind.csv \
+  --key /ruta/proyecto/bench/bench_MiJuego_key.json
 ```
 
 Añade `--json` para la salida estructurada. El cálculo falla si falta algún

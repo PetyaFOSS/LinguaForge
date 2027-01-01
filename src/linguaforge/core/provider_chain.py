@@ -15,10 +15,8 @@ from linguaforge.core.glossary import Glossary
 from linguaforge.core.models import ProviderResult, TranslationUnit, UnitStatus
 from linguaforge.providers.base import TranslationProvider
 
-#: Proveedores que operan con el texto tal cual (no son traducción automática).
 _LOCAL_PROVIDER_IDS = frozenset({"glossary", "tm", "manual"})
 
-#: Estados que se vuelven a procesar sin `--force`.
 _REPROCESSABLE_STATUSES = frozenset({UnitStatus.PENDING, UnitStatus.ERROR})
 
 
@@ -81,7 +79,6 @@ class ProviderChain:
         self.logger = logger or logging.getLogger("linguaforge.provider_chain")
         self.warnings: list[str] = []
 
-    # --------------------------------------------------------------- orden
 
     @staticmethod
     def _order_providers(
@@ -105,7 +102,6 @@ class ProviderChain:
         ordered.extend(by_id.values())
         return ordered
 
-    # ------------------------------------------------------------ público
 
     def translate(
         self,
@@ -139,10 +135,6 @@ class ProviderChain:
             self._iter_batches(eligible),
             start=1,
         ):
-            # Para cadenas cuya clave de inyección está en el idioma base,
-            # `mt_source` guarda el texto que sí debe traducirse (por ejemplo
-            # el inglés incluido por el juego). El proveedor ve ese texto y
-            # luego se restaura la clave original.
             original_sources = {
                 unit.id: unit.source
                 for unit in batch
@@ -189,7 +181,6 @@ class ProviderChain:
         if batch:
             yield batch
 
-    # ----------------------------------------------------------- internos
 
     def _warn(self, message: str) -> None:
         self.warnings.append(message)
@@ -204,7 +195,7 @@ class ProviderChain:
         for provider in self.providers:
             try:
                 available, reason = provider.is_available()
-            except Exception as exc:  # disponibilidad nunca debe romper la cadena
+            except Exception as exc:
                 available, reason = False, str(exc)
             if not available:
                 self._warn(f"{provider.id}: no disponible: {reason or 'sin motivo'}")
@@ -268,8 +259,6 @@ class ProviderChain:
                 fuzzy,
             )
 
-        # La sugerencia difusa solo se usa si ningún proveedor posterior dio
-        # una traducción para esa unidad.
         for unit in units:
             suggestion = fuzzy.get(unit.id)
             if (
@@ -440,7 +429,6 @@ class ProviderChain:
         src_lang: str,
         tgt_lang: str,
     ) -> tuple[list[ProviderResult], str | None]:
-        # Tres intentos en total para proveedores de red; los locales, uno.
         attempts = 3 if provider.requires_network else 1
         last_error: Exception | None = None
 

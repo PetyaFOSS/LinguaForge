@@ -1,40 +1,41 @@
 # Modelos de traducción para Windows
 
-Los modelos **no** se incluyen en el repositorio ni en el ZIP de LinguaForge.
-Se descargan en la máquina Windows o se copian desde una instalación Linux.
+Los pesos de los modelos **no** se guardan en el repositorio Git. La versión
+portable publicada en GitHub Releases sí los incluye ya instalados en
+`models\opus-mt\`; si construyes el port desde el código, puedes descargarlos o
+copiarlos desde una instalación Linux.
 
 ## Estructura
 
 ```text
 models/
   opus-mt/
-    en-es/
-      model.bin
-      config.json
-      source.spm
-      target.spm
-  argos/
-    en_es/            (paquete instalado por argostranslate)
+    opus-mt-en-es/          modelo base en→es
+    opus-mt-tc-big-en-es/   modelo big en→es
+    opus-mt-ru-es/          modelo ruso→español
 ```
 
-La ruta se puede fijar con `[engine.renpy]`/proveedor o con la variable de
-entorno que use el proveedor. El port usa `models\` junto al ejecutable si es
-escribible; si no, `%APPDATA%\LinguaForge\models`.
+Cada carpeta contiene los archivos de CTranslate2 y SentencePiece
+(`model.bin`, `config.json`, `source.spm`, `target.spm`, etc.).
 
 ## Tamaños orientativos
 
-- OPUS-MT base en→es: cientos de MB.
-- OPUS-MT big: aproximadamente 1–2 GB.
-- Argos en→es: cientos de MB, según el paquete.
+- `opus-mt-en-es` (base): unos 80 MB.
+- `opus-mt-tc-big-en-es` (big): unos 230 MB.
+- `opus-mt-ru-es`: unos 80 MB.
 
-## Descarga
+La ruta se puede fijar con la configuración del proveedor o con la variable de
+entorno correspondiente. El port usa `models\` junto al ejecutable si es
+escribible; si no, `%APPDATA%\LinguaForge\models`.
 
-En Windows, el script `build_windows.ps1` solo construye el programa; los
-modelos se instalan aparte:
+## Descarga y licencia
 
-```powershell
-python scripts\install_models.py --model base
-# o coloca el modelo OPUS-MT convertido en models\opus-mt\en-es
-```
+Los modelos provienen de Helsinki-NLP / OPUS-MT y se publican bajo licencia
+CC-BY-4.0:
 
-No se descarga nada durante la fase de auditoría/construcción desde Linux.
+- <https://huggingface.co/Helsinki-NLP/opus-mt-en-es>
+- <https://huggingface.co/Helsinki-NLP/opus-mt-tc-big-en-es>
+- <https://huggingface.co/Helsinki-NLP/opus-mt-ru-es>
+
+Consulta `docs/CREDITS_MODELS.md` para la atribución completa. El instalador
+para Linux está en `scripts/install_models.sh` y `scripts/install_models.py`.

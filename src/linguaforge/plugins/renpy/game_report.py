@@ -100,7 +100,7 @@ def _header_version(path: Path) -> str:
 
 
 def _entry_suffix(name: str) -> str:
-    suffix = Path(name).suffix.lower()
+    suffix = Path(name.replace("\\", "/")).suffix.lower()
     return suffix or "(sin extensión)"
 
 
@@ -122,13 +122,20 @@ def _archive_info(path: Path, root: Path) -> dict[str, Any]:
         info["error"] = str(exc)
         return info
     names = set(index)
+    normalized_names = {
+        name.replace("\\", "/").lower(): name for name in names
+    }
     by_extension: Counter[str] = Counter()
     without_rpy = 0
     for name in names:
         by_extension[_entry_suffix(name)] += 1
-        if name.endswith(".rpyc"):
-            sibling = name[:-5] + ".rpy"
-            if sibling not in names:
+        normalized = name.replace("\\", "/").lower()
+        if normalized.endswith((".rpyc", ".rpymc")):
+            suffix = ".rpyc" if normalized.endswith(".rpyc") else ".rpymc"
+            sibling = normalized[: -len(suffix)] + (
+                ".rpy" if suffix == ".rpyc" else ".rpym"
+            )
+            if sibling not in normalized_names:
                 without_rpy += 1
     info["entries"] = len(names)
     info["by_extension"] = dict(sorted(by_extension.items()))
@@ -286,6 +293,8 @@ def _translations(script_root: Path, archives: list[Path]) -> dict[str, Any]:
             continue
         for name in index:
             normalized = name.replace("\\", "/").lstrip("/")
+            while normalized.startswith("./"):
+                normalized = normalized[2:]
             lowered = normalized.lower()
             if lowered.startswith("assets/game/"):
                 normalized = normalized[len("assets/game/") :]
@@ -400,14 +409,15 @@ def _font_records(
         except (rpa_extractor.RpaError, OSError):
             continue
         for name, entry in sorted(index.items()):
-            if Path(name.replace("\\", "/")).suffix.lower() not in _FONT_SUFFIXES:
+            normalized = name.replace("\\", "/")
+            if Path(normalized).suffix.lower() not in _FONT_SUFFIXES:
                 continue
             try:
                 data = rpa_extractor.read_entry(archive, entry)
             except (rpa_extractor.RpaError, OSError):
                 data = None
             location = _relative(archive, base) + "::" + name
-            yield Path(name).name, location, data
+            yield Path(normalized).name, location, data
 
 
 def _fonts(
@@ -459,10 +469,14 @@ def _verdict(
 ) -> dict[str, Any]:
     labels: list[tuple[str, str]] = []
     rpa_rpy = sum(
-        info["by_extension"].get(".rpy", 0) for info in archives
+        info["by_extension"].get(".rpy", 0)
+        + info["by_extension"].get(".rpym", 0)
+        for info in archives
     )
     rpa_rpyc = sum(
-        info["by_extension"].get(".rpyc", 0) for info in archives
+        info["by_extension"].get(".rpyc", 0)
+        + info["by_extension"].get(".rpymc", 0)
+        for info in archives
     )
     if suspicious["suspicious"]:
         labels.append(
@@ -509,13 +523,17 @@ def _verdict(
 def build_report(root: Path | str, sdk: str | Path | None = None) -> dict[str, Any]:
     """Construye el informe determinista sin escribir en el juego."""
     base = Path(root).expanduser()
+    base_is_game = base.name == "game" and base.is_dir() and not (base / "game").is_dir()
     candidates = _candidate_roots(base)
     candidate_data: list[dict[str, Any]] = []
     chosen: Path | None = None
     chosen_loose: dict[str, Any] | None = None
     chosen_archives: list[Path] = []
     for candidate in candidates:
-        recursive = candidate.resolve() != base.resolve()
+        recursive = (
+            candidate.resolve() != base.resolve()
+            or base_is_game
+        )
         loose = _loose_counts(candidate, base, recursive=recursive) if candidate.is_dir() else {
             "rpy": 0,
             "rpyc": 0,
@@ -589,7 +607,15 @@ def build_report(root: Path | str, sdk: str | Path | None = None) -> dict[str, A
     game_version = detect_game_engine_version(base)
     available_sdks = discover_sdks([sdk] if sdk is not None else [])
     recommendation = recommend_sdk(game_version, available_sdks)
-    sdk_version = get_version(Path(sdk)) if sdk is not None else None
+    sdk_version: tuple[int, ...] | None = None
+    if sdk is not None:
+        try:
+            requested_sdk = Path(sdk).expanduser()
+            if requested_sdk.is_file():
+                requested_sdk = requested_sdk.resolve().parent
+            sdk_version = get_version(requested_sdk)
+        except Exception:
+            sdk_version = None
     mismatch = bool(
         game_version
         and sdk_version

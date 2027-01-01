@@ -31,6 +31,7 @@ from linguaforge.core.plugin_loader import (
 )
 from linguaforge import platform as portability
 from linguaforge.core.project import Project
+from linguaforge.core.translation_memory import TranslationMemory
 from linguaforge.plugins.renpy.capture import remove_capture_files
 from linguaforge.providers.manual_provider import ManualProvider
 
@@ -90,6 +91,11 @@ def _build_parser() -> _Parser:
         choices=["default", "bajo", "medio", "alto", "gpu"],
         default="default",
     )
+    translate.add_argument(
+        "--shared",
+        action="store_true",
+        help="usa también la TM y el glosario compartidos entre proyectos",
+    )
     translate.set_defaults(func=_cmd_translate)
 
     inject = sub.add_parser("inject")
@@ -114,6 +120,11 @@ def _build_parser() -> _Parser:
     harvest.add_argument("--include-uncertain", action="store_true")
     harvest.add_argument(
         "--opus-variant", choices=["auto", "base", "big", "ru"]
+    )
+    harvest.add_argument(
+        "--shared",
+        action="store_true",
+        help="usa también la TM y el glosario compartidos entre proyectos",
     )
     harvest.set_defaults(func=_cmd_harvest)
 
@@ -149,6 +160,11 @@ def _build_parser() -> _Parser:
     review_import = review_sub.add_parser("import")
     review_import.add_argument("file")
     review_import.add_argument("--project", required=True)
+    review_import.add_argument(
+        "--shared",
+        action="store_true",
+        help="guarda las revisiones también en la TM compartida",
+    )
     review_import.set_defaults(func=_cmd_review_import)
 
     glossary = sub.add_parser("glossary")
@@ -156,10 +172,18 @@ def _build_parser() -> _Parser:
     glossary_import = glossary_sub.add_parser("import")
     glossary_import.add_argument("file")
     glossary_import.add_argument("--project", required=True)
+    glossary_import.add_argument(
+        "--shared", action="store_true",
+        help="guarda el glosario también como glosario compartido",
+    )
     glossary_import.set_defaults(func=_cmd_glossary_import)
     glossary_export = glossary_sub.add_parser("export")
     glossary_export.add_argument("file")
     glossary_export.add_argument("--project", required=True)
+    glossary_export.add_argument(
+        "--shared", action="store_true",
+        help="exporta el glosario compartido",
+    )
     glossary_export.set_defaults(func=_cmd_glossary_export)
 
     tm = sub.add_parser("tm")
@@ -167,10 +191,18 @@ def _build_parser() -> _Parser:
     tm_import = tm_sub.add_parser("import")
     tm_import.add_argument("file")
     tm_import.add_argument("--project", required=True)
+    tm_import.add_argument(
+        "--shared", action="store_true",
+        help="importa también en la TM compartida",
+    )
     tm_import.set_defaults(func=_cmd_tm_import)
     tm_export = tm_sub.add_parser("export")
     tm_export.add_argument("file")
     tm_export.add_argument("--project", required=True)
+    tm_export.add_argument(
+        "--shared", action="store_true",
+        help="exporta la TM compartida",
+    )
     tm_export.set_defaults(func=_cmd_tm_export)
 
     models = sub.add_parser("models")
@@ -216,7 +248,7 @@ def _project(directory: str) -> Project:
 
 def _cmd_detect(args: argparse.Namespace) -> int:
     engines = discover_engine_plugins()
-    engine, detected = select_engine(Path(args.path), engines)
+    engine, detected = select_engine(Path(args.path).expanduser(), engines)
     print(f"{engine.id} {detected.confidence:.2f}")
     return 0
 
@@ -290,6 +322,7 @@ class _Loader(object):
         return _Stub(self.name)
 
     def exec_module(self, module):
+        _log(self.name)
         return None
 
     def load_module(self, fullname):
@@ -396,6 +429,7 @@ def _cmd_extract(args: argparse.Namespace) -> int:
         previous_units = project.load_units()
     except LinguaForgeError:
         previous_units = []
+    previous_engine = project.engine_id
     previous_translated = sum(
         1 for unit in previous_units if unit.target is not None
     )
@@ -526,7 +560,10 @@ def _cmd_extract(args: argparse.Namespace) -> int:
                 strategies.append(f"motor del juego: {exc}")
                 result = sdk_fallback(str(exc))
                 if result is None:
-                    raise exc
+                    raise _GameIncompatibleError(
+                        "No se pudo extraer el juego. Estrategias probadas: "
+                        + "; ".join(strategies)
+                    ) from exc
             else:
                 sdk = str(temp_sdk)
                 print(
@@ -539,12 +576,12 @@ def _cmd_extract(args: argparse.Namespace) -> int:
                     strategies.append(f"motor del juego: {error}")
                     result = auto_tolerant(sdk, error, "motor del juego")
                     if result is None:
-                        # El motor del juego puede ser de otra plataforma
-                        # (WinError 193), tener otra arquitectura o no ser
-                        # ejecutable en Windows. El SDK incluido es el respaldo.
                         result = sdk_fallback(str(error))
                     if result is None:
-                        raise error  # type: ignore[misc]
+                        raise _GameIncompatibleError(
+                            "No se pudo extraer el juego. Estrategias probadas: "
+                            + "; ".join(strategies)
+                        ) from error
                 if strategy_used == "SDK":
                     strategy_used = "motor del juego"
         elif args.sdk:
@@ -652,7 +689,7 @@ def _cmd_extract(args: argparse.Namespace) -> int:
         and len(result.units)
         < max(1, int(previous_translated * _EXTRACTION_MIN_RATIO))
     ):
-        project.save_units(previous_units, engine=project.engine_id)
+        project.save_units(previous_units, engine=previous_engine)
         print(
             "error: la nueva extracción obtuvo muchas menos unidades que "
             "las ya traducidas; no se sobrescribió el proyecto "
@@ -685,7 +722,11 @@ def _cmd_harvest(args: argparse.Namespace) -> int:
     )
 
     project = _project(args.project)
-    chain = args.chain.split(",") if args.chain else None
+    chain = (
+        [part.strip() for part in args.chain.split(",") if part.strip()]
+        if args.chain
+        else None
+    )
     try:
         if args.capture_file:
             capture_path = Path(args.capture_file).expanduser()
@@ -716,18 +757,22 @@ def _cmd_harvest(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
         units = project.load_units()
+        previous_ids = {unit.id for unit in units}
         merged, report = harvest_units(
             project.game_path,
             units,
             strings,
             include_uncertain=args.include_uncertain,
         )
+        new_ids = {unit.id for unit in merged} - previous_ids
         targets: set[str] = set()
         if report["new"] and not args.dry_run:
             project.save_units(merged)
             translate_options: dict[str, Any] = {}
             if args.opus_variant:
                 translate_options["opus_variant"] = args.opus_variant
+            if getattr(args, "shared", False):
+                translate_options["shared"] = True
             translated = pipeline.translate(
                 project,
                 chain=chain,
@@ -754,8 +799,7 @@ def _cmd_harvest(args: argparse.Namespace) -> int:
             sum(
                 1
                 for unit in merged
-                if unit.id in targets
-                and unit.source in strings
+                if unit.id in targets and unit.id in new_ids
             )
         )
     )
@@ -766,7 +810,11 @@ def _cmd_harvest(args: argparse.Namespace) -> int:
 
 def _cmd_translate(args: argparse.Namespace) -> int:
     project = _project(args.project)
-    chain = args.chain.split(",") if args.chain else None
+    chain = (
+        [part.strip() for part in args.chain.split(",") if part.strip()]
+        if args.chain
+        else None
+    )
     try:
         report = pipeline.translate(
             project,
@@ -775,6 +823,7 @@ def _cmd_translate(args: argparse.Namespace) -> int:
             offline=args.offline,
             opus_variant=args.opus_variant,
             performance=args.profile,
+            shared=True if args.shared else None,
         )
     finally:
         project.close()
@@ -783,6 +832,13 @@ def _cmd_translate(args: argparse.Namespace) -> int:
     for warning in report.warnings:
         print(f"aviso: {warning}", file=sys.stderr)
     return 0
+
+
+def _cli_game_base(path: Path) -> Path:
+    """Normaliza una ruta de juego: si es la propia carpeta game/, usa su padre."""
+    if path.name == "game" and path.is_dir() and not (path / "game").is_dir():
+        return path.parent
+    return path
 
 
 def _validated_inject_path(project: Project, raw: str) -> Path | None:
@@ -799,12 +855,15 @@ def _validated_inject_path(project: Project, raw: str) -> Path | None:
             file=sys.stderr,
         )
         return None
-    if not (target / "game").is_dir():
+    if not (target / "game").is_dir() and not (
+        target.name == "game" and target.is_dir()
+    ):
         print(
             f"error: --game-path no contiene una carpeta game/: {target}",
             file=sys.stderr,
         )
         return None
+    target = _cli_game_base(target)
     try:
         engines = discover_engine_plugins()
         engine, _detected = select_engine(target, engines)
@@ -846,18 +905,12 @@ def _confirm_original(target: Path) -> bool:
 def _cmd_inject(args: argparse.Namespace) -> int:
     project = _project(args.project)
     original_value = project.config.project.game_path
-    original_path = project.game_path.expanduser().resolve()
+    original_path = _cli_game_base(project.game_path.expanduser().resolve())
     target = original_path
     try:
         if args.game_path:
             target = _validated_inject_path(project, args.game_path)
             if target is None:
-                return 2
-            if target == original_path and args.capture:
-                print(
-                    "error: --capture no se permite sobre el juego original",
-                    file=sys.stderr,
-                )
                 return 2
             if target == original_path and not args.yes:
                 if not _confirm_original(target):
@@ -867,6 +920,12 @@ def _cmd_inject(args: argparse.Namespace) -> int:
                     )
                     return 2
             project.config.project.game_path = str(target)
+        if target == original_path and args.capture:
+            print(
+                "error: --capture no se permite sobre el juego original",
+                file=sys.stderr,
+            )
+            return 2
         if args.capture:
             project.config.engine_options.setdefault("renpy", {})[
                 "capture"
@@ -907,7 +966,7 @@ def _images_root(args: argparse.Namespace, project: Project) -> Path:
     root = root.resolve()
     if not (root / "game").is_dir() and not root.is_dir():
         raise LinguaForgeError(f"no se encontró la carpeta game/ en {root}")
-    return root
+    return _cli_game_base(root)
 
 
 def _cmd_images_scan(args: argparse.Namespace) -> int:
@@ -965,7 +1024,8 @@ def _cmd_images_apply(args: argparse.Namespace) -> int:
     project = _project(args.project)
     original = project.game_path.expanduser().resolve()
     try:
-        target = Path(args.game_path).expanduser().resolve()
+        target = _cli_game_base(Path(args.game_path).expanduser().resolve())
+        original = _cli_game_base(original)
         if target == original:
             print(
                 "error: no se puede aplicar imágenes sobre el juego original",
@@ -1118,7 +1178,7 @@ def _cmd_review_export(args: argparse.Namespace) -> int:
 
 
 def _cmd_review_import(args: argparse.Namespace) -> int:
-    path = Path(args.file)
+    path = Path(args.file).expanduser()
     text = path.read_text(encoding="utf-8-sig")
     rows: list[dict[str, str]]
     if path.suffix.lower() == ".po":
@@ -1130,7 +1190,11 @@ def _cmd_review_import(args: argparse.Namespace) -> int:
         rows = list(reader)
     project = _project(args.project)
     try:
-        report = pipeline.review_import(project, rows)
+        report = pipeline.review_import(
+            project,
+            rows,
+            shared=True if getattr(args, "shared", False) else None,
+        )
     finally:
         project.close()
     print(
@@ -1144,7 +1208,13 @@ def _cmd_review_import(args: argparse.Namespace) -> int:
 def _cmd_glossary_import(args: argparse.Namespace) -> int:
     project = _project(args.project)
     try:
-        Glossary.load(args.file).save(project.glossary_path)
+        glossary = Glossary.load(Path(args.file).expanduser())
+        glossary.save(project.glossary_path)
+        if getattr(args, "shared", False):
+            shared_path = portability.shared_glossary_path()
+            shared_path.parent.mkdir(parents=True, exist_ok=True)
+            glossary.save(shared_path)
+            print(f"glosario compartido: {shared_path}")
     finally:
         project.close()
     print(f"glosario importado: {project.glossary_path}")
@@ -1154,7 +1224,15 @@ def _cmd_glossary_import(args: argparse.Namespace) -> int:
 def _cmd_glossary_export(args: argparse.Namespace) -> int:
     project = _project(args.project)
     try:
-        project.load_glossary().save(args.file)
+        if getattr(args, "shared", False):
+            source_path = portability.shared_glossary_path()
+            if not source_path.is_file():
+                raise LinguaForgeError(
+                    f"no existe el glosario compartido: {source_path}"
+                )
+            Glossary.load(source_path).save(Path(args.file).expanduser())
+        else:
+            project.load_glossary().save(Path(args.file).expanduser())
     finally:
         project.close()
     print(f"glosario exportado: {args.file}")
@@ -1164,12 +1242,23 @@ def _cmd_glossary_export(args: argparse.Namespace) -> int:
 def _cmd_tm_import(args: argparse.Namespace) -> int:
     project = _project(args.project)
     try:
-        suffix = Path(args.file).suffix.lower()
+        source_file = Path(args.file).expanduser()
+        suffix = source_file.suffix.lower()
         count = (
-            project.tm.import_tmx(args.file)
+            project.tm.import_tmx(source_file)
             if suffix == ".tmx"
-            else project.tm.import_csv(args.file)
+            else project.tm.import_csv(source_file)
         )
+        if getattr(args, "shared", False):
+            shared = TranslationMemory(
+                portability.shared_tm_path(),
+                project.config.project.source_lang,
+                project.config.project.target_lang,
+            )
+            try:
+                shared.import_tmx(source_file) if suffix == ".tmx" else shared.import_csv(source_file)
+            finally:
+                shared.close()
     finally:
         project.close()
     print(f"entradas importadas: {count}")
@@ -1179,12 +1268,21 @@ def _cmd_tm_import(args: argparse.Namespace) -> int:
 def _cmd_tm_export(args: argparse.Namespace) -> int:
     project = _project(args.project)
     try:
-        suffix = Path(args.file).suffix.lower()
-        count = (
-            project.tm.export_tmx(args.file)
-            if suffix == ".tmx"
-            else project.tm.export_csv(args.file)
-        )
+        target_file = Path(args.file).expanduser()
+        suffix = target_file.suffix.lower()
+        if getattr(args, "shared", False):
+            shared = project.shared_tm
+            count = (
+                shared.export_tmx(target_file)
+                if suffix == ".tmx"
+                else shared.export_csv(target_file)
+            )
+        else:
+            count = (
+                project.tm.export_tmx(target_file)
+                if suffix == ".tmx"
+                else project.tm.export_csv(target_file)
+            )
     finally:
         project.close()
     print(f"entradas exportadas: {count}")

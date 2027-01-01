@@ -59,3 +59,5 @@ class PlaceholderValidationError(LinguaForgeError):
 
 class InjectionError(LinguaForgeError):
     """Una traducción no se puede serializar o inyectar de forma segura."""
+
+    exit_code = 6

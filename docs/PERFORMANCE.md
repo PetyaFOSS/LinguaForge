@@ -18,8 +18,8 @@ Por defecto | Bajo | Medio | Alto | GPU
 
 ## Medición
 
-Muestra de 1 000 diálogos de Summertime con OPUS-MT big, proyecto temporal,
-sin modificar el proyecto real:
+Muestra de 1 000 diálogos de un juego de prueba con OPUS-MT big, proyecto
+temporal, sin modificar el proyecto real:
 
 | Perfil | Tiempo |
 | --- | ---: |

@@ -22,10 +22,9 @@ lista de funciones futuras ni una promesa de cobertura.
 
 ## Fuentes
 
-- Algunas fuentes del juego no cubren todos los caracteres españoles
-  (`y3.ttf`, `F25_Bank_Printer.ttf`, `Zametka_Parletter.otf`, etc.). El
-  respaldo por `FontGroup` usa `DejaVuSans.ttf`, pero el aspecto del texto que
-  use una fuente sin glifos puede cambiar.
+- Algunas fuentes decorativas del juego no cubren todos los caracteres
+  españoles. El respaldo por `FontGroup` usa `DejaVuSans.ttf`, pero el aspecto
+  del texto que use una fuente sin glifos puede cambiar.
 - No se sustituyen ni se modifican los archivos de fuente originales.
 
 ## Motores y validación
@@ -63,13 +62,10 @@ lista de funciones futuras ni una promesa de cobertura.
 - Los juegos empaquetados solo para Windows (`.exe`, `lib/py3-windows-*`) se
   pueden extraer con su motor mediante **Wine** o, si no está, con el SDK de
   Ren'Py. La GUI genera `jugar_es.sh` (Wine) y `jugar_es.bat` (Windows).
-- El port del **programa** a Windows sigue sin validar. Solo se ha preparado
-  la capa de portabilidad, la documentación y los scripts de construcción en
-  Linux.
-- No se ha probado `renpy.exe`, el Python interno del SDK, SmartScreen,
-  antivirus, OneDrive, rutas >260, Tkinter en Windows ni la GUI.
-- El ZIP portable y la carpeta `port windows` son material de construcción;
-  no se ha generado ni ejecutado un binario Windows en este entorno.
+- El port portable de Windows incluye `LinguaForge.exe` y
+  `LinguaForgeCLI.exe`; su flujo completo se ha verificado bajo Wine.
+- La validación en un Windows nativo (SmartScreen, antivirus, OneDrive, rutas
+  >260 y Tkinter con DPI real) queda pendiente fuera del entorno de pruebas.
 
 
 ## Juegos multiidioma con base no inglesa

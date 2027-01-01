@@ -12,11 +12,11 @@ class UnitStatus(str, Enum):
     """Estado de una unidad de traducción."""
 
     PENDING = "pending"
-    GLOSSARY = "glossary"  # coincidencia exacta de glosario
+    GLOSSARY = "glossary"
     TM_EXACT = "tm_exact"
-    TM_FUZZY = "tm_fuzzy"  # sugerencia, requiere revisión
-    MT = "mt"  # traducción automática, requiere revisión
-    REVIEWED = "reviewed"  # editada/aprobada por humano
+    TM_FUZZY = "tm_fuzzy"
+    MT = "mt"
+    REVIEWED = "reviewed"
     ERROR = "error"
 
 
@@ -24,19 +24,19 @@ class UnitStatus(str, Enum):
 class TranslationUnit:
     """Una cadena traducible con su estado y su traducción."""
 
-    id: str  # estable entre ejecuciones
-    source: str  # texto original, SIN procesar (clave de inyección)
-    mt_source: str | None = None  # texto para MT si difiere de `source`
+    id: str
+    source: str
     target: str | None = None
     status: UnitStatus = UnitStatus.PENDING
     provider: str | None = None
-    kind: str = "dialogue"  # "dialogue" | "string"
+    kind: str = "dialogue"
     speaker: str | None = None
-    context_prev: str | None = None  # líneas anteriores, útiles para LLM
-    context_next: str | None = None  # línea siguiente, útil para LLM
-    origin: str | None = None  # "game/script.rpy:12"
+    context_prev: str | None = None
+    origin: str | None = None
     notes: str | None = None
-    confidence: float = 0.0  # 0.0–1.0
+    confidence: float = 0.0
+    mt_source: str | None = None
+    context_next: str | None = None
 
 
 @dataclass(slots=True)
@@ -46,7 +46,7 @@ class ProviderResult:
     unit_id: str
     text: str | None
     confidence: float
-    final: bool = False  # True = la cadena se detiene para esta unidad
+    final: bool = False
     status: UnitStatus = UnitStatus.MT
     error: str | None = None
 
@@ -55,8 +55,8 @@ class ProviderResult:
 class DetectionResult:
     """Resultado de la detección de motor sobre una ruta."""
 
-    engine_id: str | None  # None si ningún motor reconoce la ruta
-    confidence: float  # 0.0–1.0
+    engine_id: str | None
+    confidence: float
     details: dict[str, Any] = field(default_factory=dict)
 
 
@@ -73,6 +73,6 @@ class InjectionReport:
     """Resumen de una inyección de traducciones."""
 
     written_files: list[Path]
-    backup_path: Path | None = None  # carpeta de respaldo creada, si hubo
+    backup_path: Path | None = None
     warnings: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)

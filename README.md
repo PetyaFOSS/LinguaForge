@@ -1,226 +1,233 @@
+<div align="center">
+
 # LinguaForge
 
-Núcleo modular de localización de videojuegos. El MVP traduce juegos de
-**Ren'Py con scripts `.rpy` en claro de inglés a español**; `core/` es
-agnóstico de motor y todo lo específico de Ren'Py vive en `plugins/renpy/`.
-Añadir motores, formatos o idiomas nuevos debe hacerse con plugins, sin
-modificar el núcleo.
+**Localización de videojuegos Ren'Py: extrae, traduce, revisa e inyecta sin tocar el juego original.**
 
-## Alcance de esta versión
+[![MIT License](https://img.shields.io/badge/licencia-MIT-22c55e.svg)](LICENSE)
+[![Python 3.11–3.13](https://img.shields.io/badge/Python-3.11%E2%80%933.13-3776ab.svg)](https://www.python.org/)
+[![Linux y Windows](https://img.shields.io/badge/plataforma-Linux%20%7C%20Windows-0ea5e9.svg)](#descargas)
+[![Tests](https://img.shields.io/badge/tests-pytest-8b5cf6.svg)](#pruebas)
+[![Release](https://img.shields.io/badge/release-v0.2.0-2563eb.svg)](https://github.com/PetyaFOSS/LinguaForge/releases)
 
-LinguaForge MVP funciona con juegos Ren'Py que tengan archivos `.rpy` en claro y con archivos `.rpa` RPA-2/3 que contengan `.rpy`. Los `.rpa` se desempaquetan e inyectan; los `.rpyc` no se descompilan, por lo que un juego solo-`.rpyc` queda en extracción parcial.
+[Descargas](#descargas) · [Inicio rápido](#inicio-rápido) · [Características](#características) · [CLI](#línea-de-comandos) · [Arquitectura](#arquitectura) · [Plugins](#cómo-crear-un-plugin-de-motor)
 
-### Juegos probados
+</div>
 
-| juego | formato | resultado | estado |
-|---|---|---|---|
-| Fixture propio (`tests/fixtures/renpy_sample_game`) | `.rpy` en claro | flujo completo `extract → translate → inject → lint` con SDK real | compatible |
-| DEEP_VAULT 0.7.7 | `.rpa` | extract, translate e inject reales en Fase 10.5 | compatible |
-| Summertime Saga 21.0.0-wip.8194 | `.rpa` solo `.rpyc` | `doctor-game`: `rpa_solo_rpyc` | parcial |
-| Stormside 0.23.1.4 | `.rpa` con `.rpy` | el SDK falla al cargar: `box_wrap` sin valor | no compatible |
-| Norika's Case 1.1 | `.rpyc` | extracción parcial: 316 cadenas del motor | parcial |
+---
 
-La validación con texto real cubre el parser, los placeholders y Argos: sobre
-`tl/english` de Norika's Case se procesaron 14 828 unidades con 0 fallos de
-round-trip y 0 ERROR en una muestra de 600. El flujo completo
-`extract → translate → inject` se probó con DEEP_VAULT en la Fase 10.5.
+LinguaForge es una herramienta de escritorio y línea de comandos para localizar videojuegos de **Ren'Py**. Trabaja sobre una **copia de trabajo**, por lo que el juego original nunca se modifica. Su cadena de proveedores es enchufable: glosario, memoria de traducción (TM), Argos Translate, OPUS-MT, Apertium, Ollama, LibreTranslate o proveedores propios, con un paso final de revisión manual.
 
-## Qué es y qué no es
+El objetivo es hacer que una traducción completa sea **segura, repetible y revisable**: los marcadores de Ren'Py se preservan siempre, las traducciones se pueden interrumpir y reanudar, y el proyecto conserva el trabajo ya revisado aunque se vuelva a extraer.
 
-**Es** una herramienta de línea de comandos con:
+## Descargas
 
-- extracción de textos de un juego de Ren'Py con scripts `.rpy` en claro
-  mediante su SDK;
-- cadena enchufable glosario → TM → traducción automática → manual;
-- revisión humana en CSV/PO, memoria de traducción SQLite e inyección segura
-  (con respaldo) en `game/tl/<idioma>/`;
-- proveedores offline y opcionales de red, con `--offline` para bloquear los
-  segundos.
+Las versiones listas para usar están en **[GitHub Releases](https://github.com/PetyaFOSS/LinguaForge/releases)**:
 
-**No es** un descompilador de `.rpyc`, un desempaquetador general de
-cualquier formato ni un traductor universal. Los `.rpa` RPA-2/3 con `.rpy`
-sí se extraen; los `.rpyc` no se descompilan. En este MVP solo hay un
-motor (Ren'Py), un par principal en→es y ningún proveedor cloud real
-integrado. El alcance probado es Arch Linux.
+| Plataforma | Archivo | Qué incluye |
+|---|---|---|
+| **Windows** | `LinguaForge-Windows-Portable.zip` | Aplicación portable con `LinguaForge.exe`, `LinguaForgeCLI.exe`, interfaz Tk, modelos OPUS-MT y SDK de Ren'Py. No requiere instalación. |
+| **Linux** | `LinguaForge-Linux.zip` | Código fuente, lanzadores, documentación y pruebas para instalar con Python 3.11–3.13. |
 
-## Requisitos
+> **Windows:** descomprime el ZIP y ejecuta `LinguaForge.exe` o `Iniciar-LinguaForge.bat`. La primera vez se crean `config/`, `proyectos/` y `data/` junto al ejecutable.
 
-- Python **>=3.11,<3.14**. El mínimo es 3.11 por `tomllib`; el máximo evita
-  problemas con dependencias opcionales de Argos.
-- Arch Linux (alcance probado).
-- Para extraer/inyectar, el SDK de Ren'Py y un juego con `game/`.
+## Características
 
-## Instalación
+### Extracción
 
-Con [uv](https://docs.astral.sh/uv/) (recomendado si tu Python del sistema es
-3.14 o más nuevo):
+- Detecta juegos Ren'Py con `.rpy` y `.rpyc`, sueltos o dentro de archivos `.rpa`.
+- Lee **RPA-1, RPA-2, RPA-3 y variantes** (RPA-3.2, RPA-4, ALT-1.0, cabeceras personalizadas e índices comprimidos o sin comprimir).
+- Extrae diálogo, cadenas `_()`, menús, pantallas SL2 y cadenas de datos que el juego lee en tiempo de ejecución.
+- Extrae también literales de pantalla `.rpy` sin `_()` (`text`, `textbutton`, `label`, `tooltip`, `alt`).
+- Para juegos compilados usa el motor/AST de Ren'Py y ofrece extracción tolerante cuando el juego depende de módulos propios.
+- Guarda `units.json` de forma atómica y avisa de posibles extracciones parciales.
+
+### Traducción
+
+- Cadena configurable con fallback: `glossary → tm → argos/opus_mt → manual`.
+- **Glosario** en CSV, JSON y TBX, con prioridad, `case_sensitive`, `whole_word` y entradas `dnt`.
+- **Memoria de traducción SQLite** con WAL, búsqueda exacta/difusa, importación/exportación CSV y TMX y soporte para `human`/`machine`.
+- **TM y glosario compartidos** entre proyectos, opcionales, para reutilizar trabajo entre juegos y actualizaciones.
+- **Argos Translate** y **OPUS-MT** (CTranslate2) en local; proveedores opcionales por red con `--offline`.
+- Protección de placeholders `{tags}`, `[variables]`, `%s`, `%d`, `{{`, `[[`, `%%` y `\n`; validación de multiconjunto y respaldo por segmentos.
+- Lotes con checkpoint, reanudación, perfiles de rendimiento (`Por defecto`, `Bajo`, `Medio`, `Alto`, `GPU`) y detección de textos sospechosos.
+- La reextracción **conserva traducciones previas** cuyo identificador y texto de origen no han cambiado.
+
+### Revisión e inyección
+
+- **Revisión integrada en la ventana Tk**: búsqueda, filtros por estado, edición y guardado como `reviewed` + TM humana.
+- Exportación/importación de revisión en **CSV** y **PO** compatible con Poedit.
+- Inyección segura en `game/tl/<idioma>/`: escritura en workspace, respaldo fuera de `game/`, publicación atómica, limpieza de `strings` duplicados y validación estática independiente del SDK.
+- `--dry-run`, `--overwrite`, `--set-default-language`, alias de idioma para juegos multiidioma y retirada de capturas previas.
+- Respaldo de glifos por carácter con `FontGroup` cuando una fuente no cubre el español.
+
+### Herramientas adicionales
+
+- **Modo captura** (`--capture` + `harvest`): registra textos que el juego muestra sin traducir y los incorpora al proyecto.
+- **Traducción de imágenes (beta)**: OCR con Tesseract y re-render seguro de etiquetas con fondo plano.
+- **`doctor` y `doctor-game`**: diagnóstico del entorno y de la estructura de un juego antes de extraer.
+- **Lanzador gráfico Tk** para Linux y Windows, con modo `--headless` para automatización.
+- **Plugins**: motores y proveedores se registran por entry points o carpeta local.
+
+## Inicio rápido
+
+### Windows portable
+
+1. Descarga y descomprime `LinguaForge-Windows-Portable.zip` en una ruta corta, por ejemplo `C:\LinguaForge`.
+2. Ejecuta `LinguaForge.exe` o `Iniciar-LinguaForge.bat`.
+3. Selecciona la carpeta del juego (la que contiene `game\`), el SDK incluido y el motor OPUS-MT.
+4. Pulsa **EMPEZAR**. Al terminar, la copia jugable y `jugar_es.bat` quedan listos.
+
+Modelos y SDK ya viajan dentro de la carpeta portable. No se necesita instalar Python, Ren'Py ni permisos de administrador.
+
+### Linux
+
+Requisitos: Python 3.11–3.13 y Git. Se recomienda `uv`.
 
 ```bash
+git clone https://github.com/PetyaFOSS/LinguaForge.git
+cd LinguaForge
 uv venv --python 3.12 .venv
 source .venv/bin/activate
 uv pip install -e ".[dev]"
+
+./LinguaForge.sh
 ```
 
-Con `pip` y un Python 3.11–3.13:
+Para instalar los extras de traducción:
 
 ```bash
-python3.12 -m venv .venv
-source .venv/bin/activate
-pip install -e ".[dev]"
+uv pip install -e ".[dev,argos,opus,images]"
+./scripts/install_models.sh --model base --yes
 ```
 
-Si tu distribución no tiene 3.12, instálalo con `uv python install 3.12`,
-`pyenv install 3.12` o el gestor de paquetes del sistema.
+Sin `uv`, usa `python3.12 -m venv .venv` y `pip install -e ".[dev]"`.
 
-Extras opcionales:
-
-- `[argos]`: Argos Translate y sus dependencias.
-- `[apertium]`, `[ollama]`, `[libretranslate]`, `[cloud]`: sin dependencias
-  Python; activan proveedores que usan CLI/HTTP estándar.
-- `[dev]`: pytest.
-
-## Flujo de uso (ejecutado sobre una copia del fixture)
-
-El ejemplo usa el fixture propio, que tiene scripts `.rpy` en claro; es el
-único flujo completo verificado de extremo a extremo con el SDK real.
-
-Variables usadas en el ejemplo:
+### Flujo por línea de comandos
 
 ```bash
 GAME=/ruta/al/juego
 PROJECT=/ruta/al/proyecto
 SDK=/ruta/al/renpy-sdk
-```
 
-Los seis comandos son:
-
-```bash
 linguaforge init "$GAME" --project "$PROJECT"
 linguaforge extract --project "$PROJECT" --sdk "$SDK"
 linguaforge translate --project "$PROJECT" --chain glossary,tm,argos,manual
-linguaforge review export --project "$PROJECT" --format csv > review.csv
-linguaforge review import --project "$PROJECT" review.csv
+linguaforge review export --project "$PROJECT" --format csv > revision.csv
+linguaforge review import --project "$PROJECT" revision.csv
 linguaforge inject --project "$PROJECT"
 ```
 
-Salidas reales de la ejecución sobre una copia del fixture (SDK 8.4.1.25072401
-y Argos 1.11.0 reales; no se modificó el fixture original):
-
-```text
-# init
-proyecto: /tmp/opencode/readme_demo/proyecto
-
-# extract
-aviso: Verifica que la fuente del juego incluya ñ, á, é, í, ó, ú, ¿, ¡
-unidades: 334
-
-# translate
-2026-11-24 21:49:27 WARNING: Language en package default expects mwt, which has been added
-unidades: 334; con target: 334
-
-# review export > review.csv
-# review.csv: cabecera y 334 filas; primeras filas:
-# id,status,speaker,source,target,notes
-# strings#62416ad77b,mt,,Click to play the video.,Haga clic para reproducir el vídeo.,
-# strings#d08572f3d0,mt,,Self-voicing disabled.,Discapacitado autovoicante.,
-
-# review import
-actualizadas: 0; sin cambios: 334; desconocidas: 0
-
-# inject
-archivos: 4
-```
-
-`init` crea `linguaforge.toml`, `units.json`, `tm.sqlite`, `glossary.csv` y
-`workspace/`. `inject` crea `game/tl/spanish/` con los cuatro archivos
-generados por el SDK. Si el destino existía, crea un respaldo
-`tl/spanish.bak-YYYYmmdd-HHMMSS/` salvo `--overwrite`.
-
-Para revisar de verdad, edita el `target` de una o más filas de `review.csv`
-antes de `review import`; las filas modificadas pasan a `REVIEWED` y se
-guardan en la TM como `human`.
+La inyección crea `game/tl/spanish/`. Si el destino ya existía, guarda el respaldo en `<juego>/linguaforge_backups/` salvo que se indique `--overwrite`.
 
 ## Proveedores
 
-| id | Red | GPU | Estado de verificación |
+| Proveedor | Red | GPU | Estado |
 |---|---|---|---|
-| `glossary` | No | No | Probado real (tests y E2E) |
-| `tm` | No | No | Probado real (SQLite, tests y E2E) |
-| `manual` | No | No | Probado real (CSV/PO y TM) |
-| `argos` | No | No | Probado real con `argostranslate` 1.11.0 y en→es |
-| `ollama` | Sí | Opcional | Solo dobles locales; el servidor real no tenía modelos |
-| `apertium` | No | No | Solo dobles; el binario no está instalado |
-| `libretranslate` | Sí | No | Solo dobles HTTP; no hay servidor local |
-| `cloud` | Sí | No | Stub genérico documentado; no hay servicio real |
+| `glossary` | No | No | Local; coincidencia exacta y protección de términos en frase |
+| `tm` | No | No | Local; SQLite con exacta/difusa y preferencia por `human` |
+| `manual` | No | No | Local; revisión, CSV/PO y TM humana |
+| `argos` | No | No | Local; requiere `argostranslate` y paquete en→es |
+| `opus_mt` | No | Opcional | Local; CTranslate2 + SentencePiece; modelos OPUS-MT base, big y ru→es |
+| `apertium` | No | No | CLI externo opcional |
+| `ollama` | Sí | Opcional | HTTP local compatible con Ollama |
+| `libretranslate` | Sí | No | HTTP; servidor opcional |
+| `cloud` | Sí | No | Stub genérico documentado; sin servicio incluido |
 
-La cadena por defecto es `glossary,tm,argos,manual`. Los proveedores de red
-nunca se usan con `--offline`.
+Los proveedores de red nunca se usan con `--offline`. Los reintentos de red son 3 con espera de 1 s, 2 s y 4 s.
+
+## Línea de comandos
+
+```text
+linguaforge detect <ruta>
+linguaforge init <ruta_juego> --project <dir> [--src en] [--tgt es]
+linguaforge extract --project <dir> [--sdk <ruta>]
+linguaforge translate --project <dir> [--chain ...] [--force] [--offline] [--shared]
+linguaforge review export --project <dir> --format csv|po
+linguaforge review import --project <dir> <archivo> [--shared]
+linguaforge inject --project <dir> [--game-path <copia>] [--overwrite] [--dry-run]
+linguaforge glossary import|export <archivo> --project <dir> [--shared]
+linguaforge tm import|export <archivo> --project <dir> [--shared]
+linguaforge models install argos --src en --tgt es
+linguaforge doctor
+linguaforge doctor-game <ruta> [--json] [--sdk <ruta>]
+```
+
+Códigos de salida: `0` correcto, `1` error general, `2` argumentos inválidos, `3` SDK no encontrado, `4` motor no reconocido, `5` proveedor no disponible, `6` placeholders/inyección inválidos, `7` extracción sin unidades, `8` reinicio bloqueado para no perder trabajo, `9` juego incompatible, `10` espacio insuficiente y `130` cancelado.
+
+## Configuración
+
+`linguaforge init` crea `linguaforge.toml` en el proyecto:
+
+```toml
+[project]
+name = "mi-juego"
+engine = "auto"
+source_lang = "en"
+target_lang = "es"
+game_path = "/ruta/al/juego"
+
+[engine.renpy]
+sdk_path = ""
+
+[chain]
+order = ["glossary", "tm", "argos", "manual"]
+fuzzy_threshold = 0.85
+batch_size = 32
+max_workers = 1
+shared = false
+
+[providers.argos]
+enabled = true
+
+[providers.ollama]
+enabled = false
+host = "http://127.0.0.1:11434"
+model = ""
+```
+
+Para activar la memoria y el glosario compartidos: casilla de la GUI, `--shared` en la CLI, `LF_SHARED=1` o `shared = true` en `[chain]`. Los datos se guardan en la carpeta de datos de la aplicación (`data/shared/` en Windows portable).
 
 ## Rendimiento
 
-### Argos
+- `Por defecto` conserva el comportamiento clásico; `Bajo`, `Medio`, `Alto` y `GPU` ajustan hilos, lotes y dispositivo para OPUS-MT.
+- Guardado atómico de `units.json` como máximo cada ~1,5 s y TM por lote único.
+- Deduplicación de diálogos idénticos del mismo hablante y contexto.
+- Lotes adaptativos por caracteres en perfiles distintos de `Por defecto`.
+- La TM difusa limita candidatos por longitud y número máximo (`chain.fuzzy_max_candidates`, 2000 por defecto).
 
-> Argos es ligero y corre en CPU, pero no es instantáneo. Para juegos
-> grandes, usa `--chain glossary,tm,manual` y revisa por lotes, o considera
-> Ollama si tienes hardware. El checkpoint por lote permite interrumpir y
-> reanudar `translate`.
+Consulta [docs/PERFORMANCE.md](docs/PERFORMANCE.md) para las mediciones y perfiles.
 
-### Memoria de traducción
+## Arquitectura
 
-Mediciones reales del proyecto (Fase 4.2, S3 de novela visual, mezcla de
-consultas b/c; y Fase 4.3 con tope):
-
-| TM / escenario | media por consulta |
-|---|---:|
-| S3, 1 000 entradas | 1.58 ms |
-| S3, 5 000 entradas | 6.59 ms |
-| S3, 20 000 entradas | 19.16 ms |
-| S3, 50 000 entradas | 43.93 ms |
-| Benchmark S3 20 000 con tope 2000 | 9.76 ms |
-| Benchmark S3 20 000 sin tope | 17.04 ms |
-| Peor caso S2 20 000, clase a, tope 2000 | 463.46 ms (p95 1221.62 ms) |
-
-El parámetro `chain.fuzzy_max_candidates` (por defecto **2000**; `0` = sin
-tope) limita los candidatos fuzzy por longitud y longitud más cercana. Es
-especialmente importante con TMX grandes de terceros: una TM de decenas de
-miles de entradas puede hacer que una búsqueda difusa sin tope sea muy lenta.
-El benchmark legado de 50 000 entradas y 100 consultas no relacionadas del
-mismo vocabulario quedó en 1372 ms/consulta; no es el caso típico del perfil
-S3, pero muestra el peor extremo.
-
-## Tests
-
-```bash
-pytest -q
+```text
+src/linguaforge/
+├── cli.py                 # Subcomandos y códigos de salida
+├── platform.py            # Portabilidad Linux/Windows y rutas
+├── core/                  # Núcleo agnóstico de motor
+│   ├── models.py          # TranslationUnit, UnitStatus, resultados
+│   ├── config.py          # linguaforge.toml
+│   ├── placeholders.py    # mask/unmask/validate de marcadores
+│   ├── glossary.py        # CSV/JSON/TBX
+│   ├── translation_memory.py
+│   ├── provider_chain.py  # Fallback, lotes, reintentos y respaldo
+│   ├── pipeline.py        # extract/translate/review/inject
+│   ├── project.py         # units.json, TM, glosario y workspace
+│   └── plugin_loader.py
+├── engines/base.py        # Interfaz EnginePlugin
+├── plugins/renpy/         # Detector, SDK, parser, extractor, injector, RPA...
+├── providers/             # Glosario, TM, Argos, OPUS-MT, Ollama...
+└── data/                  # Glosario semilla empaquetado
+scripts/                   # Lanzadores, GUI Tk y utilidades
+tests/                     # Suite pytest con fixtures y pruebas reales de SDK
+"port windows"/            # Material del port y backend Windows
 ```
 
-- Los tests `sdk` se omiten si no se localiza el SDK. Actívalos con
-  `RENPY_SDK=/ruta/al/sdk` al ejecutar pytest (la CLI acepta además `--sdk`).
-- Los tests `argos` se omiten si falta `argostranslate` o el paquete en→es.
-  Instálalos con `pip install -e ".[argos]"` y
-  `linguaforge models install argos --src en --tgt es`.
-- El benchmark se omite por defecto. Actívalo con
-  `pytest --run-benchmark -s tests/test_tm_benchmark.py`.
+El núcleo no importa nada de `plugins/` ni menciona Ren'Py; la integración con motores vive en `plugins/renpy/`.
 
-No se necesita red para `pytest -q`: los proveedores de red se prueban con
-servidores HTTP falsos.
+## Cómo crear un plugin de motor
 
-## Seguridad
-
-- Las claves API se leen **solo** de variables de entorno; `api_key_env`
-  contiene el nombre de la variable, nunca la clave. No se guardan en el
-  proyecto, TM, unidades, logs, `repr` ni errores.
-- `--offline` aborta con código 5 si la cadena incluye un proveedor de red.
-- La única acción de red explícita de la CLI es
-  `linguaforge models install argos`; además, los proveedores de red
-  (`ollama`, `libretranslate`, `cloud`) hacen peticiones a sus hosts.
-- La inyección escribe solo en `game/tl/<idioma>/` y respalda el destino.
-
-## Cómo escribir un plugin de motor
-
-Un plugin implementa `EnginePlugin` y se registra por entry point
-(`linguaforge.engines`) o se coloca en
-`~/.config/linguaforge/plugins/`.
+Los motores implementan `EnginePlugin` y se registran mediante el entry point `linguaforge.engines` o colocando un archivo en la carpeta de plugins del usuario (`~/.config/linguaforge/plugins/` en Linux, `%APPDATA%\linguaforge\plugins\` en Windows).
 
 <!-- plugin-example:start -->
 ```python
@@ -257,22 +264,36 @@ class ExampleEngine(EnginePlugin):
 ```
 <!-- plugin-example:end -->
 
-El ejemplo se ejecuta en `tests/test_docs.py`. Un motor real añade su parser,
-extractor e injector, pero la interfaz y el registro son los mismos.
+El ejemplo se ejecuta en `tests/test_docs.py`.
 
-## Limitaciones conocidas
+## Pruebas
 
-- El alcance probado es Arch Linux.
-- El juego de prueba real usa motor 8.5.2 y el SDK probado es 8.4.1; se emite
-  un aviso si el SDK es más antiguo que el motor.
-- Los `.rpa` RPA-2/3 con `.rpy` se desempaquetan; los `.rpyc` no se descompilan y un juego solo-`.rpyc` produce extracción parcial.
-- Verifica que la fuente del juego incluya `ñ, á, é, í, ó, ú, ¿, ¡`.
-- El glosario no flexiona género/número en español; revisa esos casos a mano.
-- Ollama, Apertium y LibreTranslate no se probaron contra modelos/binarios/
-  servidores reales en este entorno; cloud es un stub.
-- El benchmark de TM con distribuciones adversas puede superar 50 ms; el tope
-  es una cota de trabajo, no una garantía universal.
+```bash
+pytest -q -ra
+pytest --run-benchmark -s tests/test_tm_benchmark.py
+shellcheck -x scripts/*.sh scripts/lib/*.sh
+```
 
-## Licencia
+- Los tests `sdk` usan el SDK de Ren'Py si está disponible (`RENPY_SDK` o `--sdk`).
+- Los tests `argos` y `opus` se omiten si faltan sus modelos o dependencias.
+- Los benchmarks solo se ejecutan con `--run-benchmark`.
+- Las pruebas no necesitan red: los proveedores HTTP se prueban con servidores falsos.
+- En Windows el flujo portable se validó bajo Wine; la validación en un Windows nativo queda pendiente.
 
-MIT. Ver `LICENSE` y `CREDITS.md`.
+## Limitaciones
+
+Consulta [docs/LIMITACIONES.md](docs/LIMITACIONES.md). Resumen:
+
+- Los `.rpyc` no se descompilan: se extraen con el motor/AST y pueden quedar como extracción parcial.
+- La traducción es automática o asistida; puede requerir revisión editorial.
+- El texto dentro de imágenes es experimental y limitado a etiquetas con fondo plano.
+- Las cadenas construidas dinámicamente fuera del diccionario y los textos en vídeos no se traducen automáticamente.
+- La validación del port Windows se hizo bajo Wine, no en un Windows nativo.
+
+## Créditos y licencia
+
+- Licencia **MIT**: consulta [LICENSE](LICENSE).
+- Créditos de la referencia de diseño y terceros: [CREDITS.md](CREDITS.md).
+- Modelos y atribuciones: [docs/CREDITS_MODELS.md](docs/CREDITS_MODELS.md).
+
+Hecho para facilitar la localización de juegos Ren'Py en español sin comprometer los archivos originales.

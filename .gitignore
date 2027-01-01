@@ -3,12 +3,23 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 /dist/
 /build/
 *.egg-info/
 
-# Experimentos locales
+# Experimentos, registros y paquetes locales
 scratch/
+*.log
+LinguaForge-*.zip
+
+# Datos de ejecución y configuración local
+/config/
+/data/
+/proyectos/
+/linguaforge_backups/
 
 # Artefactos del build Windows
 port windows/build/dist/

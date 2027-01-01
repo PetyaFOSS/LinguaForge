@@ -92,6 +92,7 @@ class Project:
         self.path = path
         self.config = config
         self._tm: TranslationMemory | None = None
+        self._shared_tm: TranslationMemory | None = None
         self._units_engine: str | None = None
 
     @classmethod
@@ -139,7 +140,6 @@ class Project:
         root = Path(directory)
         return cls(root, load_config(root / "linguaforge.toml"))
 
-    # ------------------------------------------------------------- rutas
 
     @property
     def config_path(self) -> Path:
@@ -173,7 +173,6 @@ class Project:
         """Motor leído de units.json o, si no, el configurado."""
         return self._units_engine or self.config.project.engine
 
-    # ---------------------------------------------------------------- TM
 
     @property
     def tm(self) -> TranslationMemory:
@@ -189,10 +188,31 @@ class Project:
             )
         return self._tm
 
+    @property
+    def shared_tm(self) -> TranslationMemory:
+        """TM compartida entre proyectos; se abre solo si se solicita."""
+        if self._shared_tm is None:
+            self._shared_tm = TranslationMemory(
+                portability.shared_tm_path(),
+                self.config.project.source_lang,
+                self.config.project.target_lang,
+            )
+            self._shared_tm.default_max_candidates = (
+                self.config.chain.fuzzy_max_candidates
+            )
+        return self._shared_tm
+
+    @property
+    def shared_glossary_path(self) -> Path:
+        return portability.shared_glossary_path()
+
     def close(self) -> None:
         if self._tm is not None:
             self._tm.close()
             self._tm = None
+        if self._shared_tm is not None:
+            self._shared_tm.close()
+            self._shared_tm = None
 
     def __enter__(self) -> Project:
         return self
@@ -200,12 +220,10 @@ class Project:
     def __exit__(self, *exc_info: object) -> None:
         self.close()
 
-    # ------------------------------------------------------------ glosario
 
     def load_glossary(self) -> Glossary:
         return Glossary.load(self.glossary_path)
 
-    # -------------------------------------------------------------- units
 
     def load_units(self) -> list[TranslationUnit]:
         """Carga units.json validando el esquema."""
@@ -238,31 +256,36 @@ class Project:
                 raise UnitsFileError(
                     f"estado inválido en la unidad {item.get('id')!r}"
                 ) from exc
-            units.append(
-                TranslationUnit(
-                    id=str(item["id"]),
-                    source=str(item["source"]),
-                    mt_source=(
-                        str(item["mt_source"])
-                        if item.get("mt_source") is not None
-                        else None
-                    ),
-                    target=(
-                        str(item["target"])
-                        if item.get("target") is not None
-                        else None
-                    ),
-                    status=status,
-                    provider=item.get("provider"),
-                    kind=str(item.get("kind", "dialogue")),
-                    speaker=item.get("speaker"),
-                    context_prev=item.get("context_prev"),
-                    context_next=item.get("context_next"),
-                    origin=item.get("origin"),
-                    notes=item.get("notes"),
-                    confidence=float(item.get("confidence", 0.0)),
+            try:
+                units.append(
+                    TranslationUnit(
+                        id=str(item["id"]),
+                        source=str(item["source"]),
+                        mt_source=(
+                            str(item["mt_source"])
+                            if item.get("mt_source") is not None
+                            else None
+                        ),
+                        target=(
+                            str(item["target"])
+                            if item.get("target") is not None
+                            else None
+                        ),
+                        status=status,
+                        provider=item.get("provider"),
+                        kind=str(item.get("kind", "dialogue")),
+                        speaker=item.get("speaker"),
+                        context_prev=item.get("context_prev"),
+                        context_next=item.get("context_next"),
+                        origin=item.get("origin"),
+                        notes=item.get("notes"),
+                        confidence=float(item.get("confidence", 0.0)),
+                    )
                 )
-            )
+            except (KeyError, TypeError, ValueError) as exc:
+                raise UnitsFileError(
+                    f"unidad inválida en units.json: {exc}"
+                ) from exc
         return units
 
     def save_units(
